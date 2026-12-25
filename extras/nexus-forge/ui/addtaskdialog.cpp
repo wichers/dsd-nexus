@@ -65,7 +65,7 @@ DsdPipeParameters AddTaskDialog::parameters() const
     DsdPipeParameters p;
 
     // Source
-    p.source = m_editSource->text();
+    p.source = m_editSource->text().trimmed();
     p.sourceType = m_probe->isProbed() ? m_probe->sourceType() : 0;
 
     // Output directory
@@ -511,6 +511,17 @@ void AddTaskDialog::setupUi()
 
 void AddTaskDialog::setupConnections()
 {
+    // The probed tracks belong to the old path until the new one is probed
+    connect(m_editSource, &QLineEdit::textEdited, this, [this]() {
+        clearProbeInfo();
+        m_lblFormatInfo->setText(tr("Press Enter to read the file."));
+    });
+    // Queued, so that this Enter does not also press the button it enables
+    connect(m_editSource, &QLineEdit::returnPressed, this, [this]() {
+        if (!m_probe->isProbed())
+            slotProbeFile();
+    }, Qt::QueuedConnection);
+
     // Output format checkboxes -> enable/disable PCM options
     connect(m_chkDsf, &QCheckBox::toggled,
             this, &AddTaskDialog::slotOutputFormatChanged);
@@ -634,6 +645,7 @@ void AddTaskDialog::populateFromProbe()
 
 void AddTaskDialog::clearProbeInfo()
 {
+    m_probe->close();
     m_lblFormatInfo->clear();
     m_lblTitle->clear();
     m_lblArtist->clear();
