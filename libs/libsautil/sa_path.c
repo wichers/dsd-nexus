@@ -18,6 +18,7 @@
 
 #include "sa_path.h"
 #include "bprint.h"
+#include "macros.h"
 #include "mem.h"
 #include "sastring.h"
 
@@ -32,67 +33,6 @@
 #else
 #include <unistd.h>
 #endif
-
-/**
- * Trim leading and trailing dots from a string in place.
- */
-static void trim_dots(char *s)
-{
-    char *p;
-    size_t len;
-
-    if (!s || !*s)
-        return;
-
-    len = strlen(s);
-    p = s;
-
-    /* Trim trailing dots */
-    while (len > 0 && p[len - 1] == '.')
-        p[--len] = '\0';
-
-    /* Trim leading dots */
-    while (*p == '.') {
-        p++;
-        len--;
-    }
-
-    if (p != s)
-        memmove(s, p, len + 1);
-}
-
-/**
- * Trim leading and trailing whitespace from a string in place.
- */
-static void trim_whitespace(char *s)
-{
-    char *start, *end;
-    size_t len;
-
-    if (!s || !*s)
-        return;
-
-    /* Find first non-whitespace */
-    start = s;
-    while (*start && sa_isspace((unsigned char)*start))
-        start++;
-
-    /* All whitespace */
-    if (!*start) {
-        *s = '\0';
-        return;
-    }
-
-    /* Find last non-whitespace */
-    end = start + strlen(start) - 1;
-    while (end > start && sa_isspace((unsigned char)*end))
-        end--;
-
-    len = (size_t)(end - start + 1);
-    if (start != s)
-        memmove(s, start, len);
-    s[len] = '\0';
-}
 
 int sa_stat(const char *path, struct stat *buf)
 {
@@ -159,6 +99,18 @@ int sa_file_exists(const char *path)
 #endif
 }
 
+/**
+ * Append one path component, sanitized and cut to max_len bytes.
+ */
+static void append_component(AVBPrint *bp, const char *name, size_t max_len)
+{
+    char component[SA_FILENAME_MAX + 1];
+
+    sa_utf8_strlcpy(component, name, SAMIN(max_len, SA_FILENAME_MAX) + 1);
+    sa_sanitize_filename(component, sizeof(component));
+    sa_bprintf(bp, "%s", component);
+}
+
 char *sa_make_path(const char *base, const char *subdir,
                    const char *filename, const char *extension)
 {
@@ -168,37 +120,30 @@ char *sa_make_path(const char *base, const char *subdir,
 
     sa_bprint_init(&bp, SA_PATH_MAX, SA_BPRINT_SIZE_UNLIMITED);
 
-    /* Append base path */
+    /* The caller chose the base directory, so it is used as is */
     if (base && *base) {
         sa_bprintf(&bp, "%s", base);
-        /* Ensure trailing separator */
-        if (bp.len > 0 && !sa_is_path_separator(bp.str[bp.len - 1]))
+        if (!sa_is_path_separator(base[strlen(base) - 1]))
             sa_bprintf(&bp, "%c", sep);
     }
 
-    /* Append subdirectory */
     if (subdir && *subdir) {
-        sa_bprintf(&bp, "%s", subdir);
-        if (bp.len > 0 && !sa_is_path_separator(bp.str[bp.len - 1]))
-            sa_bprintf(&bp, "%c", sep);
+        append_component(&bp, subdir, SA_FILENAME_MAX);
+        sa_bprintf(&bp, "%c", sep);
     }
 
-    /* Sanitize the path portion built so far */
-    if (bp.len > 0)
-        sa_sanitize_filepath(bp.str, bp.size);
-
-    /* Append filename (sanitized) */
     if (filename && *filename) {
-        char sanitized[SA_FILENAME_MAX];
-        sa_strlcpy(sanitized, filename, sizeof(sanitized));
-        sa_sanitize_filename(sanitized, sizeof(sanitized));
-        sa_bprintf(&bp, "%s", sanitized);
+        size_t ext_len = extension && *extension ? strlen(extension) + 1 : 0;
+
+        if (ext_len >= SA_FILENAME_MAX) {
+            sa_bprint_finalize(&bp, NULL);
+            return NULL;
+        }
+        append_component(&bp, filename, SA_FILENAME_MAX - ext_len);
     }
 
-    /* Append extension */
-    if (extension && *extension) {
+    if (extension && *extension)
         sa_bprintf(&bp, ".%s", extension);
-    }
 
     if (!sa_bprint_is_complete(&bp)) {
         sa_bprint_finalize(&bp, NULL);
@@ -229,7 +174,7 @@ static int mkdir_single(const char *path, sa_mode_t mode)
     }
 
     ret = _wmkdir(wpath);
-    sa_free(wpath);  /* wchar_from_utf8 uses malloc, not sa_malloc */
+    sa_free(wpath);
 #else
     ret = mkdir(path, mode);
 #endif
@@ -237,12 +182,25 @@ static int mkdir_single(const char *path, sa_mode_t mode)
     return ret;
 }
 
+/**
+ * Check that a directory exists, also for a bare drive such as "D:".
+ */
+static int is_existing_dir(const char *path)
+{
+#ifdef _WIN32
+    if (path[0] && path[1] == ':' && !path[2]) {
+        const char root[] = { path[0], ':', '\\', '\0' };
+        return sa_dir_exists(root);
+    }
+#endif
+    return sa_dir_exists(path);
+}
+
 int sa_mkdir_p(const char *path, const char *base_dir, sa_mode_t mode)
 {
-    char *path_copy = NULL;
+    char *path_copy;
     char *pos;
-    size_t base_len = 0;
-    int ret = 0;
+    int err;
 
     if (!path || !*path)
         return -1;
@@ -251,22 +209,15 @@ int sa_mkdir_p(const char *path, const char *base_dir, sa_mode_t mode)
     if (!path_copy)
         return -1;
 
-    if (base_dir && *base_dir) {
-        base_len = strlen(base_dir);
-        /* Skip past base_dir in the path */
-        if (base_len < strlen(path_copy))
-            base_len++;  /* Skip separator after base_dir */
-    }
-
-    pos = path_copy + base_len;
+    pos = path_copy;
+    if (base_dir && !strncmp(path, base_dir, strlen(base_dir)))
+        pos += strlen(base_dir);
 
     /* Skip leading separators for absolute paths */
     while (*pos && sa_is_path_separator(*pos))
         pos++;
 
-    /* Iterate through path components */
     while (*pos) {
-        /* Find next separator */
         while (*pos && !sa_is_path_separator(*pos))
             pos++;
 
@@ -274,34 +225,26 @@ int sa_mkdir_p(const char *path, const char *base_dir, sa_mode_t mode)
             char saved = *pos;
             *pos = '\0';
 
-            ret = mkdir_single(path_copy, mode);
-            if (ret != 0 && errno != EEXIST && errno != EISDIR &&
-                errno != EACCES && errno != EROFS) {
+            /* A parent on a read-only or protected location may already exist */
+            if (mkdir_single(path_copy, mode) != 0 && errno != EEXIST &&
+                errno != EISDIR && errno != EACCES && errno != EROFS) {
                 sa_free(path_copy);
                 return -1;
             }
-
-#ifndef _WIN32
-            /* Set permissions on Unix */
-            chmod(path_copy, mode);
-#endif
 
             *pos = saved;
             pos++;
         }
     }
 
-    /* Create final directory (in case path doesn't end with separator) */
-    ret = mkdir_single(path_copy, mode);
-    if (ret != 0 && errno != EEXIST && errno != EISDIR &&
-        errno != EACCES && errno != EROFS) {
-        sa_free(path_copy);
-        return -1;
+    if (mkdir_single(path_copy, mode) != 0) {
+        err = errno;
+        if (!is_existing_dir(path_copy)) {
+            sa_free(path_copy);
+            errno = err;
+            return -1;
+        }
     }
-
-#ifndef _WIN32
-    chmod(path_copy, mode);
-#endif
 
     sa_free(path_copy);
     return 0;
@@ -310,7 +253,9 @@ int sa_mkdir_p(const char *path, const char *base_dir, sa_mode_t mode)
 char *sa_unique_path(const char *dir, const char *filename, const char *extension)
 {
     char *path = NULL;
-    char numbered_name[SA_FILENAME_MAX];
+    char numbered_name[SA_FILENAME_MAX + 1];
+    char suffix[16];
+    size_t ext_len = extension && *extension ? strlen(extension) + 1 : 0;
     int i;
 
     if (!filename || !*filename)
@@ -326,12 +271,17 @@ char *sa_unique_path(const char *dir, const char *filename, const char *extensio
 
     sa_free(path);
 
+    if (ext_len + sizeof(suffix) > SA_FILENAME_MAX)
+        return NULL;
+
     /* Try numbered variants */
     for (i = 1; i <= 64; i++) {
-        int n = snprintf(numbered_name, sizeof(numbered_name),
-                         "%s (%d)", filename, i);
-        if (n < 0 || (size_t)n >= sizeof(numbered_name))
-            continue;
+        int suffix_len = snprintf(suffix, sizeof(suffix), " (%d)", i);
+
+        /* Shorten the name rather than the number that makes it unique */
+        sa_utf8_strlcpy(numbered_name, filename,
+                        SA_FILENAME_MAX + 1 - ext_len - suffix_len);
+        sa_strlcat(numbered_name, suffix, sizeof(numbered_name));
 
         path = sa_make_path(dir, NULL, numbered_name, extension);
         if (!path)
@@ -344,43 +294,4 @@ char *sa_unique_path(const char *dir, const char *filename, const char *extensio
     }
 
     return NULL;
-}
-
-void sa_sanitize_filepath(char *path, size_t size)
-{
-    /*
-     * Invalid characters for file paths:
-     * - Control characters (0x00-0x1F, 0x7F)
-     * - NTFS/Windows: " * < > ? |
-     * - We preserve : for drive letters and / \ for separators
-     *
-     * Note: macOS HFS+ only disallows :, Unix only disallows / and null
-     */
-    static const char unsafe_chars[] = {
-        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
-        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14,
-        0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e,
-        0x1f,
-        '"',  /* 0x22 */
-        '*',  /* 0x2a */
-        '<',  /* 0x3c */
-        '>',  /* 0x3e */
-        '?',  /* 0x3f */
-        '|',  /* 0x7c */
-        0x7f, /* DEL */
-        '\0'
-    };
-    char *c;
-
-    if (!path || !*path || size == 0)
-        return;
-
-    for (c = path; *c; c++) {
-        if (strchr(unsafe_chars, *c))
-            *c = '_';
-    }
-
-    /* Trim dots and whitespace from path components */
-    trim_dots(path);
-    trim_whitespace(path);
 }
