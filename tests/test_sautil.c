@@ -288,6 +288,26 @@ static void test_unique_path_numbers_existing_names(void **state)
     sa_free(second);
 }
 
+static void test_same_file(void **state)
+{
+    (void)state;
+
+    write_file("same_a");
+    write_file("same_b");
+    assert_true(sa_same_file("same_a", "./same_a"));
+    assert_false(sa_same_file("same_a", "same_b"));
+    assert_false(sa_same_file("same_a", "missing"));
+    assert_false(sa_same_file("missing", "missing"));
+#ifndef _WIN32
+    unlink("same_link");
+    assert_int_equal(symlink("same_a", "same_link"), 0);
+    assert_true(sa_same_file("same_link", "same_a"));
+    remove("same_link");
+#endif
+    remove("same_a");
+    remove("same_b");
+}
+
 static void test_mkdir_p_reports_failure(void **state)
 {
     (void)state;
@@ -524,6 +544,7 @@ int main(void)
         cmocka_unit_test(test_make_path_components),
         cmocka_unit_test(test_make_path_shortens_names_between_characters),
         cmocka_unit_test(test_unique_path_numbers_existing_names),
+        cmocka_unit_test(test_same_file),
         cmocka_unit_test(test_mkdir_p_reports_failure),
 #ifndef _WIN32
         cmocka_unit_test(test_mkdir_p_keeps_existing_permissions),

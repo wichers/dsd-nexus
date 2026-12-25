@@ -99,6 +99,47 @@ int sa_file_exists(const char *path)
 #endif
 }
 
+#ifdef _WIN32
+/**
+ * Read the identity of an existing file. Returns 0 on failure.
+ */
+static int get_file_info(const char *path, BY_HANDLE_FILE_INFORMATION *info)
+{
+    HANDLE file;
+    BOOL ok;
+
+    file = CreateFile_utf8(path, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return 0;
+
+    ok = GetFileInformationByHandle(file, info);
+    CloseHandle(file);
+    return ok != 0;
+}
+#endif
+
+int sa_same_file(const char *a, const char *b)
+{
+    if (!a || !b)
+        return 0;
+
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION ia, ib;
+
+    return get_file_info(a, &ia) && get_file_info(b, &ib) &&
+           ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber &&
+           ia.nFileIndexHigh == ib.nFileIndexHigh &&
+           ia.nFileIndexLow == ib.nFileIndexLow;
+#else
+    struct stat sa, sb;
+
+    return stat(a, &sa) == 0 && stat(b, &sb) == 0 &&
+           sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+#endif
+}
+
 /**
  * Append one path component, sanitized and cut to max_len bytes.
  */
