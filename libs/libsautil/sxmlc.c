@@ -339,7 +339,7 @@ int XMLNode_copy(XMLNode* dst, const XMLNode* src, int copy_children)
 	}
 
 	/* Text */
-	if (dst->text != NULL) {
+	if (src->text != NULL) {
 		dst->text = sx_strdup(src->text);
 		if (dst->text == NULL) goto copy_err;
 	}
@@ -368,7 +368,9 @@ int XMLNode_copy(XMLNode* dst, const XMLNode* src, int copy_children)
 		if (dst->children == NULL) goto copy_err;
 		dst->n_children = src->n_children;
 		for (i = 0; i < src->n_children; i++) {
-			if (!XMLNode_copy(dst->children[i], src->children[i], TRUE)) goto copy_err;
+			dst->children[i] = XMLNode_dup(src->children[i], TRUE);
+			if (dst->children[i] == NULL) goto copy_err;
+			dst->children[i]->father = dst;
 		}
 	}
 	
@@ -1207,6 +1209,9 @@ static TagType _parse_special_tag(const SXML_CHAR* str, int len, _TAG* tag, XMLN
 	if (sx_strncmp(str, tag->start, tag->len_start))
 		return TAG_NONE;
 
+	if (len < tag->len_start + tag->len_end) /* Start and end overlap, as in '<!--->' */
+		return TAG_PARTIAL;
+
 	if (sx_strncmp(str + len - tag->len_end, tag->end, tag->len_end)) /* There probably is a '>' inside the tag */
 		return TAG_PARTIAL;
 
@@ -1498,7 +1503,7 @@ static int _parse_data_SAX(void* in, const DataSourceType in_type, const SAX_Cal
 					n0 = n1;
 					txt_end = sx_strchr(line, C2SX('<')); /* In case 'line' has been moved by the '__realloc' in 'read_line_alloc' */
 					tag_type = XML_parse_1string(txt_end, &node);
-					if (tag_type == TAG_ERROR) {
+					if (tag_type == TAG_ERROR || tag_type == TAG_NONE) {
 						ret = FALSE;
 						if (sax->on_error == NULL && sax->all_event == NULL) {
 							sx_fprintf(stderr, C2SX("%s:%d: PARSE ERROR.\n"), sd->name, sd->line_num);
@@ -1564,6 +1569,7 @@ int DOMXMLDoc_doc_start(SAX_Data* sd)
 	dom->current = NULL;
 	dom->error = PARSE_ERR_NONE;
 	dom->line_error = 0;
+	dom->depth = 0;
 
 	return TRUE;
 }
@@ -1573,6 +1579,12 @@ int DOMXMLDoc_node_start(const XMLNode* node, SAX_Data* sd)
 	DOM_through_SAX* dom = (DOM_through_SAX*)sd->user;
 	XMLNode* new_node;
 	int i;
+
+	if (dom->depth >= SXMLC_MAX_DEPTH) {
+		dom->error = PARSE_ERR_TOO_DEEP;
+		dom->line_error = sd->line_num;
+		return FALSE;
+	}
 
 	if ((new_node = XMLNode_dup(node, TRUE)) == NULL) goto node_start_err; /* No real need to put 'true' for 'XMLNode_dup', but cleaner */
 	
@@ -1587,6 +1599,7 @@ int DOMXMLDoc_node_start(const XMLNode* node, SAX_Data* sd)
 
 	new_node->father = dom->current;
 	dom->current = new_node;
+	dom->depth++;
 
 	return TRUE;
 
@@ -1617,6 +1630,7 @@ int DOMXMLDoc_node_end(const XMLNode* node, SAX_Data* sd)
 	}
 
 	dom->current = dom->current->father;
+	dom->depth--;
 
 	return TRUE;
 }
@@ -1704,6 +1718,7 @@ int DOMXMLDoc_doc_end(SAX_Data* sd)
 			case PARSE_ERR_EOF:					msg = C2SX("UNEXPECTED_END_OF_FILE"); break;
 			case PARSE_ERR_TEXT_OUTSIDE_NODE:	msg = C2SX("TEXT_OUTSIDE_NODE"); break;
 			case PARSE_ERR_UNEXPECTED_NODE_END:	msg = C2SX("UNEXPECTED_NODE_END"); break;
+			case PARSE_ERR_TOO_DEEP:			msg = C2SX("TOO_DEEP"); break;
 			default:							msg = C2SX("UNKNOWN"); break;
 		}
 		sx_fprintf(stderr, C2SX("%s:%d: An error was found (%s(%d)), loading aborted...\n"), sd->name, dom->line_error, msg, dom->error);

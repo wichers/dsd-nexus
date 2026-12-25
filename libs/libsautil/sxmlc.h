@@ -326,6 +326,13 @@ SACD_API int XML_get_nb_registered_user_tags(void);
 SACD_API int XML_get_registered_user_tag(TagType tag_type);
 
 /**
+ * \brief Maximum number of nested nodes in a DOM document.
+ *
+ * DOM functions recurse once per level, so this bounds the stack a document can use.
+ */
+#define SXMLC_MAX_DEPTH 256
+
+/**
  * \brief The different reasons why parsing would fail.
  */
 typedef enum _ParseError {
@@ -335,7 +342,8 @@ typedef enum _ParseError {
 	PARSE_ERR_SYNTAX = -3,				/**< General syntax error. */
 	PARSE_ERR_EOF = -4,					/**< Unexpected EOF. */
 	PARSE_ERR_TEXT_OUTSIDE_NODE = -5,	/**< During DOM loading. */
-	PARSE_ERR_UNEXPECTED_NODE_END = -6	/**< During DOM loading. */
+	PARSE_ERR_UNEXPECTED_NODE_END = -6,	/**< During DOM loading. */
+	PARSE_ERR_TOO_DEEP = -7				/**< During DOM loading: more than `SXMLC_MAX_DEPTH` nested nodes. */
 } ParseError;
 
 /**
@@ -475,6 +483,7 @@ typedef struct _DOM_through_SAX {
 	ParseError error;	/**< For internal use (parse status). */
 	int line_error;		/**< For internal use (line number when error occurred). */
 	int text_as_nodes;	/**< For internal use (store text inside nodes as sequential TAG_TEXT nodes). */
+	int depth;			/**< For internal use (number of nodes that are still open). */
 } DOM_through_SAX;
 
 int DOMXMLDoc_doc_start(SAX_Data* dom);
