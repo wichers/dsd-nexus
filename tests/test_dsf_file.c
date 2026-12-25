@@ -972,6 +972,41 @@ static void test_large_audio_write(void **state)
     sa_free(buffer);
 }
 
+static void test_conversion(void **state) {
+    enum { CHANNELS = 3, BYTES = 5000 };    /* A full and a partial block */
+    static uint8_t source[BYTES * CHANNELS], dsf[2 * 4096 * CHANNELS], back[sizeof(dsf)];
+    size_t size;
+
+    (void)state;
+    for (size_t i = 0; i < sizeof(source); i++) {
+        source[i] = (uint8_t)(i * 7 + (i >> 8));
+    }
+    source[0] = 0x01;
+    source[4096 * CHANNELS + 2] = 0x30;
+    memset(dsf, 0xFF, sizeof(dsf));
+
+    assert_int_equal(dsf_convert_dsd_to_block_interleaved(source, dsf, sizeof(source), CHANNELS,
+                                                          &size), DSF_SUCCESS);
+    assert_int_equal(size, sizeof(dsf));
+    assert_int_equal(dsf[0], 0x80);
+    assert_int_equal(dsf[(3 + 2) * 4096], 0x0C);
+    for (size_t i = 5 * 4096 + BYTES - 4096; i < sizeof(dsf); i++) {
+        assert_int_equal(dsf[i], 0);
+    }
+
+    assert_int_equal(dsf_convert_dsd_to_byte_interleaved(dsf, back, size, CHANNELS, &size),
+                     DSF_SUCCESS);
+    assert_int_equal(size, sizeof(back));
+    assert_memory_equal(back, source, sizeof(source));
+
+    assert_int_equal(dsf_convert_dsd_to_block_interleaved(source, dsf, 100, CHANNELS, &size),
+                     DSF_ERROR_INVALID_PARAMETER);
+    assert_int_equal(dsf_convert_dsd_to_block_interleaved(source, dsf, 100, 0, &size),
+                     DSF_ERROR_INVALID_PARAMETER);
+    assert_int_equal(dsf_convert_dsd_to_byte_interleaved(dsf, back, 4096, CHANNELS, &size),
+                     DSF_ERROR_INVALID_PARAMETER);
+}
+
 /* =============================================================================
  * Main Test Runner
  * ===========================================================================*/
@@ -1028,6 +1063,7 @@ int main(void)
 
     const struct CMUnitTest large_file_tests[] = {
         cmocka_unit_test(test_large_audio_write),
+        cmocka_unit_test(test_conversion),
     };
 
     int failed = 0;
