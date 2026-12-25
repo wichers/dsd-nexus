@@ -37,17 +37,7 @@ extern "C" {
  * Constants
  * ===========================================================================*/
 
-#define SACD_OVERLAY_MAX_PATH       1024
 #define SACD_OVERLAY_MAX_FILENAME   256
-
-/** ISO extension detection flags */
-#define SACD_OVERLAY_EXT_ISO        0x01    /**< Detect .iso files */
-#define SACD_OVERLAY_EXT_ISO_UPPER  0x02    /**< Detect .ISO files */
-#define SACD_OVERLAY_EXT_DEFAULT    (SACD_OVERLAY_EXT_ISO | SACD_OVERLAY_EXT_ISO_UPPER)
-
-/** Default configuration values */
-#define SACD_OVERLAY_DEFAULT_CACHE_TIMEOUT  300     /**< 5 minutes */
-#define SACD_OVERLAY_DEFAULT_MAX_ISOS       0       /**< Unlimited */
 
 /* =============================================================================
  * Error Codes
@@ -61,10 +51,7 @@ typedef enum {
     SACD_OVERLAY_ERROR_MEMORY = -4,         /**< ENOMEM */
     SACD_OVERLAY_ERROR_ACCESS = -5,         /**< EACCES */
     SACD_OVERLAY_ERROR_NOT_DIR = -6,        /**< ENOTDIR */
-    SACD_OVERLAY_ERROR_IS_DIR = -7,         /**< EISDIR */
-    SACD_OVERLAY_ERROR_TOO_MANY_OPEN = -8,  /**< EMFILE */
-    SACD_OVERLAY_ERROR_NOT_SACD = -9,       /**< Not a valid SACD ISO */
-    SACD_OVERLAY_ERROR_ALREADY_MOUNTED = -10
+    SACD_OVERLAY_ERROR_IS_DIR = -7          /**< EISDIR */
 } sacd_overlay_error_t;
 
 /* =============================================================================
@@ -96,9 +83,9 @@ typedef struct {
     sacd_overlay_entry_type_t type;
     sacd_overlay_source_t source;
     uint64_t size;              /**< File size in bytes (0 for directories) */
-    uint64_t mtime;             /**< Modification time (Unix timestamp) */
-    uint64_t atime;             /**< Access time */
-    uint64_t ctime;             /**< Creation/status change time */
+    int64_t mtime;              /**< Modification time (Unix timestamp) */
+    int64_t atime;              /**< Access time */
+    int64_t ctime;              /**< Creation/status change time */
     uint32_t mode;              /**< Unix permission mode (e.g., 0644, 0755) */
     int writable;               /**< True if ID3 writes are supported */
 } sacd_overlay_entry_t;
@@ -106,18 +93,17 @@ typedef struct {
 /** Configuration options */
 typedef struct {
     const char *source_dir;         /**< Root source directory to shadow */
-    int iso_extensions;             /**< Bitmask of SACD_OVERLAY_EXT_* flags */
-    int thread_pool_size;           /**< DST decoder threads (0 = auto) */
-    int max_open_isos;              /**< Max concurrent ISOs (0 = unlimited) */
-    int cache_timeout_seconds;      /**< ISO cache timeout (0 = no timeout) */
+    int thread_pool_size;           /**< DST decoder threads (0 = one per CPU) */
     bool stereo_visible;            /**< Show stereo area (default: true) */
     bool multichannel_visible;      /**< Show multichannel area (default: true) */
 } sacd_overlay_config_t;
 
-/** Opaque overlay context handle */
+/** Opaque overlay context handle. Its functions can be called from several threads.
+ *  Close all files before destroying it. */
 typedef struct sacd_overlay_ctx sacd_overlay_ctx_t;
 
-/** Opaque file handle */
+/** Opaque file handle. Its functions can be called from several threads, except
+ *  sacd_overlay_close(). */
 typedef struct sacd_overlay_file sacd_overlay_file_t;
 
 /** Directory listing callback */
@@ -137,19 +123,10 @@ SACDVFS_API sacd_overlay_ctx_t *sacd_overlay_create(const sacd_overlay_config_t 
 
 /**
  * Destroy overlay context and release all resources.
- * Saves any pending ID3 overlay changes before cleanup.
  *
  * @param ctx Context to destroy (may be NULL)
  */
 void SACDVFS_API sacd_overlay_destroy(sacd_overlay_ctx_t *ctx);
-
-/**
- * Get the source directory path.
- *
- * @param ctx Overlay context
- * @return Source directory path or NULL if invalid
- */
-SACDVFS_API const char *sacd_overlay_get_source_dir(sacd_overlay_ctx_t *ctx);
 
 /* =============================================================================
  * Path Resolution
@@ -160,8 +137,9 @@ SACDVFS_API const char *sacd_overlay_get_source_dir(sacd_overlay_ctx_t *ctx);
  *
  * Path resolution rules:
  * 1. If path points to real file/directory in source: PASSTHROUGH
- * 2. If path matches ISO basename where ISO exists: ISO_FOLDER
- * 3. If path is inside an ISO_FOLDER: VIRTUAL (delegate to libsacdvfs)
+ * 2. If path is the folder name of an ISO, as sacd_overlay_readdir() gives it: ISO_FOLDER
+ * 3. If path is inside an ISO_FOLDER: VIRTUAL
+ * The parent directory does not have to be listed first.
  *
  * @param ctx   Overlay context
  * @param path  Virtual path (relative to mount point, starting with /)
@@ -170,28 +148,6 @@ SACDVFS_API const char *sacd_overlay_get_source_dir(sacd_overlay_ctx_t *ctx);
  */
 int SACDVFS_API sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
                       sacd_overlay_entry_t *entry);
-
-/**
- * Translate virtual path to source filesystem path.
- * Only valid for PASSTHROUGH entries.
- *
- * @param ctx         Overlay context
- * @param path        Virtual path
- * @param source_path Output buffer for source path
- * @param size        Buffer size
- * @return SACD_OVERLAY_OK on success, error code on failure
- */
-int SACDVFS_API sacd_overlay_get_source_path(sacd_overlay_ctx_t *ctx, const char *path,
-                                  char *source_path, size_t size);
-
-/**
- * Check if a path points to a virtual (ISO-based) entry.
- *
- * @param ctx  Overlay context
- * @param path Virtual path
- * @return true if path is inside an ISO folder
- */
-bool SACDVFS_API sacd_overlay_is_virtual_path(sacd_overlay_ctx_t *ctx, const char *path);
 
 /* =============================================================================
  * Directory Operations
@@ -204,9 +160,9 @@ bool SACDVFS_API sacd_overlay_is_virtual_path(sacd_overlay_ctx_t *ctx, const cha
  * For ISO folders: lists virtual SACD contents (Stereo/, Multi-channel/)
  *
  * Special handling:
- * - ISO files are hidden and replaced with virtual folders
+ * - ISO files are hidden; those of SACDs are replaced with virtual folders
  * - XML sidecar files (.iso.xml) are hidden
- * - Name collisions are resolved with (1), (2), etc.
+ * - Name collisions are resolved with (1), (2), etc., in the order of the file names
  *
  * @param ctx       Overlay context
  * @param path      Directory path
@@ -237,11 +193,11 @@ int SACDVFS_API sacd_overlay_open(sacd_overlay_ctx_t *ctx, const char *path,
                       int flags, sacd_overlay_file_t **file);
 
 /**
- * Close a file handle.
- * For virtual files: saves any pending ID3 overlay changes.
+ * Close a file handle, also if an error is returned.
+ * For virtual files: saves a changed ID3 tag.
  *
  * @param file File handle
- * @return SACD_OVERLAY_OK on success
+ * @return SACD_OVERLAY_OK on success, or the error of saving
  */
 int SACDVFS_API sacd_overlay_close(sacd_overlay_file_t *file);
 
@@ -262,7 +218,7 @@ int SACDVFS_API sacd_overlay_read(sacd_overlay_file_t *file, void *buffer, size_
  * Write to file at specified offset.
  *
  * For passthrough files: writes to source file
- * For virtual DSF files: only ID3 region is writable (EACCES otherwise)
+ * For virtual DSF files: changes the ID3 tag; the header and the audio stay as they are
  *
  * @param file          File handle
  * @param buffer        Input buffer
@@ -273,6 +229,17 @@ int SACDVFS_API sacd_overlay_read(sacd_overlay_file_t *file, void *buffer, size_
  */
 int SACDVFS_API sacd_overlay_write(sacd_overlay_file_t *file, const void *buffer,
                        size_t size, uint64_t offset, size_t *bytes_written);
+
+/**
+ * Change the size of a file.
+ *
+ * For virtual DSF files this changes the size of the ID3 tag; the audio always stays.
+ *
+ * @param file File handle, open for writing
+ * @param size New size
+ * @return SACD_OVERLAY_OK on success, error code on failure
+ */
+int SACDVFS_API sacd_overlay_truncate(sacd_overlay_file_t *file, uint64_t size);
 
 /**
  * Flush pending writes.
@@ -291,44 +258,6 @@ int SACDVFS_API sacd_overlay_flush(sacd_overlay_file_t *file);
  * @return SACD_OVERLAY_OK on success
  */
 int SACDVFS_API sacd_overlay_fstat(sacd_overlay_file_t *file, sacd_overlay_entry_t *entry);
-
-/**
- * Get file size from open handle.
- *
- * @param file File handle
- * @param size Output file size
- * @return SACD_OVERLAY_OK on success
- */
-int SACDVFS_API sacd_overlay_file_size(sacd_overlay_file_t *file, uint64_t *size);
-
-/* =============================================================================
- * ISO Management
- * ===========================================================================*/
-
-/**
- * Get the number of currently mounted ISOs.
- *
- * @param ctx Overlay context
- * @return Number of mounted ISOs
- */
-int SACDVFS_API sacd_overlay_get_mounted_iso_count(sacd_overlay_ctx_t *ctx);
-
-/**
- * Flush all pending ID3 changes across all mounted ISOs.
- *
- * @param ctx Overlay context
- * @return SACD_OVERLAY_OK on success
- */
-int SACDVFS_API sacd_overlay_flush_all(sacd_overlay_ctx_t *ctx);
-
-/**
- * Unmount idle ISOs that haven't been accessed recently.
- * Called automatically by the cache timeout mechanism.
- *
- * @param ctx Overlay context
- * @return Number of ISOs unmounted
- */
-int SACDVFS_API sacd_overlay_cleanup_idle(sacd_overlay_ctx_t *ctx);
 
 /* =============================================================================
  * Utility Functions

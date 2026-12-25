@@ -7,8 +7,11 @@ set(LIBSACDVFS_SOURCES
     src/sacd_vfs.c
     src/sacd_id3.c
     src/sacd_overlay.c
-    src/sacd_overlay_path.c
-    src/sacd_overlay_iso.c
+    src/dsf_layout.c
+    src/vfs_audio.c
+    src/vfs_disc.c
+    src/vfs_sidecar.c
+    src/vfs_source.c
 )
 
 # Public headers (in include/libsacdvfs/)
@@ -21,6 +24,12 @@ set(LIBSACDVFS_PUBLIC_HEADERS
 # Private headers (in src/)
 set(LIBSACDVFS_PRIVATE_HEADERS
     src/sacd_id3.h
+    src/dsf_layout.h
+    src/vfs_audio.h
+    src/vfs_disc.h
+    src/vfs_image.h
+    src/vfs_sidecar.h
+    src/vfs_source.h
 )
 
 # Create OBJECT library (combined into umbrella libdsd)

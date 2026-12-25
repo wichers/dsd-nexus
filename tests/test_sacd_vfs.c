@@ -2,19 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief Comprehensive unit tests for SACD Virtual Filesystem using CMocka
- * This test suite covers all aspects of the SACD VFS API including:
- * - Context lifecycle (create, open, close, destroy)
- * - Directory operations (readdir, stat, get_track_filename)
- * - File operations (open, close, read, seek, tell)
- * - ID3 metadata operations
- * - Frame size calculations for different channel counts
- * - DSF header generation validation
- * - Error handling
- * Run with Valgrind for memory leak detection:
- *   valgrind --leak-check=full --show-leak-kinds=all ./test_sacd_vfs
- * Include the VFS header
- *
+ * @brief Tests for one SACD image as DSF files
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
  * License as published by the Free Software Foundation; either
@@ -29,1801 +17,973 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <libsacdvfs/sacd_vfs.h>
+#include "sacd_id3.h"
 
-#include <libsacd/sacd.h>
-
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
-#include <setjmp.h>
+#include <stdint.h>
+
 #include <cmocka.h>
 
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
-#include <stdint.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include <libsacdvfs/sacd_vfs.h>
+#include <libsautil/compat.h>
+#include <libsautil/macros.h>
+#include <libsautil/mem.h>
+#include <libsautil/sa_path.h>
+#include <libsautil/sa_threads.h>
+#include <libsautil/sa_tpool.h>
+
+#include "dsf_expected.h"
+#include "iso_builder.h"
+
+#define ISO_PATH "disc.iso"
+#define SIDECAR_PATH ISO_PATH ".xml"
+
+#define PAUSE 5
+#define FRAMES 60
+#define TAG_PATH "/Test album/Stereo/01. First.dsf"
+
+static const iso_track_t s_tracks[] = {
+    {.pause = PAUSE, .frames = FRAMES, .title = "First"},
+    {.frames = 17, .title = "Second/part: two", .performer = "Somebody"},
+    {.frames = 1},
+};
 
-/* =============================================================================
- * Test Constants - Verify Frame Size Definitions
- * ===========================================================================*/
-
-/* Expected values based on SACD specification */
-#define EXPECTED_FRAME_SIZE_64          4704    /* 588 samples * 64 bits / 8 */
-#define EXPECTED_MAX_CHANNEL_COUNT      6
-#define EXPECTED_MAX_DSD_SIZE           28224   /* 4704 * 6 */
-#define EXPECTED_FRAMES_PER_SEC         75
-#define EXPECTED_SAMPLES_PER_FRAME      588
-#define EXPECTED_SAMPLING_FREQUENCY     2822400 /* 588 * 64 * 75 */
-
-/* DSF chunk sizes */
-#define EXPECTED_DSF_DSD_CHUNK_SIZE     28
-#define EXPECTED_DSF_FMT_CHUNK_SIZE     52
-#define EXPECTED_DSF_DATA_HEADER_SIZE   12
-#define EXPECTED_DSF_BLOCK_SIZE         4096
-
-/* =============================================================================
- * Setup and Teardown Functions
- * ===========================================================================*/
-
-static int group_setup(void **state)
-{
-    (void)state;
-    return 0;
-}
-
-static int group_teardown(void **state)
-{
-    (void)state;
-    return 0;
-}
-
-/* =============================================================================
- * Test: Frame Size Constants Verification
- * ===========================================================================*/
-
-/**
- * @brief Verify SACD frame size constants match specification
- */
-static void test_frame_size_constants(void **state)
-{
-    (void)state;
-
-    /* Verify SACD_FRAME_SIZE_64 = 4704 bytes per channel */
-    assert_int_equal(SACD_FRAME_SIZE_64, EXPECTED_FRAME_SIZE_64);
-
-    /* Verify MAX_CHANNEL_COUNT = 6 */
-    assert_int_equal(MAX_CHANNEL_COUNT, EXPECTED_MAX_CHANNEL_COUNT);
-
-    /* Verify SACD_MAX_DSD_SIZE = 4704 * 6 = 28224 bytes */
-    assert_int_equal(SACD_MAX_DSD_SIZE, EXPECTED_MAX_DSD_SIZE);
-
-    /* Verify frame rate = 75 fps */
-    assert_int_equal(SACD_FRAMES_PER_SEC, EXPECTED_FRAMES_PER_SEC);
-
-    /* Verify samples per frame = 588 */
-    assert_int_equal(SACD_SAMPLES_PER_FRAME, EXPECTED_SAMPLES_PER_FRAME);
-
-    /* Verify sampling frequency = 2822400 Hz */
-    assert_int_equal(SACD_SAMPLING_FREQUENCY, EXPECTED_SAMPLING_FREQUENCY);
-}
-
-/**
- * @brief Verify DSF chunk size constants
- */
-static void test_dsf_chunk_constants(void **state)
-{
-    (void)state;
-
-    assert_int_equal(DSF_DSD_CHUNK_SIZE, EXPECTED_DSF_DSD_CHUNK_SIZE);
-    assert_int_equal(DSF_FMT_CHUNK_SIZE, EXPECTED_DSF_FMT_CHUNK_SIZE);
-    assert_int_equal(DSF_DATA_CHUNK_HEADER_SIZE, EXPECTED_DSF_DATA_HEADER_SIZE);
-    assert_int_equal(DSF_BLOCK_SIZE_PER_CHANNEL, EXPECTED_DSF_BLOCK_SIZE);
-
-    /* Verify audio data offset calculation */
-    size_t expected_offset = EXPECTED_DSF_DSD_CHUNK_SIZE + EXPECTED_DSF_FMT_CHUNK_SIZE;
-    assert_int_equal(DSF_AUDIO_DATA_OFFSET, expected_offset);
-}
-
-/**
- * @brief Verify frame size calculations for different channel counts
- */
-static void test_frame_size_calculations(void **state)
-{
-    (void)state;
-
-    /* Mono: 1 channel = 4704 bytes */
-    size_t mono_frame = SACD_FRAME_SIZE_64 * 1;
-    assert_int_equal(mono_frame, 4704);
-
-    /* Stereo: 2 channels = 9408 bytes */
-    size_t stereo_frame = SACD_FRAME_SIZE_64 * 2;
-    assert_int_equal(stereo_frame, 9408);
-
-    /* 5 channels = 23520 bytes */
-    size_t five_ch_frame = SACD_FRAME_SIZE_64 * 5;
-    assert_int_equal(five_ch_frame, 23520);
-
-    /* 6 channels (5.1) = 28224 bytes */
-    size_t six_ch_frame = SACD_FRAME_SIZE_64 * 6;
-    assert_int_equal(six_ch_frame, 28224);
-    assert_int_equal(six_ch_frame, SACD_MAX_DSD_SIZE);
-}
-
-/* =============================================================================
- * Test: VFS Context Lifecycle
- * ===========================================================================*/
-
-/**
- * @brief Test VFS context creation
- */
-static void test_vfs_create(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    assert_non_null(ctx);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test VFS context destruction with NULL
- */
-static void test_vfs_destroy_null(void **state)
-{
-    (void)state;
-
-    /* Should not crash with NULL */
-    sacd_vfs_destroy(NULL);
-}
-
-/**
- * @brief Test VFS open with NULL context
- */
-static void test_vfs_open_null_context(void **state)
-{
-    (void)state;
-
-    int ret = sacd_vfs_open(NULL, "test.iso");
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-}
-
-/**
- * @brief Test VFS open with NULL path
- */
-static void test_vfs_open_null_path(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    assert_non_null(ctx);
-
-    int ret = sacd_vfs_open(ctx, NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test VFS open with nonexistent file
- */
-static void test_vfs_open_nonexistent_file(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    assert_non_null(ctx);
-
-    int ret = sacd_vfs_open(ctx, "nonexistent_file_12345.iso");
-    assert_int_not_equal(ret, SACD_VFS_OK);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test VFS close with NULL context
- */
-static void test_vfs_close_null(void **state)
-{
-    (void)state;
-
-    int ret = sacd_vfs_close(NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-}
-
-/* =============================================================================
- * Test: Directory Operations (with NULL/Invalid Parameters)
- * ===========================================================================*/
-
-/**
- * @brief Test get_album_name with NULL parameters
- */
-static void test_get_album_name_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    char buffer[256];
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_get_album_name(NULL, buffer, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL buffer */
-    ret = sacd_vfs_get_album_name(ctx, NULL, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Zero size */
-    ret = sacd_vfs_get_album_name(ctx, buffer, 0);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Not open */
-    ret = sacd_vfs_get_album_name(ctx, buffer, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_NOT_OPEN);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test has_area with NULL context
- */
-static void test_has_area_null_context(void **state)
-{
-    (void)state;
-
-    bool result = sacd_vfs_has_area(NULL, SACD_VFS_AREA_STEREO);
-    assert_false(result);
-}
-
-/**
- * @brief Test has_area with invalid area
- */
-static void test_has_area_invalid(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    assert_non_null(ctx);
-
-    /* Invalid area type (greater than MULTICHANNEL) */
-    bool result = sacd_vfs_has_area(ctx, (sacd_vfs_area_t)99);
-    assert_false(result);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test get_track_count with NULL parameters
- */
-static void test_get_track_count_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    uint8_t count;
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_get_track_count(NULL, SACD_VFS_AREA_STEREO, &count);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL count pointer */
-    ret = sacd_vfs_get_track_count(ctx, SACD_VFS_AREA_STEREO, NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Not open */
-    ret = sacd_vfs_get_track_count(ctx, SACD_VFS_AREA_STEREO, &count);
-    assert_int_equal(ret, SACD_VFS_ERROR_NOT_OPEN);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test get_track_filename with NULL parameters
- */
-static void test_get_track_filename_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    char buffer[256];
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_get_track_filename(NULL, SACD_VFS_AREA_STEREO, 1, buffer, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL buffer */
-    ret = sacd_vfs_get_track_filename(ctx, SACD_VFS_AREA_STEREO, 1, NULL, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Zero size */
-    ret = sacd_vfs_get_track_filename(ctx, SACD_VFS_AREA_STEREO, 1, buffer, 0);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Track number 0 */
-    ret = sacd_vfs_get_track_filename(ctx, SACD_VFS_AREA_STEREO, 0, buffer, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test readdir with NULL parameters
- */
-static void test_readdir_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_readdir(NULL, "/", NULL, NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL path */
-    ret = sacd_vfs_readdir(ctx, NULL, NULL, NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL callback */
-    ret = sacd_vfs_readdir(ctx, "/", NULL, NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test stat with NULL parameters
- */
-static void test_stat_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    sacd_vfs_entry_t entry;
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_stat(NULL, "/", &entry);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL path */
-    ret = sacd_vfs_stat(ctx, NULL, &entry);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL entry */
-    ret = sacd_vfs_stat(ctx, "/", NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/* =============================================================================
- * Test: File Operations (with NULL/Invalid Parameters)
- * ===========================================================================*/
-
-/**
- * @brief Test file_open with NULL parameters
- */
-static void test_file_open_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    sacd_vfs_file_t *file = NULL;
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_file_open(NULL, "/path/to/file.dsf", &file);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL path */
-    ret = sacd_vfs_file_open(ctx, NULL, &file);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL file pointer */
-    ret = sacd_vfs_file_open(ctx, "/path/to/file.dsf", NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Not open */
-    ret = sacd_vfs_file_open(ctx, "/path/to/file.dsf", &file);
-    assert_int_equal(ret, SACD_VFS_ERROR_NOT_OPEN);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test file_close with NULL
- */
-static void test_file_close_null(void **state)
-{
-    (void)state;
-
-    int ret = sacd_vfs_file_close(NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-}
-
-/**
- * @brief Test file_get_info with NULL parameters
- */
-static void test_file_get_info_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_file_info_t info;
-    int ret;
-
-    /* NULL file */
-    ret = sacd_vfs_file_get_info(NULL, &info);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-}
-
-/**
- * @brief Test file_read with NULL parameters
- */
-static void test_file_read_null_params(void **state)
-{
-    (void)state;
-
-    uint8_t buffer[1024];
-    size_t bytes_read;
-    int ret;
-
-    /* NULL file */
-    ret = sacd_vfs_file_read(NULL, buffer, sizeof(buffer), &bytes_read);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-}
-
-/**
- * @brief Test file_seek with NULL file
- */
-static void test_file_seek_null(void **state)
-{
-    (void)state;
-
-    int ret = sacd_vfs_file_seek(NULL, 0, SEEK_SET);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-}
-
-/**
- * @brief Test file_tell with NULL parameters
- */
-static void test_file_tell_null_params(void **state)
-{
-    (void)state;
-
-    uint64_t position;
-    int ret;
-
-    /* NULL file */
-    ret = sacd_vfs_file_tell(NULL, &position);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-}
-
-/* =============================================================================
- * Test: ID3 Metadata Operations
- * ===========================================================================*/
-
-/**
- * @brief Test get_id3_tag with NULL parameters
- */
-static void test_get_id3_tag_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    uint8_t *buffer = NULL;
-    size_t size = 0;
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_get_id3_tag(NULL, SACD_VFS_AREA_STEREO, 1, &buffer, &size);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL buffer pointer */
-    ret = sacd_vfs_get_id3_tag(ctx, SACD_VFS_AREA_STEREO, 1, NULL, &size);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL size pointer */
-    ret = sacd_vfs_get_id3_tag(ctx, SACD_VFS_AREA_STEREO, 1, &buffer, NULL);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Track number 0 */
-    ret = sacd_vfs_get_id3_tag(ctx, SACD_VFS_AREA_STEREO, 0, &buffer, &size);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/**
- * @brief Test set_id3_overlay with NULL parameters
- */
-static void test_set_id3_overlay_null_params(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    uint8_t buffer[256] = {0};
-    int ret;
-
-    /* NULL context */
-    ret = sacd_vfs_set_id3_overlay(NULL, SACD_VFS_AREA_STEREO, 1, buffer, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* NULL buffer */
-    ret = sacd_vfs_set_id3_overlay(ctx, SACD_VFS_AREA_STEREO, 1, NULL, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Zero size */
-    ret = sacd_vfs_set_id3_overlay(ctx, SACD_VFS_AREA_STEREO, 1, buffer, 0);
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    /* Track number 0 */
-    ret = sacd_vfs_set_id3_overlay(ctx, SACD_VFS_AREA_STEREO, 0, buffer, sizeof(buffer));
-    assert_int_equal(ret, SACD_VFS_ERROR_INVALID_PARAMETER);
-
-    sacd_vfs_destroy(ctx);
-}
-
-/* =============================================================================
- * Test: Error String Function
- * ===========================================================================*/
-
-/**
- * @brief Test error string conversion
- */
-static void test_error_strings(void **state)
-{
-    (void)state;
-
-    const char *str;
-
-    /* Success */
-    str = sacd_vfs_error_string(SACD_VFS_OK);
-    assert_non_null(str);
-    assert_string_equal(str, "Success");
-
-    /* Known error codes */
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_INVALID_PARAMETER);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_NOT_FOUND);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_IO);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_MEMORY);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_NOT_OPEN);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_SEEK);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_READ);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_FORMAT);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_DST_DECODE);
-    assert_non_null(str);
-
-    str = sacd_vfs_error_string(SACD_VFS_ERROR_EOF);
-    assert_non_null(str);
-
-    /* Unknown error code */
-    str = sacd_vfs_error_string(-9999);
-    assert_non_null(str);
-    assert_string_equal(str, "Unknown error");
-}
-
-/* =============================================================================
- * Test: DSF Header Structure Verification
- * ===========================================================================*/
-
-/**
- * @brief Verify DSF header total size
- */
-static void test_dsf_header_size(void **state)
-{
-    (void)state;
-
-    /* DSF header consists of:
-     * - DSD chunk: 28 bytes
-     * - fmt chunk: 52 bytes
-     * - data chunk header: 12 bytes
-     * Total: 92 bytes
-     */
-    size_t total_header = DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE + DSF_DATA_CHUNK_HEADER_SIZE;
-    assert_int_equal(total_header, 92);
-}
-
-/**
- * @brief Verify audio data size calculations for stereo
- */
-static void test_audio_data_size_stereo(void **state)
-{
-    (void)state;
-
-    /* For a 1-second stereo track:
-     * - Frames: 75 (SACD_FRAMES_PER_SEC)
-     * - Bytes per channel: 75 * 4704 = 352800
-     * - Blocks per channel: ceil(352800 / 4096) = 87
-     * - Audio data size: 87 * 4096 * 2 = 712704 bytes
-     */
-    uint32_t frames = 75;
-    uint32_t channels = 2;
-    size_t bytes_per_channel = (size_t)frames * SACD_FRAME_SIZE_64;
-    size_t num_blocks = (bytes_per_channel + DSF_BLOCK_SIZE_PER_CHANNEL - 1) / DSF_BLOCK_SIZE_PER_CHANNEL;
-    size_t audio_size = num_blocks * DSF_BLOCK_SIZE_PER_CHANNEL * channels;
-
-    assert_int_equal(bytes_per_channel, 352800);
-    assert_int_equal(num_blocks, 87);
-    assert_int_equal(audio_size, 712704);
-}
-
-/**
- * @brief Verify audio data size calculations for 5.1 surround
- */
-static void test_audio_data_size_multichannel(void **state)
-{
-    (void)state;
-
-    /* For a 1-second 5.1 channel track:
-     * - Frames: 75
-     * - Bytes per channel: 75 * 4704 = 352800
-     * - Blocks per channel: ceil(352800 / 4096) = 87
-     * - Audio data size: 87 * 4096 * 6 = 2138112 bytes
-     */
-    uint32_t frames = 75;
-    uint32_t channels = 6;
-    size_t bytes_per_channel = (size_t)frames * SACD_FRAME_SIZE_64;
-    size_t num_blocks = (bytes_per_channel + DSF_BLOCK_SIZE_PER_CHANNEL - 1) / DSF_BLOCK_SIZE_PER_CHANNEL;
-    size_t audio_size = num_blocks * DSF_BLOCK_SIZE_PER_CHANNEL * channels;
-
-    assert_int_equal(bytes_per_channel, 352800);
-    assert_int_equal(num_blocks, 87);
-    assert_int_equal(audio_size, 2138112);
-}
-
-/* =============================================================================
- * Test: Lookahead Buffer Configuration
- * ===========================================================================*/
-
-/**
- * @brief Verify DST lookahead buffer size
- */
-static void test_dst_lookahead_buffer(void **state)
-{
-    (void)state;
-
-    /* DST_LOOKAHEAD_FRAMES should be 25 seconds worth of frames */
-    size_t expected_frames = 25 * SACD_FRAMES_PER_SEC;
-    assert_int_equal(expected_frames, 1875);
-    assert_int_equal(DST_LOOKAHEAD_FRAMES, expected_frames);
-}
-
-/* =============================================================================
- * Test: Area Type Enumeration
- * ===========================================================================*/
-
-/**
- * @brief Verify area type enumeration values
- */
-static void test_area_types(void **state)
-{
-    (void)state;
-
-    assert_int_equal(SACD_VFS_AREA_STEREO, 0);
-    assert_int_equal(SACD_VFS_AREA_MULTICHANNEL, 1);
-}
-
-/**
- * @brief Verify frame format enumeration values
- */
-static void test_frame_format_types(void **state)
-{
-    (void)state;
-
-    /* Frame formats should match SACD specification */
-    assert_int_equal(SACD_VFS_FRAME_DST, 0);
-    assert_int_equal(SACD_VFS_FRAME_DSD_3_IN_14, 2);
-    assert_int_equal(SACD_VFS_FRAME_DSD_3_IN_16, 3);
-}
-
-/* =============================================================================
- * Test: Path Length Limits
- * ===========================================================================*/
-
-/**
- * @brief Verify path length constants
- */
-static void test_path_limits(void **state)
-{
-    (void)state;
-
-    /* Verify reasonable path limits */
-    assert_true(SACD_VFS_MAX_PATH >= 256);
-    assert_true(SACD_VFS_MAX_FILENAME >= 128);
-    assert_int_equal(SACD_VFS_MAX_TRACKS, MAX_TRACK_COUNT);
-}
-
-/* =============================================================================
- * Test: Context State Transitions
- * ===========================================================================*/
-
-/**
- * @brief Test multiple create/destroy cycles
- */
-static void test_multiple_create_destroy(void **state)
-{
-    (void)state;
-
-    for (int i = 0; i < 10; i++) {
-        sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-        assert_non_null(ctx);
-        sacd_vfs_destroy(ctx);
-    }
-}
-
-/**
- * @brief Test close on not-open context
- */
-static void test_close_not_open(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    assert_non_null(ctx);
-
-    /* Close should handle not-open gracefully */
-    int ret = sacd_vfs_close(ctx);
-    /* This may return OK or an error depending on implementation */
-    (void)ret;
-
-    sacd_vfs_destroy(ctx);
-}
-
-/* =============================================================================
- * Test: Entry Type Enumeration
- * ===========================================================================*/
-
-/**
- * @brief Verify entry type enumeration values
- */
-static void test_entry_types(void **state)
-{
-    (void)state;
-
-    assert_int_equal(SACD_VFS_ENTRY_DIRECTORY, 0);
-    assert_int_equal(SACD_VFS_ENTRY_FILE, 1);
-}
-
-/* =============================================================================
- * Test: Memory Safety with Repeated Operations
- * ===========================================================================*/
-
-/**
- * @brief Test repeated open attempts on same context
- */
-static void test_repeated_open_attempts(void **state)
-{
-    (void)state;
-
-    sacd_vfs_ctx_t *ctx = sacd_vfs_create();
-    assert_non_null(ctx);
-
-    /* Multiple failed opens should not leak memory */
-    for (int i = 0; i < 5; i++) {
-        int ret = sacd_vfs_open(ctx, "nonexistent_file.iso");
-        assert_int_not_equal(ret, SACD_VFS_OK);
-    }
-
-    sacd_vfs_destroy(ctx);
-}
-
-/* =============================================================================
- * Test: Block Size Alignment
- * ===========================================================================*/
-
-/**
- * @brief Verify DSF block alignment calculations
- */
-static void test_block_alignment(void **state)
-{
-    (void)state;
-
-    /* Test various byte counts and verify block alignment */
-    size_t test_sizes[] = {1, 4095, 4096, 4097, 8192, 10000};
-    size_t expected_blocks[] = {1, 1, 1, 2, 2, 3};
-
-    for (size_t i = 0; i < sizeof(test_sizes) / sizeof(test_sizes[0]); i++) {
-        size_t bytes = test_sizes[i];
-        size_t blocks = (bytes + DSF_BLOCK_SIZE_PER_CHANNEL - 1) / DSF_BLOCK_SIZE_PER_CHANNEL;
-        assert_int_equal(blocks, expected_blocks[i]);
-    }
-}
-
-/* =============================================================================
- * Test: Duration Calculation
- * ===========================================================================*/
-
-/**
- * @brief Verify duration calculation from frame count
- */
-static void test_duration_calculation(void **state)
-{
-    (void)state;
-
-    /* 75 frames = 1 second */
-    uint32_t frames_1s = 75;
-    double duration_1s = (double)frames_1s / SACD_FRAMES_PER_SEC;
-    assert_true(duration_1s >= 0.999 && duration_1s <= 1.001);
-
-    /* 750 frames = 10 seconds */
-    uint32_t frames_10s = 750;
-    double duration_10s = (double)frames_10s / SACD_FRAMES_PER_SEC;
-    assert_true(duration_10s >= 9.999 && duration_10s <= 10.001);
-
-    /* 4500 frames = 60 seconds = 1 minute */
-    uint32_t frames_60s = 4500;
-    double duration_60s = (double)frames_60s / SACD_FRAMES_PER_SEC;
-    assert_true(duration_60s >= 59.999 && duration_60s <= 60.001);
-}
-
-/* =============================================================================
- * Test: Sample Count Calculation
- * ===========================================================================*/
-
-/**
- * @brief Verify sample count calculation
- */
-static void test_sample_count_calculation(void **state)
-{
-    (void)state;
-
-    /* For 1 second of audio:
-     * Frames: 75
-     * Samples per frame: 588
-     * Bits per sample: 1 (DSD)
-     * Total samples per channel: 75 * 588 * 8 = 352800
-     */
-    uint32_t frames = 75;
-    uint64_t sample_count = (uint64_t)frames * SACD_SAMPLES_PER_FRAME * 8;
-    assert_int_equal(sample_count, 352800);
-}
-
-/* =============================================================================
- * Test: DSF Virtual File Structure and Region Calculations
- * ===========================================================================*/
-
-/**
- * @brief Helper structure to simulate DSF file layout for testing
- */
 typedef struct {
-    uint32_t channel_count;
-    uint32_t frame_count;
-    size_t id3_size;
+    iso_disc_t disc;
+    iso_image_t image;
+    sacd_vfs_ctx_t *ctx;
+    sa_tpool *pool;
+} fixture_t;
 
-    /* Calculated values */
-    size_t header_size;
-    size_t audio_data_size;
-    size_t padding_size;
-    size_t metadata_offset;
-    size_t total_file_size;
-} dsf_layout_t;
-
-/**
- * @brief Calculate DSF file layout for given parameters
- */
-static void calculate_dsf_layout(dsf_layout_t *layout)
+static void remove_files(void)
 {
-    /* DSF header: DSD chunk (28) + fmt chunk (52) + data chunk header (12) = 92 bytes */
-    layout->header_size = DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE + DSF_DATA_CHUNK_HEADER_SIZE;
-
-    /* Audio data: block-aligned per channel */
-    size_t bytes_per_channel = (size_t)layout->frame_count * SACD_FRAME_SIZE_64;
-    size_t num_blocks = (bytes_per_channel + DSF_BLOCK_SIZE_PER_CHANNEL - 1) / DSF_BLOCK_SIZE_PER_CHANNEL;
-    size_t padded_bytes_per_channel = num_blocks * DSF_BLOCK_SIZE_PER_CHANNEL;
-    layout->audio_data_size = padded_bytes_per_channel * layout->channel_count;
-
-    /* Padding: difference between padded and actual data */
-    size_t actual_audio_bytes = bytes_per_channel * layout->channel_count;
-    layout->padding_size = layout->audio_data_size - actual_audio_bytes;
-
-    /* Metadata offset: header + audio data (including padding) */
-    layout->metadata_offset = layout->header_size + layout->audio_data_size;
-
-    /* Total file size: header + audio + metadata */
-    layout->total_file_size = layout->metadata_offset + layout->id3_size;
+    remove(ISO_PATH);
+    remove(SIDECAR_PATH);
+    remove(SIDECAR_PATH ".bad1");
+    remove(SIDECAR_PATH ".bad2");
 }
 
-/**
- * @brief Test DSF layout for stereo 1-second track
- */
-static void test_dsf_layout_stereo_1sec(void **state)
+static int setup(void **state)
 {
-    (void)state;
+    fixture_t *f = calloc(1, sizeof(*f));
 
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,  /* 1 second */
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Header should be 92 bytes */
-    assert_int_equal(layout.header_size, 92);
-
-    /* Audio: 75 frames * 4704 bytes/ch = 352800 bytes/ch
-     * Blocks: ceil(352800 / 4096) = 87 blocks
-     * Padded: 87 * 4096 = 356352 bytes/ch
-     * Total: 356352 * 2 = 712704 bytes
-     */
-    assert_int_equal(layout.audio_data_size, 712704);
-
-    /* Padding: 712704 - (352800 * 2) = 712704 - 705600 = 7104 bytes */
-    assert_int_equal(layout.padding_size, 7104);
-
-    /* Metadata offset: 92 + 712704 = 712796 */
-    assert_int_equal(layout.metadata_offset, 712796);
-
-    /* Total: 712796 + 256 = 713052 */
-    assert_int_equal(layout.total_file_size, 713052);
+    remove_files();
+    f->ctx = sacd_vfs_create();
+    f->pool = sa_tpool_init(4);
+    *state = f;
+    return f->ctx && f->pool ? 0 : -1;
 }
 
-/**
- * @brief Test DSF layout for 5.1 surround 1-second track
- */
-static void test_dsf_layout_multichannel_1sec(void **state)
+static int teardown(void **state)
 {
-    (void)state;
+    fixture_t *f = *state;
 
-    dsf_layout_t layout = {
-        .channel_count = 6,
-        .frame_count = 75,  /* 1 second */
-        .id3_size = 512
-    };
-    calculate_dsf_layout(&layout);
-
-    assert_int_equal(layout.header_size, 92);
-
-    /* Audio: 75 frames * 4704 bytes/ch = 352800 bytes/ch
-     * Blocks: 87 blocks/ch
-     * Padded: 356352 bytes/ch
-     * Total: 356352 * 6 = 2138112 bytes
-     */
-    assert_int_equal(layout.audio_data_size, 2138112);
-
-    /* Padding: 2138112 - (352800 * 6) = 2138112 - 2116800 = 21312 bytes */
-    assert_int_equal(layout.padding_size, 21312);
-
-    /* Metadata offset: 92 + 2138112 = 2138204 */
-    assert_int_equal(layout.metadata_offset, 2138204);
+    sacd_vfs_destroy(f->ctx);
+    sa_tpool_destroy(f->pool);
+    iso_free(&f->image);
+    free(f);
+    remove_files();
+    return 0;
 }
 
-/**
- * @brief Test DSF layout for mono track
- */
-static void test_dsf_layout_mono(void **state)
+static void set_area(iso_area_t *area, int channels, frame_format_t format)
 {
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 1,
-        .frame_count = 150,  /* 2 seconds */
-        .id3_size = 128
-    };
-    calculate_dsf_layout(&layout);
-
-    assert_int_equal(layout.header_size, 92);
-
-    /* Audio: 150 frames * 4704 bytes = 705600 bytes
-     * Blocks: ceil(705600 / 4096) = 173 blocks
-     * Padded: 173 * 4096 = 708608 bytes
-     */
-    assert_int_equal(layout.audio_data_size, 708608);
-
-    /* Padding: 708608 - 705600 = 3008 bytes */
-    assert_int_equal(layout.padding_size, 3008);
+    area->channels = channels;
+    area->format = format;
+    area->tracks = s_tracks;
+    area->track_count = 3;
+    area->get_frame =
+        format == FRAME_FORMAT_DST ? dsf_expected_dst_frame : dsf_expected_dsd_frame;
+    area->opaque = area;
 }
 
-/**
- * @brief Test DSF layout for long track (5 minutes)
- */
-static void test_dsf_layout_long_track(void **state)
+static void write_image(fixture_t *f)
 {
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75 * 60 * 5,  /* 5 minutes = 22500 frames */
-        .id3_size = 1024
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Verify calculations are consistent */
-    assert_int_equal(layout.header_size, 92);
-    assert_true(layout.audio_data_size > 0);
-    assert_true(layout.metadata_offset == layout.header_size + layout.audio_data_size);
-    assert_true(layout.total_file_size == layout.metadata_offset + layout.id3_size);
-
-    /* Audio data should be block-aligned */
-    assert_int_equal(layout.audio_data_size % (DSF_BLOCK_SIZE_PER_CHANNEL * 2), 0);
+    assert_true(iso_write(&f->image, ISO_PATH, 0, 0));
 }
 
-/* =============================================================================
- * Test: Seek Position Calculations
- * ===========================================================================*/
-
-/**
- * @brief Test seek to header region
- */
-static void test_seek_calculation_header(void **state)
+static void build_image(fixture_t *f)
 {
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Position 0: Start of DSD chunk */
-    uint64_t pos = 0;
-    assert_true(pos < layout.header_size);
-
-    /* Position 27: Last byte of DSD chunk */
-    pos = 27;
-    assert_true(pos < layout.header_size);
-
-    /* Position 28: Start of fmt chunk */
-    pos = 28;
-    assert_true(pos < layout.header_size);
-
-    /* Position 79: Last byte of fmt chunk */
-    pos = 79;
-    assert_true(pos < layout.header_size);
-
-    /* Position 80: Start of data chunk header */
-    pos = 80;
-    assert_true(pos < layout.header_size);
-
-    /* Position 91: Last byte of header */
-    pos = 91;
-    assert_true(pos < layout.header_size);
-
-    /* Position 92: First byte of audio data */
-    pos = 92;
-    assert_true(pos >= layout.header_size);
-    assert_true(pos < layout.metadata_offset);
+    iso_free(&f->image);
+    iso_build(&f->disc, &f->image);
+    write_image(f);
 }
 
-/**
- * @brief Test seek to audio data region
- */
-static void test_seek_calculation_audio(void **state)
+/** Stereo area with the format, optionally a multichannel one. */
+static void make_disc(fixture_t *f, frame_format_t format, int multichannel)
 {
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* First byte of audio data */
-    uint64_t pos = layout.header_size;
-    assert_true(pos >= layout.header_size);
-    assert_true(pos < layout.metadata_offset);
-
-    /* Middle of audio data */
-    pos = layout.header_size + layout.audio_data_size / 2;
-    assert_true(pos >= layout.header_size);
-    assert_true(pos < layout.metadata_offset);
-
-    /* Last byte before padding (actual audio data end) */
-    size_t actual_audio = (size_t)layout.frame_count * SACD_FRAME_SIZE_64 * layout.channel_count;
-    pos = layout.header_size + actual_audio - 1;
-    assert_true(pos >= layout.header_size);
-    assert_true(pos < layout.metadata_offset);
-
-    /* First byte of padding region */
-    pos = layout.header_size + actual_audio;
-    assert_true(pos >= layout.header_size);
-    assert_true(pos < layout.metadata_offset);
-    /* This is in the padding region */
-
-    /* Last byte before metadata */
-    pos = layout.metadata_offset - 1;
-    assert_true(pos >= layout.header_size);
-    assert_true(pos < layout.metadata_offset);
-}
-
-/**
- * @brief Test seek to metadata region
- */
-static void test_seek_calculation_metadata(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* First byte of metadata (ID3 tag) */
-    uint64_t pos = layout.metadata_offset;
-    assert_true(pos >= layout.metadata_offset);
-    assert_true(pos < layout.total_file_size);
-
-    /* Middle of metadata */
-    pos = layout.metadata_offset + layout.id3_size / 2;
-    assert_true(pos >= layout.metadata_offset);
-    assert_true(pos < layout.total_file_size);
-
-    /* Last byte of file */
-    pos = layout.total_file_size - 1;
-    assert_true(pos >= layout.metadata_offset);
-    assert_true(pos < layout.total_file_size);
-
-    /* Beyond EOF */
-    pos = layout.total_file_size;
-    assert_true(pos >= layout.total_file_size);
-}
-
-/**
- * @brief Test frame calculation from audio position
- */
-static void test_seek_frame_calculation(void **state)
-{
-    (void)state;
-
-    /* For stereo (2 channels):
-     * SACD_FRAME_SIZE_64 = 4704 bytes per channel
-     * DSF_BLOCK_SIZE_PER_CHANNEL = 4096 bytes
-     * blocks_per_frame = ceil(4704 / 4096) = 2
-     * frame_block_size = 2 * 4096 * 2 = 16384 bytes per frame in DSF
-     */
-    uint32_t channels = 2;
-    size_t bytes_per_channel_per_frame = SACD_FRAME_SIZE_64;
-    size_t blocks_per_frame = (bytes_per_channel_per_frame + DSF_BLOCK_SIZE_PER_CHANNEL - 1) /
-                              DSF_BLOCK_SIZE_PER_CHANNEL;
-    size_t frame_block_size = blocks_per_frame * DSF_BLOCK_SIZE_PER_CHANNEL * channels;
-
-    assert_int_equal(blocks_per_frame, 2);
-    assert_int_equal(frame_block_size, 16384);
-
-    /* Audio offset 0 -> frame 0 */
-    uint64_t audio_offset = 0;
-    uint32_t frame = (uint32_t)(audio_offset / frame_block_size);
-    assert_int_equal(frame, 0);
-
-    /* Audio offset 16383 -> still frame 0 */
-    audio_offset = 16383;
-    frame = (uint32_t)(audio_offset / frame_block_size);
-    assert_int_equal(frame, 0);
-
-    /* Audio offset 16384 -> frame 1 */
-    audio_offset = 16384;
-    frame = (uint32_t)(audio_offset / frame_block_size);
-    assert_int_equal(frame, 1);
-
-    /* Audio offset 32768 -> frame 2 */
-    audio_offset = 32768;
-    frame = (uint32_t)(audio_offset / frame_block_size);
-    assert_int_equal(frame, 2);
-}
-
-/**
- * @brief Test frame calculation for multichannel
- */
-static void test_seek_frame_calculation_multichannel(void **state)
-{
-    (void)state;
-
-    /* For 6 channels:
-     * blocks_per_frame = 2 (same as stereo)
-     * frame_block_size = 2 * 4096 * 6 = 49152 bytes per frame in DSF
-     */
-    uint32_t channels = 6;
-    size_t bytes_per_channel_per_frame = SACD_FRAME_SIZE_64;
-    size_t blocks_per_frame = (bytes_per_channel_per_frame + DSF_BLOCK_SIZE_PER_CHANNEL - 1) /
-                              DSF_BLOCK_SIZE_PER_CHANNEL;
-    size_t frame_block_size = blocks_per_frame * DSF_BLOCK_SIZE_PER_CHANNEL * channels;
-
-    assert_int_equal(blocks_per_frame, 2);
-    assert_int_equal(frame_block_size, 49152);
-
-    /* Audio offset 49151 -> frame 0 */
-    uint64_t audio_offset = 49151;
-    uint32_t frame = (uint32_t)(audio_offset / frame_block_size);
-    assert_int_equal(frame, 0);
-
-    /* Audio offset 49152 -> frame 1 */
-    audio_offset = 49152;
-    frame = (uint32_t)(audio_offset / frame_block_size);
-    assert_int_equal(frame, 1);
-}
-
-/* =============================================================================
- * Test: Padding Calculations
- * ===========================================================================*/
-
-/**
- * @brief Test padding byte value (should be 0x69)
- */
-static void test_padding_byte_value(void **state)
-{
-    (void)state;
-
-    /* DSF specification uses 0x69 for padding */
-    uint8_t padding_byte = 0x69;
-    assert_int_equal(padding_byte, 0x69);
-}
-
-/**
- * @brief Test padding size calculation for various frame counts
- */
-static void test_padding_size_various_frames(void **state)
-{
-    (void)state;
-
-    /* Test cases: frame_count -> expected padding per channel */
-    struct {
-        uint32_t frames;
-        uint32_t channels;
-        size_t expected_padding;
-    } test_cases[] = {
-        /* 1 frame: 4704 bytes, 2 blocks (8192), padding = 8192 - 4704 = 3488 per channel */
-        {1, 2, 3488 * 2},
-        /* 75 frames: 352800 bytes, 87 blocks (356352), padding = 3552 per channel */
-        {75, 2, 3552 * 2},
-        /* 150 frames: 705600 bytes, 173 blocks (708608), padding = 3008 per channel */
-        {150, 1, 3008},
-        /* Edge case: exact block alignment (not typical but test it) */
-    };
-
-    for (size_t i = 0; i < sizeof(test_cases) / sizeof(test_cases[0]); i++) {
-        size_t bytes_per_channel = (size_t)test_cases[i].frames * SACD_FRAME_SIZE_64;
-        size_t num_blocks = (bytes_per_channel + DSF_BLOCK_SIZE_PER_CHANNEL - 1) / DSF_BLOCK_SIZE_PER_CHANNEL;
-        size_t padded_per_channel = num_blocks * DSF_BLOCK_SIZE_PER_CHANNEL;
-        size_t padding_per_channel = padded_per_channel - bytes_per_channel;
-        size_t total_padding = padding_per_channel * test_cases[i].channels;
-
-        assert_int_equal(total_padding, test_cases[i].expected_padding);
+    iso_default_disc(&f->disc, format);
+    set_area(&f->disc.stereo, 2, format);
+    if (multichannel) {
+        set_area(&f->disc.multichannel, multichannel, FRAME_FORMAT_DST);
     }
+    build_image(f);
+    assert_int_equal(sacd_vfs_open(f->ctx, ISO_PATH), SACD_VFS_OK);
 }
 
-/**
- * @brief Test that padding region is correctly positioned
- */
-static void test_padding_region_position(void **state)
+static uint64_t file_size(fixture_t *f, const char *path)
 {
-    (void)state;
+    sacd_vfs_entry_t entry;
 
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Actual audio data end position */
-    size_t actual_audio = (size_t)layout.frame_count * SACD_FRAME_SIZE_64 * layout.channel_count;
-    size_t actual_audio_end = layout.header_size + actual_audio;
-
-    /* Padding starts right after actual audio */
-    size_t padding_start = actual_audio_end;
-    size_t padding_end = layout.metadata_offset;
-
-    assert_true(padding_start < padding_end);
-    assert_int_equal(padding_end - padding_start, layout.padding_size);
+    assert_int_equal(sacd_vfs_stat(f->ctx, path, &entry), SACD_VFS_OK);
+    assert_int_equal(entry.type, SACD_VFS_ENTRY_FILE);
+    return entry.size;
 }
 
-/* =============================================================================
- * Test: ID3 Metadata Region
- * ===========================================================================*/
-
-/**
- * @brief Test ID3 tag position at end of file
- */
-static void test_id3_position(void **state)
+/** Read a whole file, in pieces of an odd size. */
+static uint8_t *read_all(sacd_vfs_file_t *file, size_t *size)
 {
-    (void)state;
+    sacd_vfs_file_info_t info;
+    uint8_t *data;
+    size_t count;
 
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 1024
-    };
-    calculate_dsf_layout(&layout);
-
-    /* ID3 tag starts at metadata_offset */
-    assert_int_equal(layout.metadata_offset, layout.header_size + layout.audio_data_size);
-
-    /* ID3 tag ends at EOF */
-    assert_int_equal(layout.metadata_offset + layout.id3_size, layout.total_file_size);
-}
-
-/**
- * @brief Test seek to read last few bytes of ID3
- */
-static void test_seek_to_id3_end(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 512
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Seek to last 10 bytes of ID3 */
-    uint64_t seek_pos = layout.total_file_size - 10;
-    assert_true(seek_pos >= layout.metadata_offset);
-    assert_true(seek_pos < layout.total_file_size);
-
-    /* Bytes available to read */
-    size_t available = layout.total_file_size - seek_pos;
-    assert_int_equal(available, 10);
-}
-
-/**
- * @brief Test file with no ID3 tag
- */
-static void test_layout_no_id3(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 0  /* No ID3 tag */
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Metadata offset equals total file size when no ID3 */
-    assert_int_equal(layout.metadata_offset, layout.total_file_size);
-}
-
-/* =============================================================================
- * Test: DST vs DSD Frame Handling
- * ===========================================================================*/
-
-/**
- * @brief Verify frame sizes are same for DST and DSD after decoding
- *
- * Note: DST is losslessly compressed DSD. After decoding, the frame size
- * is identical to raw DSD: SACD_FRAME_SIZE_64 bytes per channel.
- */
-static void test_dst_dsd_frame_size_equivalence(void **state)
-{
-    (void)state;
-
-    /* Both DST (after decode) and raw DSD produce same frame size */
-    size_t dsd_frame_stereo = SACD_FRAME_SIZE_64 * 2;
-    size_t dst_decoded_frame_stereo = SACD_FRAME_SIZE_64 * 2;
-
-    assert_int_equal(dsd_frame_stereo, dst_decoded_frame_stereo);
-    assert_int_equal(dsd_frame_stereo, 9408);
-
-    /* Same for multichannel */
-    size_t dsd_frame_51 = SACD_FRAME_SIZE_64 * 6;
-    size_t dst_decoded_frame_51 = SACD_FRAME_SIZE_64 * 6;
-
-    assert_int_equal(dsd_frame_51, dst_decoded_frame_51);
-    assert_int_equal(dsd_frame_51, SACD_MAX_DSD_SIZE);
-}
-
-/**
- * @brief Verify DSF output is identical for DST and DSD source
- *
- * The VFS produces DSF files regardless of whether the source is
- * DST-encoded or raw DSD. The file structure is identical.
- */
-static void test_dsf_structure_independent_of_source(void **state)
-{
-    (void)state;
-
-    /* DST source layout */
-    dsf_layout_t dst_layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&dst_layout);
-
-    /* DSD source layout (same parameters) */
-    dsf_layout_t dsd_layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&dsd_layout);
-
-    /* Output structure is identical */
-    assert_int_equal(dst_layout.header_size, dsd_layout.header_size);
-    assert_int_equal(dst_layout.audio_data_size, dsd_layout.audio_data_size);
-    assert_int_equal(dst_layout.padding_size, dsd_layout.padding_size);
-    assert_int_equal(dst_layout.metadata_offset, dsd_layout.metadata_offset);
-    assert_int_equal(dst_layout.total_file_size, dsd_layout.total_file_size);
-}
-
-/* =============================================================================
- * Test: Seek Edge Cases
- * ===========================================================================*/
-
-/**
- * @brief Test SEEK_SET from various positions
- */
-static void test_seek_set_positions(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* SEEK_SET to 0 */
-    uint64_t new_pos = 0;
-    assert_int_equal(new_pos, 0);
-
-    /* SEEK_SET to middle of file */
-    new_pos = layout.total_file_size / 2;
-    assert_true(new_pos > 0);
-    assert_true(new_pos < layout.total_file_size);
-
-    /* SEEK_SET to end */
-    new_pos = layout.total_file_size;
-    assert_int_equal(new_pos, layout.total_file_size);
-}
-
-/**
- * @brief Test SEEK_CUR calculations
- */
-static void test_seek_cur_calculations(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Start at position 100, seek forward 50 */
-    uint64_t current_pos = 100;
-    int64_t offset = 50;
-    uint64_t new_pos = current_pos + offset;
-    assert_int_equal(new_pos, 150);
-
-    /* Seek backward 30 */
-    offset = -30;
-    new_pos = current_pos + offset;
-    assert_int_equal(new_pos, 70);
-
-    /* Seek backward past start (should clamp to 0 in implementation) */
-    current_pos = 10;
-    offset = -20;
-    int64_t result = (int64_t)current_pos + offset;
-    assert_true(result < 0);  /* Would be negative - implementation should handle */
-}
-
-/**
- * @brief Test SEEK_END calculations
- */
-static void test_seek_end_calculations(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* SEEK_END with offset 0 -> EOF */
-    uint64_t new_pos = layout.total_file_size;
-    assert_int_equal(new_pos, layout.total_file_size);
-
-    /* SEEK_END with offset -10 -> 10 bytes before EOF */
-    int64_t offset = -10;
-    new_pos = layout.total_file_size + offset;
-    assert_int_equal(new_pos, layout.total_file_size - 10);
-
-    /* SEEK_END with offset -256 -> start of ID3 */
-    offset = -(int64_t)layout.id3_size;
-    new_pos = layout.total_file_size + offset;
-    assert_int_equal(new_pos, layout.metadata_offset);
-}
-
-/**
- * @brief Test seek boundary transitions
- */
-static void test_seek_boundary_transitions(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Header -> Audio boundary */
-    uint64_t pos = layout.header_size - 1;  /* Last byte of header */
-    assert_true(pos < layout.header_size);
-    pos = layout.header_size;  /* First byte of audio */
-    assert_true(pos >= layout.header_size);
-    assert_true(pos < layout.metadata_offset);
-
-    /* Audio -> Metadata boundary */
-    pos = layout.metadata_offset - 1;  /* Last byte of audio/padding */
-    assert_true(pos < layout.metadata_offset);
-    pos = layout.metadata_offset;  /* First byte of metadata */
-    assert_true(pos >= layout.metadata_offset);
-
-    /* Metadata -> EOF boundary */
-    pos = layout.total_file_size - 1;  /* Last byte of file */
-    assert_true(pos < layout.total_file_size);
-    pos = layout.total_file_size;  /* EOF */
-    assert_true(pos >= layout.total_file_size);
-}
-
-/* =============================================================================
- * Test: Read After Seek Scenarios
- * ===========================================================================*/
-
-/**
- * @brief Test expected read sizes after seeking to various positions
- */
-static void test_read_size_after_seek(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 256
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Seek to start, read 100 bytes -> should get 100 bytes */
-    uint64_t pos = 0;
-    size_t request = 100;
-    size_t available = layout.total_file_size - pos;
-    size_t expected = (request < available) ? request : available;
-    assert_int_equal(expected, 100);
-
-    /* Seek to 10 bytes before EOF, read 100 bytes -> should get 10 bytes */
-    pos = layout.total_file_size - 10;
-    request = 100;
-    available = layout.total_file_size - pos;
-    expected = (request < available) ? request : available;
-    assert_int_equal(expected, 10);
-
-    /* Seek to EOF, read anything -> should get 0 bytes */
-    pos = layout.total_file_size;
-    request = 100;
-    available = layout.total_file_size - pos;
-    expected = (request < available) ? request : available;
-    assert_int_equal(expected, 0);
-}
-
-/**
- * @brief Test reading ID3 tag after seeking to metadata offset
- */
-static void test_read_id3_after_seek(void **state)
-{
-    (void)state;
-
-    dsf_layout_t layout = {
-        .channel_count = 2,
-        .frame_count = 75,
-        .id3_size = 512
-    };
-    calculate_dsf_layout(&layout);
-
-    /* Seek to metadata offset */
-    uint64_t pos = layout.metadata_offset;
-
-    /* Available bytes is the ID3 size */
-    size_t available = layout.total_file_size - pos;
-    assert_int_equal(available, layout.id3_size);
-
-    /* Read full ID3 tag */
-    size_t request = 1024;  /* Request more than available */
-    size_t expected = (request < available) ? request : available;
-    assert_int_equal(expected, layout.id3_size);
-}
-
-/* =============================================================================
- * Test: Multi-Channel Seek Scenarios
- * ===========================================================================*/
-
-/**
- * @brief Test seek calculations for all supported channel counts
- */
-static void test_seek_all_channel_counts(void **state)
-{
-    (void)state;
-
-    uint32_t channel_counts[] = {1, 2, 3, 4, 5, 6};
-
-    for (size_t i = 0; i < sizeof(channel_counts) / sizeof(channel_counts[0]); i++) {
-        dsf_layout_t layout = {
-            .channel_count = channel_counts[i],
-            .frame_count = 75,
-            .id3_size = 256
-        };
-        calculate_dsf_layout(&layout);
-
-        /* Verify basic structure for each channel count */
-        assert_int_equal(layout.header_size, 92);
-        assert_true(layout.audio_data_size > 0);
-        assert_true(layout.metadata_offset > layout.header_size);
-        assert_true(layout.total_file_size > layout.metadata_offset);
-
-        /* Audio size should scale with channel count */
-        size_t expected_blocks = 87;  /* ceil(75 * 4704 / 4096) */
-        size_t expected_audio = expected_blocks * DSF_BLOCK_SIZE_PER_CHANNEL * channel_counts[i];
-        assert_int_equal(layout.audio_data_size, expected_audio);
+    assert_int_equal(sacd_vfs_file_get_info(file, &info), SACD_VFS_OK);
+    data = malloc((size_t)info.total_size + 1);
+    assert_non_null(data);
+    *size = 0;
+    assert_int_equal(sacd_vfs_file_seek(file, 0, SEEK_SET), SACD_VFS_OK);
+    while (sacd_vfs_file_read(file, data + *size,
+                              SAMIN((size_t)info.total_size + 1 - *size, 40961), &count) ==
+           SACD_VFS_OK) {
+        *size += count;
     }
+    assert_int_equal(*size, info.total_size);
+    return data;
+}
+
+static sacd_vfs_file_t *open_file(fixture_t *f, const char *path, sa_tpool *pool)
+{
+    sacd_vfs_file_t *file = NULL;
+
+    assert_int_equal(sacd_vfs_file_open_mt(f->ctx, path, pool, &file), SACD_VFS_OK);
+    assert_non_null(file);
+    return file;
+}
+
+/** Compare a track with the reference; the tag is taken from the API. */
+static void check_track(fixture_t *f, const char *path, sacd_vfs_area_t area, int number,
+                        int channels, uint32_t first, uint32_t frames,
+                        bool (*is_silent)(uint32_t), sa_tpool *pool)
+{
+    sacd_vfs_file_t *file = open_file(f, path, pool);
+    dsf_expected_t expected;
+    uint8_t *tag, *data;
+    size_t tag_size, size;
+
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, area, (uint8_t)number, &tag, &tag_size),
+                     SACD_VFS_OK);
+    dsf_expected_build(&expected, channels, first, frames, is_silent, tag, tag_size);
+    data = read_all(file, &size);
+    assert_int_equal(size, expected.size);
+    assert_int_equal(size, file_size(f, path));
+    assert_memory_equal(data, expected.data, size);
+
+    free(data);
+    sa_free(tag);
+    dsf_expected_free(&expected);
+    assert_int_equal(sacd_vfs_file_close(file), SACD_VFS_OK);
 }
 
 /* =============================================================================
- * Main Test Runner
+ * Directories
  * ===========================================================================*/
+
+typedef struct {
+    char names[300][SACD_VFS_MAX_FILENAME];
+    uint64_t sizes[300];
+    int count;
+    int limit;
+} names_t;
+
+static int collect(const sacd_vfs_entry_t *entry, void *userdata)
+{
+    names_t *names = userdata;
+
+    if (names->limit && names->count == names->limit) {
+        return 1;
+    }
+    strcpy(names->names[names->count], entry->name);
+    names->sizes[names->count++] = entry->size;
+    return 0;
+}
+
+static void list(fixture_t *f, const char *path, names_t *names)
+{
+    int count;
+
+    memset(names, 0, sizeof(*names));
+    count = sacd_vfs_readdir(f->ctx, path, collect, names);
+    assert_int_equal(count, names->count);
+}
+
+static void test_directories(void **state)
+{
+    fixture_t *f = *state;
+    static names_t names;
+    sacd_vfs_entry_t entry;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 5);
+
+    list(f, "/", &names);
+    assert_int_equal(names.count, 1);
+    assert_string_equal(names.names[0], "Test album");
+    list(f, "/Test album", &names);
+    assert_int_equal(names.count, 2);
+    assert_string_equal(names.names[0], "Stereo");
+    assert_string_equal(names.names[1], "Multi-channel");
+    list(f, "/Test album/Stereo/", &names);
+    assert_int_equal(names.count, 3);
+    assert_string_equal(names.names[0], "01. First.dsf");
+    assert_string_equal(names.names[1], "02. Second_part_ two.dsf");
+    assert_string_equal(names.names[2], "03. Track 03.dsf");
+    for (int i = 0; i < names.count; i++) {
+        char path[600];
+
+        snprintf(path, sizeof(path), "/Test album/Stereo/%s", names.names[i]);
+        assert_int_equal(file_size(f, path), names.sizes[i]);
+    }
+
+    memset(&names, 0, sizeof(names));
+    names.limit = 1;
+    assert_int_equal(sacd_vfs_readdir(f->ctx, "/Test album/Stereo", collect, &names), 1);
+
+    assert_int_equal(sacd_vfs_stat(f->ctx, "/", &entry), SACD_VFS_OK);
+    assert_int_equal(entry.type, SACD_VFS_ENTRY_DIRECTORY);
+    assert_int_equal(sacd_vfs_stat(f->ctx, "/Test album/Multi-channel", &entry), SACD_VFS_OK);
+    assert_int_equal(entry.type, SACD_VFS_ENTRY_DIRECTORY);
+}
+
+static void test_only_exact_paths_exist(void **state)
+{
+    fixture_t *f = *state;
+    static const char *const wrong[] = {
+        "/Test", "/Test album2", "/Test album/Stere", "/Test album/Stereo2",
+        "/Test album/Stereo/01. Other.dsf", "/Test album/Stereo/01.", "/Test album/Stereo/01. First",
+        "/Stereo/01. First.dsf", TAG_PATH "/x",
+        "/Test album/Multi-channel",    /* Not on this disc */
+    };
+    sacd_vfs_entry_t entry;
+    sacd_vfs_file_t *file;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_16, 0);
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+        assert_int_equal(sacd_vfs_stat(f->ctx, wrong[i], &entry), SACD_VFS_ERROR_NOT_FOUND);
+        assert_int_equal(sacd_vfs_file_open(f->ctx, wrong[i], &file), SACD_VFS_ERROR_NOT_FOUND);
+        assert_null(file);
+    }
+    assert_int_equal(sacd_vfs_file_open(f->ctx, "/Test album/Stereo", &file),
+                     SACD_VFS_ERROR_NOT_FOUND);
+}
+
+static void test_album_with_the_name_of_an_area(void **state)
+{
+    fixture_t *f = *state;
+
+    iso_default_disc(&f->disc, FRAME_FORMAT_DSD_3_IN_14);
+    set_area(&f->disc.stereo, 2, FRAME_FORMAT_DSD_3_IN_14);
+    set_area(&f->disc.multichannel, 6, FRAME_FORMAT_DST);
+    f->disc.album_title = "Stereo";
+    build_image(f);
+    assert_int_equal(sacd_vfs_open(f->ctx, ISO_PATH), SACD_VFS_OK);
+    check_track(f, "/Stereo/Multi-channel/02. Second_part_ two.dsf", SACD_VFS_AREA_MULTICHANNEL, 2,
+                6, PAUSE + FRAMES, 17, NULL, f->pool);
+}
+
+static void test_hidden_area(void **state)
+{
+    fixture_t *f = *state;
+    static names_t names;
+    sacd_vfs_entry_t entry;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 6);
+    assert_int_equal(sacd_vfs_set_area_visibility(f->ctx, SACD_VFS_AREA_MULTICHANNEL, false),
+                     SACD_VFS_OK);
+    list(f, "/Test album", &names);
+    assert_int_equal(names.count, 1);
+    assert_int_equal(sacd_vfs_stat(f->ctx, "/Test album/Multi-channel", &entry),
+                     SACD_VFS_ERROR_NOT_FOUND);
+
+    /* The only area of a disc is always shown */
+    memset(&f->disc.multichannel, 0, sizeof(f->disc.multichannel));
+    build_image(f);
+    assert_int_equal(sacd_vfs_set_area_visibility(f->ctx, SACD_VFS_AREA_STEREO, false),
+                     SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_open(f->ctx, ISO_PATH), SACD_VFS_OK);
+    list(f, "/Test album", &names);
+    assert_int_equal(names.count, 1);
+    assert_string_equal(names.names[0], "Stereo");
+}
+
+static void test_long_title_keeps_extension(void **state)
+{
+    fixture_t *f = *state;
+    static names_t names;
+    char title[401];
+    iso_track_t track = {.frames = 1, .title = title};
+    size_t length;
+
+    /* Two bytes each in UTF-8 */
+    memset(title, 0xE9, sizeof(title) - 1);
+    title[sizeof(title) - 1] = '\0';
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    f->disc.stereo.tracks = &track;
+    f->disc.stereo.track_count = 1;
+    build_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+
+    list(f, "/Test album/Stereo", &names);
+    length = strlen(names.names[0]);
+    assert_true(length > 240 && length < 256);
+    assert_string_equal(names.names[0] + length - 4, ".dsf");
+    assert_memory_equal(names.names[0] + length - 6, "\xC3\xA9", 2);
+}
+
+static void test_255_tracks(void **state)
+{
+    fixture_t *f = *state;
+    static iso_track_t tracks[255];
+    static names_t names;
+
+    for (int i = 0; i < 255; i++) {
+        tracks[i].frames = 1;
+    }
+    iso_default_disc(&f->disc, FRAME_FORMAT_DSD_3_IN_14);
+    set_area(&f->disc.stereo, 2, FRAME_FORMAT_DSD_3_IN_14);
+    f->disc.stereo.tracks = tracks;
+    f->disc.stereo.track_count = 255;
+    build_image(f);
+    assert_int_equal(sacd_vfs_open(f->ctx, ISO_PATH), SACD_VFS_OK);
+    list(f, "/Test album/Stereo", &names);
+    assert_int_equal(names.count, 255);
+    check_track(f, "/Test album/Stereo/255. Track 255.dsf", SACD_VFS_AREA_STEREO, 255, 2, 254, 1,
+                NULL, NULL);
+}
+
+/* =============================================================================
+ * Audio
+ * ===========================================================================*/
+
+static void check_long_track(fixture_t *f, frame_format_t format)
+{
+    /* Long enough for all sizes of the read window */
+    static const iso_track_t track = {.pause = PAUSE, .frames = 300, .title = "First"};
+
+    iso_default_disc(&f->disc, format);
+    set_area(&f->disc.stereo, 2, format);
+    f->disc.stereo.tracks = &track;
+    f->disc.stereo.track_count = 1;
+    build_image(f);
+    assert_int_equal(sacd_vfs_open(f->ctx, ISO_PATH), SACD_VFS_OK);
+    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, 300, NULL, f->pool);
+}
+
+static void test_long_tracks(void **state)
+{
+    check_long_track(*state, FRAME_FORMAT_DSD_3_IN_14);
+    check_long_track(*state, FRAME_FORMAT_DST);
+}
+
+static void test_dst_tracks(void **state)
+{
+    fixture_t *f = *state;
+
+    make_disc(f, FRAME_FORMAT_DST, 6);
+    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, FRAMES, NULL, f->pool);
+    check_track(f, "/Test album/Stereo/02. Second_part_ two.dsf", SACD_VFS_AREA_STEREO, 2, 2,
+                PAUSE + FRAMES, 17, NULL, NULL);
+    check_track(f, "/Test album/Multi-channel/02. Second_part_ two.dsf",
+                SACD_VFS_AREA_MULTICHANNEL, 2, 6, PAUSE + FRAMES, 17, NULL, f->pool);
+}
+
+typedef struct {
+    sacd_vfs_file_t *file;
+    const uint8_t *data;
+    size_t size;
+    unsigned int seed;
+    int rounds;
+    int failures;
+} reader_t;
+
+static int read_randomly(void *arg)
+{
+    reader_t *r = arg;
+    uint8_t *buffer = malloc(200000);
+    unsigned int state = r->seed;
+    size_t offset = 0;
+
+    for (int i = 0; i < r->rounds; i++) {
+        size_t size, count, expected;
+
+        state = state * 1103515245u + 12345u;
+        size = (state >> 8) % 200000;
+        if (state >> 30) {      /* Go on after the last read in one of four cases */
+            offset = (size_t)(state >> 4) % (r->size + 1000);
+        }
+        expected = offset < r->size ? SAMIN(size, r->size - offset) : 0;
+        if (sacd_vfs_file_pread(r->file, buffer, size, offset, &count) != SACD_VFS_OK ||
+            count != expected || memcmp(buffer, r->data + SAMIN(offset, r->size), count) != 0) {
+            r->failures++;
+        }
+        offset += size;
+    }
+    free(buffer);
+    return 0;
+}
+
+static void check_parallel_reads(fixture_t *f, frame_format_t format, int rounds)
+{
+    sacd_vfs_file_t *files[2];
+    reader_t readers[8];
+    thrd_t threads[8];
+    uint8_t *data;
+    size_t size;
+
+    make_disc(f, format, 0);
+    files[0] = open_file(f, TAG_PATH, f->pool);
+    files[1] = open_file(f, TAG_PATH, f->pool);
+    data = read_all(files[0], &size);
+    for (int i = 0; i < 8; i++) {
+        readers[i] = (reader_t){files[i % 2], data, size, (unsigned int)i * 7919u + 1, rounds, 0};
+        assert_int_equal(thrd_create(&threads[i], read_randomly, &readers[i]), thrd_success);
+    }
+    for (int i = 0; i < 8; i++) {
+        thrd_join(threads[i], NULL);
+        assert_int_equal(readers[i].failures, 0);
+    }
+    sacd_vfs_file_close(files[0]);
+    sacd_vfs_file_close(files[1]);
+    free(data);
+}
+
+static uint32_t s_silent_first, s_silent_last;
+
+static bool is_silent(uint32_t frame)
+{
+    return frame >= s_silent_first && frame <= s_silent_last;
+}
+
+/** Frames of the area that need a sector, found with libsacd. */
+static void find_frames_of_sector(uint32_t lsn, uint32_t *first, uint32_t *last)
+{
+    sacd_t *reader = sacd_create();
+    uint32_t total = 0;
+
+    *first = UINT32_MAX;
+    assert_int_equal(sacd_init(reader, ISO_PATH, 1, 1), SACD_OK);
+    assert_int_equal(sacd_select_channel_type(reader, TWO_CHANNEL), SACD_OK);
+    sacd_get_total_area_play_time(reader, &total);
+    for (uint32_t frame = 0; frame < total; frame++) {
+        uint32_t start;
+        int count;
+
+        assert_int_equal(sacd_get_frame_sector_range(reader, frame, &start, &count), SACD_OK);
+        if (lsn >= start && lsn < start + (uint32_t)count) {
+            *first = SAMIN(*first, frame);
+            *last = frame;
+        }
+    }
+    sacd_destroy(reader);
+    assert_true(*first != UINT32_MAX);
+}
+
+static void test_damage_silences_only_its_frames(void **state)
+{
+    fixture_t *f = *state;
+    uint32_t lsn;
+
+    make_disc(f, FRAME_FORMAT_DST, 0);
+    lsn = (f->image.stereo.audio_start + f->image.stereo.audio_end) / 2;
+    find_frames_of_sector(lsn, &s_silent_first, &s_silent_last);
+    memset(iso_sector(&f->image, lsn), 0, ISO_SECTOR);
+    write_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, FRAMES, is_silent, f->pool);
+}
+
+static void test_undecodable_frame_is_silent(void **state)
+{
+    fixture_t *f = *state;
+    uint32_t lsn;
+    sacd_vfs_file_t *file;
+    dsf_expected_t expected;
+    uint8_t *data;
+    size_t size, different = 0;
+
+    make_disc(f, FRAME_FORMAT_DST, 0);
+    lsn = (f->image.stereo.audio_start + f->image.stereo.audio_end) / 2;
+    find_frames_of_sector(lsn, &s_silent_first, &s_silent_last);
+    /* The packet headers stay valid, the compressed data doesn't */
+    memset(iso_sector(&f->image, lsn) + 200, 0xFF, 1000);
+    write_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+
+    file = open_file(f, TAG_PATH, f->pool);
+    data = read_all(file, &size);
+    dsf_expected_build(&expected, 2, PAUSE, FRAMES, NULL, NULL, 0);
+    for (size_t i = 92; i < expected.size; i++) {
+        const size_t in_channel = (i - 92) / 8192 * 4096 + (i - 92) % 4096;
+        const uint32_t frame = PAUSE + (uint32_t)(in_channel / SACD_FRAME_SIZE_64);
+
+        if (data[i] != expected.data[i]) {
+            assert_true(is_silent(frame));
+            different++;
+        }
+    }
+    assert_true(different > 0);
+    free(data);
+    dsf_expected_free(&expected);
+    sacd_vfs_file_close(file);
+}
+
+static void test_truncated_image_ends_in_silence(void **state)
+{
+    fixture_t *f = *state;
+    uint32_t last;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_16, 0);
+    f->image.sectors = f->image.stereo.audio_start + 100;
+    find_frames_of_sector(f->image.sectors, &s_silent_first, &last);
+    s_silent_last = UINT32_MAX;
+    write_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, FRAMES, is_silent, f->pool);
+}
+
+static void test_seek(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *file;
+    sacd_vfs_file_info_t info;
+    uint64_t position;
+    uint8_t byte;
+    size_t count;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    file = open_file(f, TAG_PATH, NULL);
+    assert_int_equal(sacd_vfs_file_get_info(file, &info), SACD_VFS_OK);
+    assert_int_equal(info.sample_count, (uint64_t)FRAMES * SACD_FRAME_SIZE_64 * 8);
+
+    assert_int_equal(sacd_vfs_file_seek(file, -1, SEEK_SET), SACD_VFS_ERROR_SEEK);
+    assert_int_equal(sacd_vfs_file_seek(file, 100, SEEK_SET), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_file_seek(file, -30, SEEK_CUR), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_file_seek(file, INT64_MAX, SEEK_CUR), SACD_VFS_ERROR_SEEK);
+    assert_int_equal(sacd_vfs_file_tell(file, &position), SACD_VFS_OK);
+    assert_int_equal(position, 70);
+    assert_int_equal(sacd_vfs_file_seek(file, -1, SEEK_END), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_file_read(file, &byte, 1, &count), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_file_read(file, &byte, 1, &count), SACD_VFS_ERROR_EOF);
+    assert_int_equal(sacd_vfs_file_tell(file, &position), SACD_VFS_OK);
+    assert_int_equal(position, info.total_size);
+    sacd_vfs_file_close(file);
+}
+
+static void test_image_replaced_while_open(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *used, *unused;
+    uint8_t *before, *after;
+    uint8_t buffer[1000];
+    size_t size, count;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    used = open_file(f, TAG_PATH, NULL);
+    unused = open_file(f, TAG_PATH, NULL);
+    before = read_all(used, &size);
+
+    /* As a program does that replaces a file: write another one and rename it */
+    assert_int_equal(rename(ISO_PATH, "old.iso"), 0);
+    f->disc.album_title = "Other album";
+    build_image(f);
+    remove("old.iso");
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+
+    after = read_all(used, &count);
+    assert_int_equal(count, size);
+    assert_memory_equal(before, after, size);
+    /* Its frame numbers are of a disc that is gone */
+    assert_int_equal(sacd_vfs_file_pread(unused, buffer, sizeof(buffer), 0, &count),
+                     SACD_VFS_ERROR_IO);
+
+    sacd_vfs_file_close(used);
+    sacd_vfs_file_close(unused);
+    free(before);
+    free(after);
+    used = open_file(f, "/Other album/Stereo/01. First.dsf", NULL);
+    sacd_vfs_file_close(used);
+}
+
+static void test_image_comes_and_goes(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_entry_t entry;
+    FILE *fp;
+
+    assert_int_equal(sacd_vfs_open(f->ctx, ISO_PATH), SACD_VFS_ERROR_NOT_FOUND);
+    fp = fopen(ISO_PATH, "wb");
+    assert_non_null(fp);
+    fputs("not a disc", fp);
+    fclose(fp);
+    assert_int_not_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_stat(f->ctx, "/", &entry), SACD_VFS_ERROR_NOT_OPEN);
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_stat(f->ctx, TAG_PATH, &entry), SACD_VFS_OK);
+    remove(ISO_PATH);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_ERROR_NOT_FOUND);
+    assert_int_equal(sacd_vfs_stat(f->ctx, TAG_PATH, &entry), SACD_VFS_ERROR_NOT_OPEN);
+}
+
+static void test_parallel_reads(void **state)
+{
+    check_parallel_reads(*state, FRAME_FORMAT_DSD_3_IN_14, 100);
+    check_parallel_reads(*state, FRAME_FORMAT_DST, 3);
+}
+
+/* =============================================================================
+ * Tags
+ * ===========================================================================*/
+
+static void assert_tag(sacd_vfs_ctx_t *ctx, int number, const void *tag, size_t size)
+{
+    uint8_t *data;
+    size_t data_size;
+
+    assert_int_equal(
+        sacd_vfs_get_id3_tag(ctx, SACD_VFS_AREA_STEREO, (uint8_t)number, &data, &data_size),
+        SACD_VFS_OK);
+    assert_int_equal(data_size, size);
+    if (size) {
+        assert_memory_equal(data, tag, size);
+    }
+    sa_free(data);
+}
+
+/** Check a tag also as a new process would see it. */
+static void assert_saved_tag(fixture_t *f, int number, const void *tag, size_t size)
+{
+    sacd_vfs_ctx_t *other = sacd_vfs_create();
+
+    assert_tag(f->ctx, number, tag, size);
+    assert_int_equal(sacd_vfs_open(other, ISO_PATH), SACD_VFS_OK);
+    assert_tag(other, number, tag, size);
+    sacd_vfs_destroy(other);
+}
+
+static void test_tag_of_the_disc(void **state)
+{
+    fixture_t *f = *state;
+    uint8_t *tag;
+    size_t size;
+    bool found = false;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, SACD_VFS_AREA_STEREO, 2, &tag, &size),
+                     SACD_VFS_OK);
+    assert_memory_equal(tag, "ID3\4", 4);
+    for (size_t i = 0; i + 8 < size; i++) {
+        found |= memcmp(tag + i, "Somebody", 8) == 0;
+    }
+    assert_true(found);
+    sa_free(tag);
+}
+
+/* The order in which the mutagen library writes: tag, size of the file, header */
+static void test_tag_editor(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *file;
+    sacd_vfs_file_info_t info;
+    dsf_expected_t expected;
+    uint8_t *data;
+    uint8_t *tag = malloc(3000000);
+    size_t size;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    for (size_t i = 0; i < 3000000; i++) {
+        tag[i] = (uint8_t)(i * 31 >> 3);
+    }
+    for (int round = 0; round < 2; round++) {
+        const size_t tag_size = round == 0 ? 3000000 : 50;
+
+        file = open_file(f, TAG_PATH, NULL);
+        assert_int_equal(sacd_vfs_file_get_info(file, &info), SACD_VFS_OK);
+        for (size_t done = 0; done < tag_size; done += 65536) {
+            assert_int_equal(sacd_vfs_file_write(file, tag + done, SAMIN(tag_size - done, 65536),
+                                                 info.metadata_offset + done),
+                             SACD_VFS_OK);
+        }
+        assert_int_equal(sacd_vfs_file_truncate(file, info.metadata_offset + tag_size),
+                         SACD_VFS_OK);
+        assert_int_equal(sacd_vfs_file_write(file, tag, 28, 0), SACD_VFS_OK);
+
+        /* The same handle sees the change before it is saved, with a valid header */
+        dsf_expected_build(&expected, 2, PAUSE, FRAMES, NULL, tag, tag_size);
+        data = read_all(file, &size);
+        assert_int_equal(size, expected.size);
+        assert_memory_equal(data, expected.data, size);
+        free(data);
+        dsf_expected_free(&expected);
+
+        assert_int_equal(sacd_vfs_file_close(file), SACD_VFS_OK);
+        assert_int_equal(file_size(f, TAG_PATH), info.metadata_offset + tag_size);
+        assert_saved_tag(f, 1, tag, tag_size);
+    }
+    free(tag);
+}
+
+static void test_partial_write_keeps_the_rest_of_the_tag(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *file;
+    sacd_vfs_file_info_t info;
+    uint8_t *tag;
+    size_t size;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, SACD_VFS_AREA_STEREO, 1, &tag, &size),
+                     SACD_VFS_OK);
+    file = open_file(f, TAG_PATH, NULL);
+    sacd_vfs_file_get_info(file, &info);
+    assert_int_equal(sacd_vfs_file_write(file, (const uint8_t *)"abc", 3,
+                                         info.metadata_offset + 20), SACD_VFS_OK);
+    /* Starts in the audio, which stays as it is */
+    assert_int_equal(sacd_vfs_file_write(file, (const uint8_t *)"__ID3", 5,
+                                         info.metadata_offset - 2), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_file_close(file), SACD_VFS_OK);
+    memcpy(tag + 20, "abc", 3);
+    assert_saved_tag(f, 1, tag, size);
+    sa_free(tag);
+    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, FRAMES, NULL, NULL);
+}
+
+static void test_removed_tag(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *file;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    file = open_file(f, TAG_PATH, NULL);
+    assert_int_equal(sacd_vfs_file_truncate(file, 0), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_file_close(file), SACD_VFS_OK);
+    assert_saved_tag(f, 1, NULL, 0);
+    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, FRAMES, NULL, NULL);
+}
+
+static void test_set_and_clear(void **state)
+{
+    fixture_t *f = *state;
+    uint8_t *original;
+    size_t size;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 6);
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, SACD_VFS_AREA_STEREO, 2, &original, &size),
+                     SACD_VFS_OK);
+    assert_false(sacd_vfs_has_unsaved_id3_changes(f->ctx));
+    assert_int_equal(sacd_vfs_set_id3_overlay(f->ctx, SACD_VFS_AREA_STEREO, 2,
+                                              (const uint8_t *)"one", 3), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_set_id3_overlay(f->ctx, SACD_VFS_AREA_MULTICHANNEL, 3,
+                                              (const uint8_t *)"three", 5), SACD_VFS_OK);
+    assert_true(sacd_vfs_has_unsaved_id3_changes(f->ctx));
+    assert_false(sa_file_exists(SIDECAR_PATH));
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    assert_false(sacd_vfs_has_unsaved_id3_changes(f->ctx));
+    assert_saved_tag(f, 2, "one", 3);
+
+    assert_int_equal(sacd_vfs_clear_id3_overlay(f->ctx, SACD_VFS_AREA_STEREO, 2), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    assert_saved_tag(f, 2, original, size);
+    assert_true(sa_file_exists(SIDECAR_PATH));
+    assert_int_equal(sacd_vfs_clear_id3_overlay(f->ctx, SACD_VFS_AREA_MULTICHANNEL, 3),
+                     SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    assert_false(sa_file_exists(SIDECAR_PATH));
+    sa_free(original);
+}
+
+static void write_sidecar(const char *text)
+{
+    FILE *fp = fopen(SIDECAR_PATH, "wb");
+
+    assert_non_null(fp);
+    fputs(text, fp);
+    fclose(fp);
+}
+
+static const char s_sidecar[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<SacdId3Overlay version=\"1.0\" iso=\"x\">\n"
+    "  <Area type=\"stereo\">\n    <Track number=\"2\">\n      <Id3>\n        SUQz\n"
+    "      </Id3>\n    </Track>\n  </Area>\n</SacdId3Overlay>\n";
+
+static void test_sidecar_changed_by_others(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *file;
+    sacd_vfs_file_info_t info;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    file = open_file(f, TAG_PATH, NULL);
+    sacd_vfs_file_get_info(file, &info);
+    assert_int_equal(sacd_vfs_file_write(file, (const uint8_t *)"new", 3, info.metadata_offset),
+                     SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_file_truncate(file, info.metadata_offset + 3), SACD_VFS_OK);
+
+    write_sidecar(s_sidecar);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    assert_tag(f->ctx, 2, "ID3", 3);
+
+    /* Saving this track must keep the other one, also without a refresh in between */
+    remove(SIDECAR_PATH);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    write_sidecar(s_sidecar);
+    assert_int_equal(sacd_vfs_file_close(file), SACD_VFS_OK);
+    assert_saved_tag(f, 1, "new", 3);
+    assert_saved_tag(f, 2, "ID3", 3);
+}
+
+static void test_damaged_sidecar_is_kept(void **state)
+{
+    fixture_t *f = *state;
+    char *damaged = strdup(s_sidecar);
+    char buffer[1000] = {0};
+    FILE *fp;
+
+    /* One good track and one that isn't on the disc */
+    memcpy(strstr(damaged, "stereo"), "Stereo", 6);
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    for (int i = 1; i <= 2; i++) {
+        char kept[50];
+
+        write_sidecar(i == 1 ? damaged : "<SacdId3Overlay");
+        assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+        assert_int_equal(sacd_vfs_set_id3_overlay(f->ctx, SACD_VFS_AREA_STEREO, 1,
+                                                  (const uint8_t *)"new", 3), SACD_VFS_OK);
+        assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+        assert_saved_tag(f, 1, "new", 3);
+        snprintf(kept, sizeof(kept), "%s.bad%d", SIDECAR_PATH, i);
+        assert_true(sa_file_exists(kept));
+    }
+    fp = fopen(SIDECAR_PATH ".bad1", "rb");
+    assert_non_null(fp);
+    assert_int_equal(fread(buffer, 1, sizeof(buffer) - 1, fp), strlen(damaged));
+    fclose(fp);
+    assert_string_equal(buffer, damaged);
+    free(damaged);
+}
+
+static void test_failed_save_is_reported(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *file;
+    sacd_vfs_file_info_t info;
+    uint8_t *original;
+    size_t size;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, SACD_VFS_AREA_STEREO, 1, &original, &size),
+                     SACD_VFS_OK);
+    file = open_file(f, TAG_PATH, NULL);
+    sacd_vfs_file_get_info(file, &info);
+    assert_int_equal(sacd_vfs_file_write(file, (const uint8_t *)"new", 3, info.metadata_offset),
+                     SACD_VFS_OK);
+
+    /* A directory in the way makes writing fail for any user */
+    assert_int_equal(sa_mkdir_p(SIDECAR_PATH ".tmp", NULL, 0755), 0);
+    assert_int_equal(sacd_vfs_file_flush(file), SACD_VFS_ERROR_IO);
+    assert_saved_tag(f, 1, original, size);
+    remove(SIDECAR_PATH ".tmp");
+
+    /* The change is still there for the next try */
+    assert_int_equal(sacd_vfs_file_close(file), SACD_VFS_OK);
+    memcpy(original, "new", 3);
+    assert_saved_tag(f, 1, original, size);
+    sa_free(original);
+}
+
+static void test_times_follow_the_files(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_entry_t first, second;
+    struct stat st;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sa_stat(ISO_PATH, &st), 0);
+    assert_int_equal(sacd_vfs_stat(f->ctx, TAG_PATH, &first), SACD_VFS_OK);
+    assert_int_equal(first.mtime, st.st_mtime);
+    write_sidecar(s_sidecar);
+    assert_int_equal(sa_stat(SIDECAR_PATH, &st), 0);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_stat(f->ctx, "/Test album", &second), SACD_VFS_OK);
+    assert_int_equal(second.mtime, st.st_mtime);
+}
+
+static void test_wrong_arguments(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_file_t *file = NULL;
+    sacd_vfs_entry_t entry;
+    uint8_t *tag;
+    uint8_t count;
+    size_t size;
+    char name[8];
+
+    assert_int_equal(sacd_vfs_open(NULL, ISO_PATH), SACD_VFS_ERROR_INVALID_PARAMETER);
+    assert_int_equal(sacd_vfs_open(f->ctx, NULL), SACD_VFS_ERROR_INVALID_PARAMETER);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_ERROR_NOT_OPEN);
+    assert_int_equal(sacd_vfs_file_open(f->ctx, "/", &file), SACD_VFS_ERROR_NOT_OPEN);
+    assert_int_equal(sacd_vfs_file_close(NULL), SACD_VFS_ERROR_INVALID_PARAMETER);
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_ERROR_NOT_OPEN);
+    sacd_vfs_destroy(NULL);
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_get_track_count(f->ctx, (sacd_vfs_area_t)7, &count),
+                     SACD_VFS_ERROR_INVALID_PARAMETER);
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, SACD_VFS_AREA_STEREO, 0, &tag, &size),
+                     SACD_VFS_ERROR_INVALID_PARAMETER);
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, SACD_VFS_AREA_STEREO, 4, &tag, &size),
+                     SACD_VFS_ERROR_NOT_FOUND);
+    assert_int_equal(sacd_vfs_get_track_filename(f->ctx, SACD_VFS_AREA_STEREO, 1, name,
+                                                 sizeof(name)), SACD_VFS_OK);
+    assert_string_equal(name, "01. Fir");
+    assert_int_equal(sacd_vfs_stat(f->ctx, NULL, &entry), SACD_VFS_ERROR_INVALID_PARAMETER);
+}
+
+#define TEST(name) cmocka_unit_test_setup_teardown(name, setup, teardown)
 
 int main(void)
 {
-    const struct CMUnitTest constant_tests[] = {
-        cmocka_unit_test(test_frame_size_constants),
-        cmocka_unit_test(test_dsf_chunk_constants),
-        cmocka_unit_test(test_frame_size_calculations),
-        cmocka_unit_test(test_dsf_header_size),
-        cmocka_unit_test(test_audio_data_size_stereo),
-        cmocka_unit_test(test_audio_data_size_multichannel),
-        cmocka_unit_test(test_dst_lookahead_buffer),
-        cmocka_unit_test(test_area_types),
-        cmocka_unit_test(test_frame_format_types),
-        cmocka_unit_test(test_path_limits),
-        cmocka_unit_test(test_entry_types),
-        cmocka_unit_test(test_block_alignment),
-        cmocka_unit_test(test_duration_calculation),
-        cmocka_unit_test(test_sample_count_calculation),
+    const struct CMUnitTest tests[] = {
+        TEST(test_directories),
+        TEST(test_only_exact_paths_exist),
+        TEST(test_album_with_the_name_of_an_area),
+        TEST(test_hidden_area),
+        TEST(test_long_title_keeps_extension),
+        TEST(test_255_tracks),
+        TEST(test_long_tracks),
+        TEST(test_dst_tracks),
+        TEST(test_parallel_reads),
+        TEST(test_damage_silences_only_its_frames),
+        TEST(test_undecodable_frame_is_silent),
+        TEST(test_truncated_image_ends_in_silence),
+        TEST(test_seek),
+        TEST(test_image_replaced_while_open),
+        TEST(test_image_comes_and_goes),
+        TEST(test_tag_of_the_disc),
+        TEST(test_tag_editor),
+        TEST(test_partial_write_keeps_the_rest_of_the_tag),
+        TEST(test_removed_tag),
+        TEST(test_set_and_clear),
+        TEST(test_sidecar_changed_by_others),
+        TEST(test_damaged_sidecar_is_kept),
+        TEST(test_failed_save_is_reported),
+        TEST(test_times_follow_the_files),
+        TEST(test_wrong_arguments),
     };
 
-    const struct CMUnitTest lifecycle_tests[] = {
-        cmocka_unit_test(test_vfs_create),
-        cmocka_unit_test(test_vfs_destroy_null),
-        cmocka_unit_test(test_vfs_open_null_context),
-        cmocka_unit_test(test_vfs_open_null_path),
-        cmocka_unit_test(test_vfs_open_nonexistent_file),
-        cmocka_unit_test(test_vfs_close_null),
-        cmocka_unit_test(test_multiple_create_destroy),
-        cmocka_unit_test(test_close_not_open),
-        cmocka_unit_test(test_repeated_open_attempts),
-    };
-
-    const struct CMUnitTest directory_tests[] = {
-        cmocka_unit_test(test_get_album_name_null_params),
-        cmocka_unit_test(test_has_area_null_context),
-        cmocka_unit_test(test_has_area_invalid),
-        cmocka_unit_test(test_get_track_count_null_params),
-        cmocka_unit_test(test_get_track_filename_null_params),
-        cmocka_unit_test(test_readdir_null_params),
-        cmocka_unit_test(test_stat_null_params),
-    };
-
-    const struct CMUnitTest file_tests[] = {
-        cmocka_unit_test(test_file_open_null_params),
-        cmocka_unit_test(test_file_close_null),
-        cmocka_unit_test(test_file_get_info_null_params),
-        cmocka_unit_test(test_file_read_null_params),
-        cmocka_unit_test(test_file_seek_null),
-        cmocka_unit_test(test_file_tell_null_params),
-    };
-
-    const struct CMUnitTest metadata_tests[] = {
-        cmocka_unit_test(test_get_id3_tag_null_params),
-        cmocka_unit_test(test_set_id3_overlay_null_params),
-    };
-
-    const struct CMUnitTest error_tests[] = {
-        cmocka_unit_test(test_error_strings),
-    };
-
-    const struct CMUnitTest dsf_layout_tests[] = {
-        cmocka_unit_test(test_dsf_layout_stereo_1sec),
-        cmocka_unit_test(test_dsf_layout_multichannel_1sec),
-        cmocka_unit_test(test_dsf_layout_mono),
-        cmocka_unit_test(test_dsf_layout_long_track),
-    };
-
-    const struct CMUnitTest seek_calculation_tests[] = {
-        cmocka_unit_test(test_seek_calculation_header),
-        cmocka_unit_test(test_seek_calculation_audio),
-        cmocka_unit_test(test_seek_calculation_metadata),
-        cmocka_unit_test(test_seek_frame_calculation),
-        cmocka_unit_test(test_seek_frame_calculation_multichannel),
-    };
-
-    const struct CMUnitTest padding_tests[] = {
-        cmocka_unit_test(test_padding_byte_value),
-        cmocka_unit_test(test_padding_size_various_frames),
-        cmocka_unit_test(test_padding_region_position),
-    };
-
-    const struct CMUnitTest id3_region_tests[] = {
-        cmocka_unit_test(test_id3_position),
-        cmocka_unit_test(test_seek_to_id3_end),
-        cmocka_unit_test(test_layout_no_id3),
-    };
-
-    const struct CMUnitTest dst_dsd_tests[] = {
-        cmocka_unit_test(test_dst_dsd_frame_size_equivalence),
-        cmocka_unit_test(test_dsf_structure_independent_of_source),
-    };
-
-    const struct CMUnitTest seek_edge_tests[] = {
-        cmocka_unit_test(test_seek_set_positions),
-        cmocka_unit_test(test_seek_cur_calculations),
-        cmocka_unit_test(test_seek_end_calculations),
-        cmocka_unit_test(test_seek_boundary_transitions),
-    };
-
-    const struct CMUnitTest read_after_seek_tests[] = {
-        cmocka_unit_test(test_read_size_after_seek),
-        cmocka_unit_test(test_read_id3_after_seek),
-        cmocka_unit_test(test_seek_all_channel_counts),
-    };
-
-    int failed = 0;
-
-    failed += cmocka_run_group_tests_name("SACD VFS Constants Verification",
-                                          constant_tests, group_setup, NULL);
-    failed += cmocka_run_group_tests_name("SACD VFS Lifecycle Tests",
-                                          lifecycle_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("SACD VFS Directory Operations Tests",
-                                          directory_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("SACD VFS File Operations Tests",
-                                          file_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("SACD VFS Metadata Tests",
-                                          metadata_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("SACD VFS Error Handling Tests",
-                                          error_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("DSF Layout Calculation Tests",
-                                          dsf_layout_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("Seek Position Calculation Tests",
-                                          seek_calculation_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("Padding Calculation Tests",
-                                          padding_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("ID3 Region Tests",
-                                          id3_region_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("DST vs DSD Tests",
-                                          dst_dsd_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("Seek Edge Case Tests",
-                                          seek_edge_tests, NULL, NULL);
-    failed += cmocka_run_group_tests_name("Read After Seek Tests",
-                                          read_after_seek_tests, NULL, group_teardown);
-
-    return failed;
+    return cmocka_run_group_tests(tests, NULL, NULL);
 }
