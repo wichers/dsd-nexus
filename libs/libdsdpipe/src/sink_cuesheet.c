@@ -191,12 +191,6 @@ static void cue_sink_close(void *ctx)
         cue_ctx->path = NULL;
     }
 
-    /* Free audio filename */
-    if (cue_ctx->audio_filename) {
-        sa_free(cue_ctx->audio_filename);
-        cue_ctx->audio_filename = NULL;
-    }
-
     /* Free album metadata */
     if (cue_ctx->album_title) {
         sa_free(cue_ctx->album_title);
@@ -439,8 +433,7 @@ static int cue_sink_finalize(void *ctx)
         }
     }
 
-    fclose(fd);
-    return DSDPIPE_OK;
+    return dsdpipe_close_written_file(fd);
 }
 
 static uint32_t cue_sink_get_capabilities(void *ctx)
@@ -459,6 +452,7 @@ static void cue_sink_destroy(void *ctx)
     }
 
     cue_sink_close(ctx);
+    sa_free(cue_ctx->audio_filename);
     sa_free(cue_ctx);
 }
 
@@ -497,6 +491,10 @@ int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename)
     /* Store audio filename reference */
     if (audio_filename) {
         ctx->audio_filename = dsdpipe_strdup(audio_filename);
+        if (!ctx->audio_filename) {
+            sa_free(ctx);
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
     }
 
     sink->type = DSDPIPE_SINK_CUE;

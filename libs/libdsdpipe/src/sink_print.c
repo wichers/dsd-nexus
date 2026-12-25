@@ -56,7 +56,6 @@ typedef struct print_track_info_s {
 typedef struct dsdpipe_sink_print_ctx_s {
     /* Configuration */
     char *path;                     /**< Output path (NULL = stdout) */
-    FILE *output;                   /**< Output file handle */
     bool use_stdout;                /**< True if writing to stdout */
 
     /* Format info */
@@ -182,11 +181,6 @@ static void print_sink_close(void *ctx)
         return;
     }
 
-    if (print_ctx->output && !print_ctx->use_stdout) {
-        fclose(print_ctx->output);
-        print_ctx->output = NULL;
-    }
-
     if (print_ctx->path) {
         sa_free(print_ctx->path);
         print_ctx->path = NULL;
@@ -286,7 +280,6 @@ static int print_sink_finalize(void *ctx)
         if (!out) {
             return DSDPIPE_ERROR_FILE_CREATE;
         }
-        print_ctx->output = out;
     }
 
     /* Print header */
@@ -404,10 +397,10 @@ static int print_sink_finalize(void *ctx)
 
     print_separator(out);
 
-    /* Flush output */
-    fflush(out);
-
-    return DSDPIPE_OK;
+    if (print_ctx->use_stdout) {
+        return (fflush(out) == 0) ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
+    }
+    return dsdpipe_close_written_file(out);
 }
 
 static uint32_t print_sink_get_capabilities(void *ctx)
