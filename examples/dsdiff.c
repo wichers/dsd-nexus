@@ -133,8 +133,23 @@ static void printMarker(dsdiff_marker_t myMarker) {
     }
 }
 
+/* Make all chunks correct and close the file */
+static int FinishFile(dsdiff_t* File) {
+    int ret = dsdiff_finalize(File);
+    int close_ret = dsdiff_close(File);
+
+    if (ret == DSDIFF_SUCCESS) {
+        ret = close_ret;
+    }
+    if (ret != DSDIFF_SUCCESS) {
+        printf("  cannot finish the file: %s\n", dsdiff_error_string(ret));
+        return 1;
+    }
+    return 0;
+}
+
 /* Example Read function */
-static void ExampleRead(char* Filename) {
+static int ExampleRead(char* Filename) {
     uint16_t NumChannels;
     uint32_t freq;
     dsdiff_file_mode_t filemode;
@@ -144,14 +159,21 @@ static void ExampleRead(char* Filename) {
     /* Create the file object */
     dsdiff_t* File = NULL;
 
-    dsdiff_new(&File);
-
-    /* Open the file for reading */
-    dsdiff_open(File, Filename);
+    if (dsdiff_new(&File) != DSDIFF_SUCCESS) {
+        return 1;
+    }
 
     /* Check on closed file */
     dsdiff_get_open_mode(File, &filemode);
     printf("  get_openMode  (closed) = %10d\n", filemode);
+
+    /* Open the file for reading */
+    int ret = dsdiff_open(File, Filename);
+    if (ret != DSDIFF_SUCCESS) {
+        printf("  cannot open %s: %s\n", Filename, dsdiff_error_string(ret));
+        dsdiff_close(File);
+        return 1;
+    }
 
     /* File version */
     uint8_t version, chunk;
@@ -240,10 +262,11 @@ static void ExampleRead(char* Filename) {
     if (NrMarkers > 0) {
         printf("  GetNrDSDMarkers           = %10d\n", NrMarkers);
         for (int i = 0; i < NrMarkers; i++) {
-          dsdiff_marker_t myMarker = {0};
+            dsdiff_marker_t myMarker = {0};
             printf("     ----------- Marker %2d -----------\n", i + 1);
             dsdiff_get_dsd_marker(File, i, &myMarker);
             printMarker(myMarker);
+            sa_free(myMarker.marker_text);
         }
     }
 
@@ -280,8 +303,8 @@ static void ExampleRead(char* Filename) {
     /* Data reading (DSD) */
     if (sizeSndData > 0) {
         unsigned char databuf[100];
-        uint32_t readframes;
-        dsdiff_read_dsd_data(File, databuf, 1, &readframes);
+        uint32_t readbytes;
+        dsdiff_read_dsd_data(File, databuf, sizeof(databuf), &readbytes);
     }
 
     /* Data reading (DST) */
@@ -301,7 +324,7 @@ static void ExampleRead(char* Filename) {
             unsigned char* databuf = (unsigned char*)sa_malloc(FrameSize);
             /* Read the first frame */
             dsdiff_read_dst_frame(File, databuf, FrameSize, &SizeCurrentFrame);
-            /* Reading the first frame again, but now indexed */
+            /* Reading the second frame through the index */
             dsdiff_read_dst_frame_at_index(File, 1, databuf, FrameSize, &SizeCurrentFrame);
             sa_free(databuf);
         }
@@ -320,7 +343,7 @@ static void ExampleRead(char* Filename) {
                 unsigned char* crcbuf = (unsigned char*)sa_malloc(MaxCrcSize);
                 /* Read the first frame */
                 dsdiff_read_dst_frame_with_crc(File, databuf, FrameSize, &SizeCurrentFrame, crcbuf, MaxCrcSize, &SizeCurrentCrc);
-                /* Reading the first frame again, but now indexed */
+                /* Reading the second frame through the index */
                 dsdiff_read_dst_frame_at_index_with_crc(File, 1, databuf, FrameSize, &SizeCurrentFrame, crcbuf, MaxCrcSize, &SizeCurrentCrc);
                 sa_free(databuf);
                 sa_free(crcbuf);
@@ -329,14 +352,17 @@ static void ExampleRead(char* Filename) {
     }
 
     dsdiff_close(File);
+    return 0;
 }
 
 /* Example Write DSD function */
-static void ExampleWriteDSD(char* Filename) {
+static int ExampleWriteDSD(char* Filename) {
     /* Create the file object */
     dsdiff_t* File = NULL;
 
-    dsdiff_new(&File);
+    if (dsdiff_new(&File) != DSDIFF_SUCCESS) {
+        return 1;
+    }
 
     /* === PROPERTIES === */
 
@@ -352,7 +378,12 @@ static void ExampleWriteDSD(char* Filename) {
     dsdiff_set_loudspeaker_config(File, DSDIFF_LS_CONFIG_MULTI5);
 
     /* Open the file for writing (channel IDs are auto-set based on channel count) */
-    dsdiff_create(File, Filename, DSDIFF_AUDIO_DSD, 5, 1, (44100 * 64));
+    int ret = dsdiff_create(File, Filename, DSDIFF_AUDIO_DSD, 5, 1, (44100 * 64));
+    if (ret != DSDIFF_SUCCESS) {
+        printf("  cannot create %s: %s\n", Filename, dsdiff_error_string(ret));
+        dsdiff_close(File);
+        return 1;
+    }
     
     /* === INFORMATIONAL DATA === */
 
@@ -403,23 +434,22 @@ static void ExampleWriteDSD(char* Filename) {
     memset(data, 85, 5 * 1024);  /* 85 = 01010101 pattern is digital silence */
     uint32_t sizeWrite;
     /* Write data to file (5 channels with each 1024) */
-    dsdiff_write_dsd_data(File, data, 1024, &sizeWrite);
+    dsdiff_write_dsd_data(File, data, 5 * 1024, &sizeWrite);
     sa_free(data);
 
-    /* Make all chunks correct */
-    dsdiff_finalize(File);
-    /* Close file */
-    dsdiff_close(File);
+    return FinishFile(File);
 }
 
 /* Example Write DST function */
-static void ExampleWriteDST(char* Filename) {
+static int ExampleWriteDST(char* Filename) {
     /* Create the file object */
     dsdiff_t* File = NULL;
 
     /* === PROPERTIES === */
 
-    dsdiff_new(&File);
+    if (dsdiff_new(&File) != DSDIFF_SUCCESS) {
+        return 1;
+    }
 
     /* === PROPERTIES === */
 
@@ -432,11 +462,13 @@ static void ExampleWriteDST(char* Filename) {
     dsdiff_set_start_timecode(File, &TimeCode);
 
     /* Open the file for writing (channel IDs are auto-set based on channel count) */
-    dsdiff_create(File, Filename, DSDIFF_AUDIO_DST, 2, 1,
-                  DSDIFF_SAMPLE_FREQ_64FS);
-
-    /* Set the start time code after creation */
-    dsdiff_set_start_timecode(File, &TimeCode);
+    int ret = dsdiff_create(File, Filename, DSDIFF_AUDIO_DST, 2, 1,
+                            DSDIFF_SAMPLE_FREQ_64FS);
+    if (ret != DSDIFF_SUCCESS) {
+        printf("  cannot create %s: %s\n", Filename, dsdiff_error_string(ret));
+        dsdiff_close(File);
+        return 1;
+    }
 
     /* Set the loudspeaker configuration */
     dsdiff_set_loudspeaker_config(File, DSDIFF_LS_CONFIG_STEREO);
@@ -491,23 +523,27 @@ static void ExampleWriteDST(char* Filename) {
     dsdiff_write_dst_frame(File, data, 804);  /* arbitrary size !! */
     sa_free(data);
 
-    /* Make all chunks correct */
-    dsdiff_finalize(File);
-    /* Close file */
-    dsdiff_close(File);
+    return FinishFile(File);
 }
 
 /* Example Modify function */
-static void ExampleModify(char* Filename) {
+static int ExampleModify(char* Filename) {
     /* Create the file object */
     dsdiff_t* File = NULL;
 
-    dsdiff_new(&File);
+    if (dsdiff_new(&File) != DSDIFF_SUCCESS) {
+        return 1;
+    }
 
     /* === PROPERTIES === */
 
     /* Open the file for modifying */
-    dsdiff_modify(File, Filename);
+    int ret = dsdiff_modify(File, Filename);
+    if (ret != DSDIFF_SUCCESS) {
+        printf("  cannot modify %s: %s\n", Filename, dsdiff_error_string(ret));
+        dsdiff_close(File);
+        return 1;
+    }
 
     /* === PROPERTIES === */
 
@@ -580,10 +616,7 @@ static void ExampleModify(char* Filename) {
     myMarker.marker_text = markertext;
     dsdiff_add_dsd_marker(File, &myMarker);
 
-    /* Make all chunks correct */
-    dsdiff_finalize(File);
-    /* Close file */
-    dsdiff_close(File);
+    return FinishFile(File);
 }
 
 /* The Main program */
@@ -603,16 +636,16 @@ int main(int argc, char* argv[]) {
     }
 
     if (strcmp(argv[1], "-read") == 0) {
-        ExampleRead(argv[2]);  /* Actual reading of the file */
+        return ExampleRead(argv[2]);  /* Actual reading of the file */
     }
     if (strcmp(argv[1], "-write") == 0) {
-        ExampleWriteDSD(argv[2]);  /* Actual writing of the DSD file */
+        return ExampleWriteDSD(argv[2]);  /* Actual writing of the DSD file */
     }
     if (strcmp(argv[1], "-writeDST") == 0) {
-        ExampleWriteDST(argv[2]);  /* Actual writing of the DST file */
+        return ExampleWriteDST(argv[2]);  /* Actual writing of the DST file */
     }
     if (strcmp(argv[1], "-modify") == 0) {
-        ExampleModify(argv[2]);  /* Actual modify of the file */
+        return ExampleModify(argv[2]);  /* Actual modify of the file */
     }
 
     return 0;
