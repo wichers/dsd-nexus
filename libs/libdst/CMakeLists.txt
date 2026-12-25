@@ -10,17 +10,38 @@ set(LIBDST_SOURCES
     src/dst_lanes.c
     src/dst_lanes_avx.c
     src/dst_lanes_avx2.c
+    src/dst_lanes_neon.c
+    src/dst_lanes_sse2.c
+    src/dst_lanes_sse41.c
     src/frame_header.c
 )
 
-# SIMD variants, selected at run time; their sources are empty on other CPUs
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|x64")
-    if(MSVC)
+# SIMD variants, selected at run time; sources for other CPUs are empty
+if(APPLE)
+    # Universal builds compile each source for several architectures
+    set(LIBDST_X86_PREFIX "SHELL:-Xarch_x86_64 ")
+elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|x64")
+    set(LIBDST_NOT_X86 TRUE)
+endif()
+if(MSVC)
+    if(NOT LIBDST_NOT_X86)
         set_source_files_properties(src/dst_lanes_avx.c PROPERTIES COMPILE_OPTIONS "/arch:AVX")
         set_source_files_properties(src/dst_lanes_avx2.c PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    else()
-        set_source_files_properties(src/dst_lanes_avx.c PROPERTIES COMPILE_OPTIONS "-mavx")
-        set_source_files_properties(src/dst_lanes_avx2.c PROPERTIES COMPILE_OPTIONS "-mavx2")
+    endif()
+elseif(NOT LIBDST_NOT_X86)
+    set_source_files_properties(src/dst_lanes_sse41.c PROPERTIES COMPILE_OPTIONS "${LIBDST_X86_PREFIX}-msse4.1")
+    set_source_files_properties(src/dst_lanes_avx.c PROPERTIES COMPILE_OPTIONS "${LIBDST_X86_PREFIX}-mavx")
+    set_source_files_properties(src/dst_lanes_avx2.c PROPERTIES COMPILE_OPTIONS "${LIBDST_X86_PREFIX}-mavx2")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    # 32-bit toolchains commonly target CPUs without NEON
+    include(CheckCSourceCompiles)
+    check_c_source_compiles("
+        #ifndef __ARM_NEON
+        #error
+        #endif
+        int main(void) { return 0; }" LIBDST_NEON_BY_DEFAULT)
+    if(NOT LIBDST_NEON_BY_DEFAULT)
+        set_source_files_properties(src/dst_lanes_neon.c PROPERTIES COMPILE_OPTIONS "-march=armv7-a;-mfpu=neon")
     endif()
 endif()
 
