@@ -89,6 +89,7 @@ add_unit_test(test_dst_write)
 add_unit_test(test_dsf_file)
 add_unit_test(test_sacd_vfs)
 add_unit_test(test_sacd_vfs_id3)
+add_unit_test(test_sautil)
 
 add_test_tool(verify_vfs_dsd)
 add_test_tool(test_dst_reader)
