@@ -36,6 +36,8 @@
 #include <sg_cmds_mmc.h>
 #include <sg_cmds_ps3.h>
 
+#include <libsautil/macros.h>
+
 /* ============================================================================
  * Version Information
  * ============================================================================ */
@@ -253,11 +255,7 @@ ps3drive_error_t ps3drive_open(const char *device_path, ps3drive_t **handle)
     dev->noisy = 0;
 
 #ifdef _WIN32
-    /*
-     * Use SPT indirect (double-buffered) interface on Windows.
-     * The direct interface (SPTD) can have issues with vendor-specific
-     * commands on some systems. The indirect interface is more compatible.
-     */
+    /* Sector reads exceed the 16 KB limit of the double-buffered interface */
     scsi_pt_win32_direct(1);
 #endif
 
@@ -301,9 +299,6 @@ ps3drive_error_t ps3drive_close(ps3drive_t *handle)
     handle->authenticated = false;
     handle->sac_exchanged = false;
 
-    /* Cleanup crypto if initialized */
-    ps3drive_crypto_cleanup();
-
     /* Securely zero sensitive data */
     ps3drive_secure_zero(handle->aes_key, sizeof(handle->aes_key));
     ps3drive_secure_zero(handle->aes_iv, sizeof(handle->aes_iv));
@@ -337,6 +332,9 @@ ps3drive_error_t ps3drive_eject(ps3drive_t *handle)
                            "START STOP UNIT (eject) failed: %d", ret);
         return PS3DRIVE_ERR_SCSI_FAILED;
     }
+
+    handle->total_sectors_valid = false;
+    handle->hybrid_checked = false;
 
     return PS3DRIVE_OK;
 }
@@ -611,9 +609,9 @@ ps3drive_error_t ps3drive_is_authenticated(ps3drive_t *handle,
 
 ps3drive_error_t ps3drive_select_sacd_layer(ps3drive_t *handle)
 {
-    uint8_t resp[16];
+    uint8_t resp[16] = {0};
     int ret;
-    int i, layer_count;
+    int i, layer_count, max_layers;
     uint16_t layer_type;
     bool found_sacd = false;
 
@@ -647,6 +645,10 @@ ps3drive_error_t ps3drive_select_sacd_layer(ps3drive_t *handle)
                 return PS3DRIVE_OK;
             }
 
+            /* Data length excludes its own 2 bytes, the list starts at offset 6 */
+            max_layers = (SAMIN(len + 2, (int)sizeof(resp)) - 6) / 2;
+            layer_count = SAMIN(layer_count, max_layers);
+
             /* Iterate through layers looking for SACD layer (0x10) */
             for (i = 0; i < layer_count; i++) {
                 layer_type = sg_get_unaligned_be16(resp + 6 + i * sizeof(uint16_t));
@@ -673,6 +675,9 @@ ps3drive_error_t ps3drive_select_sacd_layer(ps3drive_t *handle)
                                            "Failed to select SACD layer %d", i);
                         return PS3DRIVE_ERR_LAYER_SELECT;
                     }
+
+                    /* Each layer has its own capacity */
+                    handle->total_sectors_valid = false;
 
                     ps3drive_debug(handle, 1, "Selected SACD layer %d\n", i);
                     break;
