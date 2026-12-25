@@ -18,11 +18,7 @@
 
 #include <stdlib.h>
 #include <string.h>
-#ifdef __APPLE__
-#include <libsautil/c11threads.h>
-#else
-#include <threads.h>
-#endif
+#include <libsautil/sa_threads.h>
 
 /*============================================================================
  * Constants

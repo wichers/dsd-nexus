@@ -24,7 +24,7 @@
 #ifdef __APPLE__
 #include "c11threads.h"
 #else
-#include <threads.h>
+#include "sa_threads.h"
 #endif
 
 #include "buffer.h"

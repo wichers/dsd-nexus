@@ -52,6 +52,8 @@ option(BUILD_TESTS "Build test suite" ON)
 option(BUILD_PS3DRIVE "Build PS3 drive support (requires SCSI pass-through)" ON)
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable Address Sanitizer" OFF)
+option(ENABLE_UBSAN "Enable Undefined Behavior Sanitizer (GCC/Clang)" OFF)
+option(ENABLE_TSAN "Enable Thread Sanitizer (GCC/Clang, not with ENABLE_ASAN)" OFF)
 
 # Auto-disable PS3 drive on platforms without SCSI pass-through support
 if(BUILD_PS3DRIVE AND APPLE)
@@ -82,8 +84,7 @@ endif()
 FetchContent_Declare(
     id3dev
     GIT_REPOSITORY https://github.com/definitelyewan/id3dev
-    GIT_TAG main
-    GIT_SHALLOW TRUE
+    GIT_TAG 75309394e7c4e5f665aa2675abfa881216f3a3f8
     EXCLUDE_FROM_ALL
 )
 set(_saved_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
@@ -231,6 +232,15 @@ else()
     if(ENABLE_ASAN)
         add_compile_options(-fsanitize=address -fno-omit-frame-pointer)
         add_link_options(-fsanitize=address)
+    endif()
+    if(ENABLE_UBSAN)
+        add_compile_options(-fsanitize=undefined -fno-sanitize-recover=undefined)
+        add_link_options(-fsanitize=undefined)
+    endif()
+    if(ENABLE_TSAN)
+        add_compile_options(-fsanitize=thread)
+        add_link_options(-fsanitize=thread)
+        add_compile_definitions(SA_THREADS_OVER_PTHREADS)
     endif()
 endif()
 
@@ -556,7 +566,7 @@ message(STATUS "Build examples:    ${BUILD_EXAMPLES}")
 message(STATUS "Build tests:       ${BUILD_TESTS}")
 message(STATUS "PS3 drive support: ${BUILD_PS3DRIVE}")
 message(STATUS "Code coverage:     ${ENABLE_COVERAGE}")
-message(STATUS "Address Sanitizer: ${ENABLE_ASAN}")
+message(STATUS "Sanitizers:        address=${ENABLE_ASAN} undefined=${ENABLE_UBSAN} thread=${ENABLE_TSAN}")
 message(STATUS "Install prefix:    ${CMAKE_INSTALL_PREFIX}")
 message(STATUS "")
 
