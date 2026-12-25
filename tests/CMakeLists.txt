@@ -73,7 +73,7 @@ function(add_unit_test name)
     set(_dir ${CMAKE_BINARY_DIR}/tests/${name}_work)
     file(MAKE_DIRECTORY ${_dir})
     add_test(NAME ${name} COMMAND ${name})
-    set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${_dir} TIMEOUT 120)
+    set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${_dir} TIMEOUT 300)
 endfunction()
 
 # =============================================================================

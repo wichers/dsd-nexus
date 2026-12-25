@@ -45,11 +45,6 @@ target_link_libraries(libdsdiff PUBLIC sautil)
 
 # Output directories handled by umbrella library (libdsd)
 
-# Files over 2 GB on systems with a 32-bit off_t; compat.h needs HAVE_FSEEKO for that
-if(UNIX)
-    target_compile_definitions(libdsdiff PRIVATE _FILE_OFFSET_BITS=64 HAVE_FSEEKO=1)
-endif()
-
 # MSVC-specific compiler flags
 if(MSVC)
     target_compile_options(libdsdiff PRIVATE /std:c11)
