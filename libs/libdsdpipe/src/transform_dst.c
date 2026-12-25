@@ -6,8 +6,6 @@
  * This transform decodes DST (Direct Stream Transfer) compressed audio
  * to raw DSD (Direct Stream Digital) data using the batch decoder from libdst.
  * The batch decoder uses a thread pool internally for parallel processing.
- * Currently processes single frames for API compatibility; batch processing
- * at the pipeline level would provide additional performance benefits.
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -26,41 +24,25 @@
 
 #include "dsdpipe_internal.h"
 
-#include <stdlib.h>
-#include <string.h>
-#include <stdio.h>
-
 #include <libdst/decoder_batch.h>
 #include <libsautil/mem.h>
 
-/*============================================================================
- * Constants
- *============================================================================*/
+/** The only sample rate the DST decoder supports */
+#define DST_SAMPLE_RATE 2822400
 
-/** DSD frame size: 588 samples * 8 bits = 4704 bytes per channel */
-#define DST_DSD_FRAME_SIZE 4704
-
-/** Maximum DSD output size per frame (6 channels * 4704 bytes) */
-#define DST_MAX_DSD_OUTPUT_SIZE (6 * DST_DSD_FRAME_SIZE)
-
-/*============================================================================
- * DST Transform Context
- *============================================================================*/
+/** Frames each worker thread gets per batch, enough to decode them in groups */
+#define DST_FRAMES_PER_THREAD 32
+#define DST_MIN_BATCH_SIZE    128
 
 typedef struct dsdpipe_transform_dst_ctx_s {
-    /* Format information */
-    dsdpipe_format_t input_format;
-    dsdpipe_format_t output_format;
-    bool is_initialized;
-
-    /* Batch DST decoder handle */
     dst_batch_decoder_t *decoder;
+    size_t frame_bytes;             /**< Decoded bytes per frame, all channels */
 
-    /* Statistics */
-    uint64_t frames_processed;
-    uint64_t bytes_in;
-    uint64_t bytes_out;
-    uint64_t errors_count;
+    /* Arguments of dst_batch_decode(), batch_size entries each */
+    const uint8_t **input_data;
+    size_t *input_sizes;
+    uint8_t **output_data;
+    size_t *output_sizes;
 } dsdpipe_transform_dst_ctx_t;
 
 /*============================================================================
@@ -68,176 +50,71 @@ typedef struct dsdpipe_transform_dst_ctx_s {
  *============================================================================*/
 
 static int dst_transform_init(void *ctx, const dsdpipe_format_t *input_format,
-                              dsdpipe_format_t *output_format)
+                              dsdpipe_format_t *output_format, size_t *batch_size)
 {
     dsdpipe_transform_dst_ctx_t *dst_ctx = (dsdpipe_transform_dst_ctx_t *)ctx;
 
-    if (!dst_ctx || !input_format || !output_format) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    /* Input must be DST */
     if (input_format->type != DSDPIPE_FORMAT_DST) {
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    /* Validate channel count */
-    if (input_format->channel_count < 1 || input_format->channel_count > 6) {
-        return DSDPIPE_ERROR_INVALID_ARG;
+    if (input_format->sample_rate != DST_SAMPLE_RATE) {
+        return DSDPIPE_ERROR_UNSUPPORTED;
     }
 
-    dst_ctx->input_format = *input_format;
-
-    /* Output is raw DSD with same parameters */
-    dst_ctx->output_format = *input_format;
-    dst_ctx->output_format.type = DSDPIPE_FORMAT_DSD_RAW;
-    *output_format = dst_ctx->output_format;
-
-    /* Create batch DST decoder with auto-detected thread count */
+    /* 0 = one thread per CPU */
     dst_ctx->decoder = dst_batch_decoder_create(input_format->channel_count, 0);
     if (!dst_ctx->decoder) {
+        return DSDPIPE_ERROR_UNSUPPORTED;
+    }
+
+    size_t frames = (size_t)dst_batch_decoder_thread_count(dst_ctx->decoder) *
+                    DST_FRAMES_PER_THREAD;
+    if (frames < DST_MIN_BATCH_SIZE) {
+        frames = DST_MIN_BATCH_SIZE;
+    }
+
+    dst_ctx->input_data = (const uint8_t **)sa_calloc(frames, sizeof(*dst_ctx->input_data));
+    dst_ctx->input_sizes = (size_t *)sa_calloc(frames, sizeof(*dst_ctx->input_sizes));
+    dst_ctx->output_data = (uint8_t **)sa_calloc(frames, sizeof(*dst_ctx->output_data));
+    dst_ctx->output_sizes = (size_t *)sa_calloc(frames, sizeof(*dst_ctx->output_sizes));
+    if (!dst_ctx->input_data || !dst_ctx->input_sizes ||
+        !dst_ctx->output_data || !dst_ctx->output_sizes) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    /* Initialize statistics */
-    dst_ctx->frames_processed = 0;
-    dst_ctx->bytes_in = 0;
-    dst_ctx->bytes_out = 0;
-    dst_ctx->errors_count = 0;
+    dst_ctx->frame_bytes = dsdpipe_dsd_frame_bytes(input_format);
+    *batch_size = frames;
 
-    dst_ctx->is_initialized = true;
+    *output_format = *input_format;
+    output_format->type = DSDPIPE_FORMAT_DSD_RAW;
     return DSDPIPE_OK;
 }
 
-static int dst_transform_process(void *ctx, const dsdpipe_buffer_t *input,
-                                 dsdpipe_buffer_t *output)
-{
-    dsdpipe_transform_dst_ctx_t *dst_ctx = (dsdpipe_transform_dst_ctx_t *)ctx;
-
-    if (!dst_ctx || !input || !output) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    if (!dst_ctx->is_initialized) {
-        return DSDPIPE_ERROR_NOT_CONFIGURED;
-    }
-
-    if (!dst_ctx->decoder) {
-        return DSDPIPE_ERROR_INTERNAL;
-    }
-
-    /* Setup batch arrays for single-frame decode */
-    const uint8_t *inputs[1] = { input->data };
-    size_t input_sizes[1] = { input->size };
-    uint8_t *outputs[1] = { output->data };
-    size_t output_sizes[1] = { 0 };
-
-    /* Decode single frame using batch API */
-    int result = dst_batch_decode(
-        dst_ctx->decoder,
-        inputs, input_sizes,
-        outputs, output_sizes,
-        1  /* count */
-    );
-
-    if (result != 0) {
-        dst_ctx->errors_count++;
-        return DSDPIPE_ERROR_DST_DECODE;
-    }
-
-    /* Set output buffer metadata */
-    output->size = output_sizes[0];
-    output->format = dst_ctx->output_format;
-    output->frame_number = input->frame_number;
-    output->sample_offset = input->sample_offset;
-    output->track_number = input->track_number;
-    output->flags = input->flags;
-
-    /* Update statistics */
-    dst_ctx->frames_processed++;
-    dst_ctx->bytes_in += input->size;
-    dst_ctx->bytes_out += output->size;
-
-    return DSDPIPE_OK;
-}
-
-/**
- * @brief Batch process multiple DST frames in parallel
- *
- * This is the key performance optimization - decodes multiple frames
- * simultaneously using the thread pool.
- */
 static int dst_transform_process_batch(void *ctx,
-                                        const uint8_t *inputs[],
-                                        const size_t input_sizes[],
-                                        uint8_t *outputs[],
-                                        size_t output_sizes[],
-                                        size_t count)
+                                       dsdpipe_buffer_t *const *inputs,
+                                       dsdpipe_buffer_t *const *outputs,
+                                       size_t count)
 {
     dsdpipe_transform_dst_ctx_t *dst_ctx = (dsdpipe_transform_dst_ctx_t *)ctx;
 
-    if (!dst_ctx || !inputs || !input_sizes || !outputs || !output_sizes) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    if (!dst_ctx->is_initialized || !dst_ctx->decoder) {
-        return DSDPIPE_ERROR_NOT_CONFIGURED;
-    }
-
-    if (count == 0) {
-        return DSDPIPE_OK;
-    }
-
-    /* Decode all frames in parallel using batch API */
-    int result = dst_batch_decode(
-        dst_ctx->decoder,
-        inputs, input_sizes,
-        outputs, output_sizes,
-        count
-    );
-
-    if (result != 0) {
-        dst_ctx->errors_count++;
-        return DSDPIPE_ERROR_DST_DECODE;
-    }
-
-    /* Update statistics */
     for (size_t i = 0; i < count; i++) {
-        dst_ctx->frames_processed++;
-        dst_ctx->bytes_in += input_sizes[i];
-        dst_ctx->bytes_out += output_sizes[i];
+        dst_ctx->input_data[i] = inputs[i]->data;
+        dst_ctx->input_sizes[i] = inputs[i]->size;
+        dst_ctx->output_data[i] = outputs[i]->data;
+        dst_ctx->output_sizes[i] = 0;
+    }
+
+    /* The result only repeats that some frame failed */
+    (void)dst_batch_decode(dst_ctx->decoder, dst_ctx->input_data, dst_ctx->input_sizes,
+                           dst_ctx->output_data, dst_ctx->output_sizes, count);
+
+    for (size_t i = 0; i < count; i++) {
+        outputs[i]->size = (dst_ctx->output_sizes[i] >= dst_ctx->frame_bytes)
+                           ? dst_ctx->frame_bytes : 0;
     }
 
     return DSDPIPE_OK;
-}
-
-static int dst_transform_flush(void *ctx, dsdpipe_buffer_t *output)
-{
-    dsdpipe_transform_dst_ctx_t *dst_ctx = (dsdpipe_transform_dst_ctx_t *)ctx;
-
-    if (!dst_ctx) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    /* DST decoding is frame-based with no internal buffering, nothing to flush */
-    (void)output;
-
-    return DSDPIPE_OK;
-}
-
-static void dst_transform_reset(void *ctx)
-{
-    dsdpipe_transform_dst_ctx_t *dst_ctx = (dsdpipe_transform_dst_ctx_t *)ctx;
-
-    if (!dst_ctx) {
-        return;
-    }
-
-    /* Reset statistics */
-    dst_ctx->frames_processed = 0;
-    dst_ctx->bytes_in = 0;
-    dst_ctx->bytes_out = 0;
-    dst_ctx->errors_count = 0;
 }
 
 static void dst_transform_destroy(void *ctx)
@@ -248,12 +125,14 @@ static void dst_transform_destroy(void *ctx)
         return;
     }
 
-    /* Destroy batch decoder */
     if (dst_ctx->decoder) {
         dst_batch_decoder_destroy(dst_ctx->decoder);
-        dst_ctx->decoder = NULL;
     }
 
+    sa_free(dst_ctx->input_data);
+    sa_free(dst_ctx->input_sizes);
+    sa_free(dst_ctx->output_data);
+    sa_free(dst_ctx->output_sizes);
     sa_free(dst_ctx);
 }
 
@@ -263,10 +142,7 @@ static void dst_transform_destroy(void *ctx)
 
 static const dsdpipe_transform_ops_t s_dst_transform_ops = {
     .init = dst_transform_init,
-    .process = dst_transform_process,
     .process_batch = dst_transform_process_batch,
-    .flush = dst_transform_flush,
-    .reset = dst_transform_reset,
     .destroy = dst_transform_destroy
 };
 
@@ -295,7 +171,6 @@ int dsdpipe_transform_dst_create(dsdpipe_transform_t **transform)
 
     new_transform->ops = &s_dst_transform_ops;
     new_transform->ctx = ctx;
-    new_transform->is_initialized = false;
 
     *transform = new_transform;
     return DSDPIPE_OK;

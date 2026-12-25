@@ -39,14 +39,12 @@ struct dsdpipe_frame_queue_s {
     size_t head;          /**< Next slot to write (producer) */
     size_t tail;          /**< Next slot to read (consumer) */
     size_t count;         /**< Current number of frames */
-
-    /* Track completion flags */
-    bool *is_last_frame;  /**< Parallel array: true if frame is last of track */
+    size_t wanted;        /**< Frames the consumer waits for */
 
     /* Synchronization */
     mtx_t mutex;
     cnd_t not_full;    /**< Signaled when queue is not full */
-    cnd_t not_empty;   /**< Signaled when queue is not empty */
+    cnd_t filled;      /**< Signaled when queue holds the wanted frames */
 
     /* State flags */
     bool eof;             /**< End-of-file signaled */
@@ -76,22 +74,9 @@ dsdpipe_frame_queue_t *dsdpipe_frame_queue_create(size_t capacity)
         return NULL;
     }
 
-    queue->is_last_frame = (bool *)sa_calloc(capacity, sizeof(bool));
-    if (!queue->is_last_frame) {
-        sa_free(queue->frames);
-        sa_free(queue);
-        return NULL;
-    }
-
     queue->capacity = capacity;
-    queue->head = 0;
-    queue->tail = 0;
-    queue->count = 0;
-    queue->eof = false;
-    queue->cancelled = false;
 
     if (mtx_init(&queue->mutex, mtx_plain) != thrd_success) {
-        sa_free(queue->is_last_frame);
         sa_free(queue->frames);
         sa_free(queue);
         return NULL;
@@ -99,16 +84,14 @@ dsdpipe_frame_queue_t *dsdpipe_frame_queue_create(size_t capacity)
 
     if (cnd_init(&queue->not_full) != thrd_success) {
         mtx_destroy(&queue->mutex);
-        sa_free(queue->is_last_frame);
         sa_free(queue->frames);
         sa_free(queue);
         return NULL;
     }
 
-    if (cnd_init(&queue->not_empty) != thrd_success) {
+    if (cnd_init(&queue->filled) != thrd_success) {
         cnd_destroy(&queue->not_full);
         mtx_destroy(&queue->mutex);
-        sa_free(queue->is_last_frame);
         sa_free(queue->frames);
         sa_free(queue);
         return NULL;
@@ -124,28 +107,21 @@ void dsdpipe_frame_queue_destroy(dsdpipe_frame_queue_t *queue)
     }
 
     /* Drain any remaining frames */
-    mtx_lock(&queue->mutex);
     while (queue->count > 0) {
-        dsdpipe_buffer_t *frame = queue->frames[queue->tail];
+        dsdpipe_buffer_unref(queue->frames[queue->tail]);
         queue->tail = (queue->tail + 1) % queue->capacity;
         queue->count--;
-        if (frame) {
-            dsdpipe_buffer_unref(frame);
-        }
     }
-    mtx_unlock(&queue->mutex);
 
-    cnd_destroy(&queue->not_empty);
+    cnd_destroy(&queue->filled);
     cnd_destroy(&queue->not_full);
     mtx_destroy(&queue->mutex);
-    sa_free(queue->is_last_frame);
     sa_free(queue->frames);
     sa_free(queue);
 }
 
 int dsdpipe_frame_queue_push(dsdpipe_frame_queue_t *queue,
-                               dsdpipe_buffer_t *frame,
-                               bool is_last)
+                               dsdpipe_buffer_t *frame)
 {
     if (!queue || !frame) {
         return -1;
@@ -165,74 +141,40 @@ int dsdpipe_frame_queue_push(dsdpipe_frame_queue_t *queue,
 
     /* Add frame to queue */
     queue->frames[queue->head] = frame;
-    queue->is_last_frame[queue->head] = is_last;
     queue->head = (queue->head + 1) % queue->capacity;
     queue->count++;
 
-    /* Signal that queue is not empty */
-    cnd_signal(&queue->not_empty);
+    if (queue->count >= queue->wanted) {
+        cnd_signal(&queue->filled);
+    }
 
     mtx_unlock(&queue->mutex);
     return 0;
 }
 
-int dsdpipe_frame_queue_pop_batch(dsdpipe_frame_queue_t *queue,
-                                    dsdpipe_buffer_t **frames,
-                                    size_t max_count,
-                                    size_t *actual_count,
-                                    bool *track_complete)
+size_t dsdpipe_frame_queue_pop_batch(dsdpipe_frame_queue_t *queue,
+                                       dsdpipe_buffer_t **frames,
+                                       size_t max_count)
 {
     size_t popped = 0;
-    bool got_last = false;
-
-    if (!queue || !frames || !actual_count || !track_complete || max_count == 0) {
-        return -1;
-    }
-
-    *actual_count = 0;
-    *track_complete = false;
 
     mtx_lock(&queue->mutex);
 
-    /* Wait while queue is empty and not cancelled/eof */
-    while (queue->count == 0 && !queue->cancelled && !queue->eof) {
-        cnd_wait(&queue->not_empty, &queue->mutex);
+    queue->wanted = (max_count < queue->capacity) ? max_count : queue->capacity;
+    while (queue->count < queue->wanted && !queue->eof) {
+        cnd_wait(&queue->filled, &queue->mutex);
     }
 
-    if (queue->cancelled) {
-        mtx_unlock(&queue->mutex);
-        return -1;
-    }
-
-    /* Pop as many frames as available up to max_count */
     while (popped < max_count && queue->count > 0) {
-        frames[popped] = queue->frames[queue->tail];
-        if (queue->is_last_frame[queue->tail]) {
-            got_last = true;
-        }
-        queue->frames[queue->tail] = NULL;
-        queue->is_last_frame[queue->tail] = false;
+        frames[popped++] = queue->frames[queue->tail];
         queue->tail = (queue->tail + 1) % queue->capacity;
         queue->count--;
-        popped++;
-
-        /* Stop after receiving the last frame */
-        if (got_last) {
-            break;
-        }
     }
 
-    /* Signal that queue is not full */
-    if (popped > 0) {
-        cnd_signal(&queue->not_full);
-    }
-
+    cnd_signal(&queue->not_full);
     mtx_unlock(&queue->mutex);
 
-    *actual_count = popped;
-    *track_complete = got_last;
-
-    return 0;
+    return popped;
 }
 
 void dsdpipe_frame_queue_signal_eof(dsdpipe_frame_queue_t *queue)
@@ -243,23 +185,8 @@ void dsdpipe_frame_queue_signal_eof(dsdpipe_frame_queue_t *queue)
 
     mtx_lock(&queue->mutex);
     queue->eof = true;
-    cnd_broadcast(&queue->not_empty);
+    cnd_broadcast(&queue->filled);
     mtx_unlock(&queue->mutex);
-}
-
-bool dsdpipe_frame_queue_is_eof(dsdpipe_frame_queue_t *queue)
-{
-    bool eof;
-
-    if (!queue) {
-        return true;
-    }
-
-    mtx_lock(&queue->mutex);
-    eof = queue->eof;
-    mtx_unlock(&queue->mutex);
-
-    return eof;
 }
 
 void dsdpipe_frame_queue_cancel(dsdpipe_frame_queue_t *queue)
@@ -271,65 +198,5 @@ void dsdpipe_frame_queue_cancel(dsdpipe_frame_queue_t *queue)
     mtx_lock(&queue->mutex);
     queue->cancelled = true;
     cnd_broadcast(&queue->not_full);
-    cnd_broadcast(&queue->not_empty);
     mtx_unlock(&queue->mutex);
-}
-
-bool dsdpipe_frame_queue_is_cancelled(dsdpipe_frame_queue_t *queue)
-{
-    bool cancelled;
-
-    if (!queue) {
-        return true;
-    }
-
-    mtx_lock(&queue->mutex);
-    cancelled = queue->cancelled;
-    mtx_unlock(&queue->mutex);
-
-    return cancelled;
-}
-
-void dsdpipe_frame_queue_reset(dsdpipe_frame_queue_t *queue)
-{
-    if (!queue) {
-        return;
-    }
-
-    mtx_lock(&queue->mutex);
-
-    /* Drain any remaining frames */
-    while (queue->count > 0) {
-        dsdpipe_buffer_t *frame = queue->frames[queue->tail];
-        queue->frames[queue->tail] = NULL;
-        queue->is_last_frame[queue->tail] = false;
-        queue->tail = (queue->tail + 1) % queue->capacity;
-        queue->count--;
-        if (frame) {
-            dsdpipe_buffer_unref(frame);
-        }
-    }
-
-    /* Reset state */
-    queue->head = 0;
-    queue->tail = 0;
-    queue->eof = false;
-    queue->cancelled = false;
-
-    mtx_unlock(&queue->mutex);
-}
-
-size_t dsdpipe_frame_queue_size(dsdpipe_frame_queue_t *queue)
-{
-    size_t count;
-
-    if (!queue) {
-        return 0;
-    }
-
-    mtx_lock(&queue->mutex);
-    count = queue->count;
-    mtx_unlock(&queue->mutex);
-
-    return count;
 }
