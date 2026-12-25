@@ -73,6 +73,8 @@ typedef struct iso_disc_s {
     const char *album_artist;
     uint8_t charset;                /* Of the first text channel; the second is Shift-JIS */
     int text_channels;              /* 1 or 2 */
+    uint16_t disc_number;           /* Of disc_count in the album */
+    uint16_t disc_count;
     iso_area_t stereo;
     iso_area_t multichannel;
 } iso_disc_t;
