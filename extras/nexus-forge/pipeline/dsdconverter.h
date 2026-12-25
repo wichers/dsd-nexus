@@ -31,6 +31,7 @@ public:
     ~DsdConverter();
 
     bool start(const DsdPipeParameters &param);
+    /** @brief Cancel and wait for the worker; finished() is not emitted */
     void stop();
     bool isRunning() const;
     double progress() const;
@@ -43,18 +44,18 @@ signals:
                        float trackPct, float totalPct,
                        const QString &title, const QString &sink);
 
-private slots:
+private:
     void onWorkerProgress(int trackNum, int trackTotal,
                           float trackPct, float totalPct,
                           const QString &title, const QString &sink);
     void onWorkerFinished(int resultCode, const QString &errMsg);
+    void endWorkerThread();
 
-private:
     QThread *m_thread;
     DsdWorker *m_worker;
     double m_progress;
     QString m_errorMessage;
-    bool m_running;
+    quint64 m_run;      ///< Identifies the current run; signals of others are stale
 };
 
 #endif // DSDCONVERTER_H

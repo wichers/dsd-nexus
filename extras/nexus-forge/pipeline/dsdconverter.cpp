@@ -20,7 +20,7 @@ DsdConverter::DsdConverter(QObject *parent)
     , m_thread(nullptr)
     , m_worker(nullptr)
     , m_progress(0.0)
-    , m_running(false)
+    , m_run(0)
 {
 }
 
@@ -31,12 +31,11 @@ DsdConverter::~DsdConverter()
 
 bool DsdConverter::start(const DsdPipeParameters &param)
 {
-    if (m_running)
+    if (m_thread)
         return false;
 
     m_progress = 0.0;
     m_errorMessage.clear();
-    m_running = true;
 
     /* Create worker and thread */
     m_thread = new QThread(this);
@@ -44,15 +43,19 @@ bool DsdConverter::start(const DsdPipeParameters &param)
 
     m_worker->moveToThread(m_thread);
 
-    /* Wire signals */
-    connect(m_worker, &DsdWorker::progressUpdated,
-            this, &DsdConverter::onWorkerProgress, Qt::QueuedConnection);
-    connect(m_worker, &DsdWorker::finished,
-            this, &DsdConverter::onWorkerFinished, Qt::QueuedConnection);
-
-    /* Clean up thread and worker when done */
-    connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
-    connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
+    /* Queued signals still arrive after stop() has deleted their worker */
+    const quint64 run = ++m_run;
+    connect(m_worker, &DsdWorker::progressUpdated, this,
+            [this, run](int trackNum, int trackTotal, float trackPct, float totalPct,
+                        const QString &title, const QString &sink) {
+                if (run == m_run)
+                    onWorkerProgress(trackNum, trackTotal, trackPct, totalPct, title, sink);
+            }, Qt::QueuedConnection);
+    connect(m_worker, &DsdWorker::finished, this,
+            [this, run](int resultCode, const QString &errMsg) {
+                if (run == m_run)
+                    onWorkerFinished(resultCode, errMsg);
+            }, Qt::QueuedConnection);
 
     /* Start the thread */
     m_thread->start();
@@ -67,26 +70,29 @@ bool DsdConverter::start(const DsdPipeParameters &param)
 
 void DsdConverter::stop()
 {
-    if (!m_running)
+    if (!m_thread)
         return;
 
-    if (m_worker) {
-        m_worker->cancel();
-    }
+    ++m_run;
+    m_worker->cancel();
+    endWorkerThread();
+}
 
-    if (m_thread && m_thread->isRunning()) {
-        m_thread->quit();
-        m_thread->wait(5000); /* wait up to 5 seconds */
-    }
+/* Waits without a limit: destroying a running thread ends the application */
+void DsdConverter::endWorkerThread()
+{
+    m_thread->quit();
+    m_thread->wait();
 
-    m_running = false;
-    m_thread = nullptr;
+    delete m_worker;
     m_worker = nullptr;
+    delete m_thread;
+    m_thread = nullptr;
 }
 
 bool DsdConverter::isRunning() const
 {
-    return m_running;
+    return m_thread != nullptr;
 }
 
 double DsdConverter::progress() const
@@ -110,15 +116,8 @@ void DsdConverter::onWorkerProgress(int trackNum, int trackTotal,
 
 void DsdConverter::onWorkerFinished(int resultCode, const QString &errMsg)
 {
-    m_running = false;
     m_errorMessage = errMsg;
-
-    /* Clean up the thread */
-    if (m_thread && m_thread->isRunning()) {
-        m_thread->quit();
-    }
-    m_thread = nullptr;
-    m_worker = nullptr;
+    endWorkerThread();
 
     emit finished(resultCode == 0 ? 0 : 1);
 }
