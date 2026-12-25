@@ -23,17 +23,20 @@
 #ifndef LIBSACDVFS_SACD_ID3_H
 #define LIBSACDVFS_SACD_ID3_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <libsacd/sacd.h>
 
 /**
- * @brief Renders an ID3v2.4 tag for a track
+ * @brief Renders an ID3v2.4 tag for a track of the selected area
  *
  * @param ctx           Pointer to the sacd_t context
- * @param buffer        Buffer to receive the rendered ID3 tag data
  * @param track_num     Track number (1-based)
+ * @param size          Receives the length of the tag in bytes
  *
- * @return Length of the rendered ID3 tag in bytes, or 0 on error
+ * @return The tag, to be released with sa_free(), or NULL if out of memory
  */
-int sacd_id3_tag_render(sacd_t *ctx, uint8_t *buffer, uint8_t track_num);
+uint8_t *sacd_id3_tag_render(sacd_t *ctx, uint8_t track_num, size_t *size);
 
 #endif /* LIBSACDVFS_SACD_ID3_H */

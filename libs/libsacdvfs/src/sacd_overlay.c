@@ -2,10 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief SACD Overlay Virtual Filesystem - Implementation
- * This module provides a directory overlay layer that shadows a source
- * directory and automatically presents SACD ISO files as expandable folders.
- *
+ * @brief A directory tree in which SACD images appear as folders
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
  * License as published by the Free Software Foundation; either
@@ -20,947 +17,924 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "sacd_id3.h"
 
-#include "sacd_overlay_internal.h"
+#include <libsacdvfs/sacd_overlay.h>
 
-#include <libsautil/mem.h>
-#include <libsautil/log.h>
-#include <libsautil/sa_tpool.h>
+#include <libsacdvfs/sacd_vfs.h>
+
+#include "vfs_image.h"
+#include "vfs_source.h"
+
 #include <libsautil/compat.h>
+#include <libsautil/cpu.h>
+#include <libsautil/log.h>
+#include <libsautil/mem.h>
+#include <libsautil/sa_threads.h>
+#include <libsautil/sa_tpool.h>
 #include <libsautil/sastring.h>
-#include <libsautil/sa_path.h>
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <time.h>
 
-#ifdef _WIN32
-#include <direct.h>
-#endif
+/** An image that was seen. It exists until the context is destroyed. */
+typedef struct {
+    char *iso_path;
+    char *folder;           /* Virtual path of its folder, or NULL if another one took it */
+    sacd_vfs_ctx_t *vfs;
+} mount_t;
+
+/** The hashes are next to each other, so that a search does not touch the mounts */
+typedef struct {
+    uint32_t iso_hash;
+    uint32_t folder_hash;
+    mount_t *mount;
+} mount_slot_t;
+
+struct sacd_overlay_ctx {
+    char *source_dir;
+    int thread_count;
+    bool stereo_visible;
+    bool multichannel_visible;
+
+    mtx_t lock;             /* Guards everything below, and the folder of all mounts */
+    mount_slot_t *slots;
+    size_t slot_count;
+    size_t slot_capacity;
+    sa_tpool *pool;
+};
+
+struct sacd_overlay_file {
+    sacd_overlay_ctx_t *ctx;
+    char *path;
+    bool writable;
+    sacd_vfs_file_t *vfs_file;  /* NULL for a file of the source directory */
+    FILE *fp;
+    mtx_t lock;                 /* Keeps seek and transfer on fp together */
+};
 
 /* =============================================================================
- * Error Strings
+ * Errors
  * ===========================================================================*/
-
-static const char *_error_strings[] = {
-    "Success",
-    "Invalid parameter",
-    "Not found",
-    "I/O error",
-    "Memory allocation error",
-    "Access denied",
-    "Not a directory",
-    "Is a directory",
-    "Too many open files",
-    "Not a valid SACD ISO",
-    "Already mounted"
-};
 
 const char *sacd_overlay_error_string(int error)
 {
-    if (error >= 0) {
-        return _error_strings[0];
+    switch (error) {
+    case SACD_OVERLAY_OK: return "Success";
+    case SACD_OVERLAY_ERROR_INVALID_PARAMETER: return "Invalid parameter";
+    case SACD_OVERLAY_ERROR_NOT_FOUND: return "Not found";
+    case SACD_OVERLAY_ERROR_IO: return "I/O error";
+    case SACD_OVERLAY_ERROR_MEMORY: return "Out of memory";
+    case SACD_OVERLAY_ERROR_ACCESS: return "Access denied";
+    case SACD_OVERLAY_ERROR_NOT_DIR: return "Not a directory";
+    case SACD_OVERLAY_ERROR_IS_DIR: return "Is a directory";
+    default: return "Unknown error";
     }
-    int idx = -error;
-    if (idx < (int)(sizeof(_error_strings) / sizeof(_error_strings[0]))) {
-        return _error_strings[idx];
-    }
-    return "Unknown error";
 }
 
 int sacd_overlay_error_to_errno(int error)
 {
     switch (error) {
-    case SACD_OVERLAY_OK:
-        return 0;
-    case SACD_OVERLAY_ERROR_NOT_FOUND:
-        return ENOENT;
-    case SACD_OVERLAY_ERROR_IO:
-        return EIO;
-    case SACD_OVERLAY_ERROR_MEMORY:
-        return ENOMEM;
-    case SACD_OVERLAY_ERROR_ACCESS:
-        return EACCES;
-    case SACD_OVERLAY_ERROR_NOT_DIR:
-        return ENOTDIR;
-    case SACD_OVERLAY_ERROR_IS_DIR:
-        return EISDIR;
-    case SACD_OVERLAY_ERROR_TOO_MANY_OPEN:
-        return EMFILE;
-    default:
-        return EINVAL;
+    case SACD_OVERLAY_OK: return 0;
+    case SACD_OVERLAY_ERROR_NOT_FOUND: return ENOENT;
+    case SACD_OVERLAY_ERROR_IO: return EIO;
+    case SACD_OVERLAY_ERROR_MEMORY: return ENOMEM;
+    case SACD_OVERLAY_ERROR_ACCESS: return EACCES;
+    case SACD_OVERLAY_ERROR_NOT_DIR: return ENOTDIR;
+    case SACD_OVERLAY_ERROR_IS_DIR: return EISDIR;
+    default: return EINVAL;
+    }
+}
+
+static int from_errno(int error)
+{
+    switch (error) {
+    case 0: return SACD_OVERLAY_OK;
+    case ENOENT:
+    case ENOTDIR:
+    case ENAMETOOLONG: return SACD_OVERLAY_ERROR_NOT_FOUND;
+    case EACCES:
+    case EPERM:
+    case EROFS: return SACD_OVERLAY_ERROR_ACCESS;
+    case EISDIR: return SACD_OVERLAY_ERROR_IS_DIR;
+    case ENOMEM: return SACD_OVERLAY_ERROR_MEMORY;
+    default: return SACD_OVERLAY_ERROR_IO;
+    }
+}
+
+static int from_vfs(int error)
+{
+    switch (error) {
+    case SACD_VFS_OK: return SACD_OVERLAY_OK;
+    case SACD_VFS_ERROR_INVALID_PARAMETER: return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
+    case SACD_VFS_ERROR_NOT_FOUND:
+    case SACD_VFS_ERROR_NOT_OPEN: return SACD_OVERLAY_ERROR_NOT_FOUND;
+    case SACD_VFS_ERROR_MEMORY: return SACD_OVERLAY_ERROR_MEMORY;
+    case SACD_VFS_ERROR_ACCESS: return SACD_OVERLAY_ERROR_ACCESS;
+    default: return SACD_OVERLAY_ERROR_IO;
     }
 }
 
 /* =============================================================================
- * Configuration
+ * Context
  * ===========================================================================*/
 
 void sacd_overlay_config_init(sacd_overlay_config_t *config)
 {
-    if (!config) return;
-    memset(config, 0, sizeof(*config));
-    config->iso_extensions = SACD_OVERLAY_EXT_DEFAULT;
-    config->thread_pool_size = 0;  /* Auto */
-    config->max_open_isos = SACD_OVERLAY_DEFAULT_MAX_ISOS;
-    config->cache_timeout_seconds = SACD_OVERLAY_DEFAULT_CACHE_TIMEOUT;
-    config->stereo_visible = true;
-    config->multichannel_visible = true;
+    if (config) {
+        memset(config, 0, sizeof(*config));
+        config->stereo_visible = true;
+        config->multichannel_visible = true;
+    }
 }
 
-/* =============================================================================
- * Context Management
- * ===========================================================================*/
+static bool is_separator(char c)
+{
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
 
 sacd_overlay_ctx_t *sacd_overlay_create(const sacd_overlay_config_t *config)
 {
-    if (!config || !config->source_dir || config->source_dir[0] == '\0') {
+    sacd_overlay_ctx_t *ctx;
+    vfs_source_info_t info;
+    size_t length;
+
+    if (!config || !config->source_dir || !config->source_dir[0]) {
         return NULL;
     }
-
-    /* Verify source directory exists */
-    struct stat st;
-    if (stat(config->source_dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        return NULL;
-    }
-
-    sacd_overlay_ctx_t *ctx = sa_mallocz(sizeof(sacd_overlay_ctx_t));
+    ctx = (sacd_overlay_ctx_t *)sa_calloc(1, sizeof(*ctx));
     if (!ctx) {
         return NULL;
     }
-
-    /* Copy configuration */
-    sa_strlcpy(ctx->source_dir, config->source_dir, sizeof(ctx->source_dir));
-
-    /* Normalize path: remove trailing separator */
-    size_t len = strlen(ctx->source_dir);
-    while (len > 1 && (ctx->source_dir[len - 1] == '/' ||
-                       ctx->source_dir[len - 1] == '\\')) {
-        ctx->source_dir[--len] = '\0';
-    }
-
-    ctx->iso_extensions = config->iso_extensions;
-    ctx->max_open_isos = config->max_open_isos;
-    ctx->cache_timeout_seconds = config->cache_timeout_seconds;
-    ctx->thread_pool_size = config->thread_pool_size;
-    ctx->stereo_visible = config->stereo_visible;
-    ctx->multichannel_visible = config->multichannel_visible;
-    ctx->iso_count = 0;
-    ctx->iso_capacity = 0;
-    ctx->iso_mounts = NULL;
-
-    if (mtx_init(&ctx->iso_table_lock, mtx_plain) != thrd_success) {
+    if (mtx_init(&ctx->lock, mtx_plain) != thrd_success) {
         sa_free(ctx);
         return NULL;
     }
-
-    /* Create shared thread pool for multi-threaded DST decompression.
-     * thread_pool_size of 0 means auto (default: 4 worker threads).
-     * A negative value disables multi-threading entirely.
-     */
-    ctx->thread_pool = NULL;
-    if (ctx->thread_pool_size >= 0) {
-        int nthreads = ctx->thread_pool_size;
-        if (nthreads == 0) {
-            nthreads = 4;  /* Reasonable default for DST decompression */
-        }
-        ctx->thread_pool = sa_tpool_init(nthreads);
-        /* NULL is not fatal - falls back to single-threaded DST decoding */
+    ctx->thread_count = config->thread_pool_size;
+    ctx->stereo_visible = config->stereo_visible;
+    ctx->multichannel_visible = config->multichannel_visible;
+    ctx->source_dir = sa_strdup(config->source_dir);
+    if (!ctx->source_dir || vfs_source_stat(ctx->source_dir, &info) != 0 || !info.is_dir) {
+        sacd_overlay_destroy(ctx);
+        return NULL;
     }
-
+    /* Virtual paths start with a separator, so "/" becomes "" */
+    length = strlen(ctx->source_dir);
+    while (length > 0 && is_separator(ctx->source_dir[length - 1])) {
+        ctx->source_dir[--length] = '\0';
+    }
     return ctx;
 }
 
 void sacd_overlay_destroy(sacd_overlay_ctx_t *ctx)
 {
-    if (!ctx) return;
-
-    /* Flush all pending changes and close all ISOs */
-    sacd_overlay_flush_all(ctx);
-
-    mtx_lock(&ctx->iso_table_lock);
-
-    for (int i = 0; i < ctx->iso_count; i++) {
-        if (ctx->iso_mounts[i]) {
-            iso_mount_t *mount = ctx->iso_mounts[i];
-
-            mtx_lock(&mount->mount_lock);
-            if (mount->vfs) {
-                sacd_vfs_close(mount->vfs);
-                sacd_vfs_destroy(mount->vfs);
-                mount->vfs = NULL;
-            }
-            mtx_unlock(&mount->mount_lock);
-            mtx_destroy(&mount->mount_lock);
-            sa_free(mount);
-            ctx->iso_mounts[i] = NULL;
-        }
+    if (!ctx) {
+        return;
     }
+    for (size_t i = 0; i < ctx->slot_count; i++) {
+        mount_t *mount = ctx->slots[i].mount;
 
-    sa_free(ctx->iso_mounts);
-    ctx->iso_mounts = NULL;
-    ctx->iso_count = 0;
-    ctx->iso_capacity = 0;
-
-    mtx_unlock(&ctx->iso_table_lock);
-    mtx_destroy(&ctx->iso_table_lock);
-
-    /* Destroy thread pool after all ISOs are unmounted
-     * (MT readers must be stopped before pool destruction) */
-    if (ctx->thread_pool) {
-        sa_tpool_destroy(ctx->thread_pool);
-        ctx->thread_pool = NULL;
+        sacd_vfs_destroy(mount->vfs);
+        sa_free(mount->folder);
+        sa_free(mount->iso_path);
+        sa_free(mount);
     }
-
+    sa_free(ctx->slots);
+    if (ctx->pool) {
+        sa_tpool_destroy(ctx->pool);
+    }
+    sa_free(ctx->source_dir);
+    mtx_destroy(&ctx->lock);
     sa_free(ctx);
 }
 
-const char *sacd_overlay_get_source_dir(sacd_overlay_ctx_t *ctx)
+/**
+ * Return the pool for decoding. It is made for the first file that needs it, because
+ * threads made before a program becomes a daemon would not survive that.
+ */
+static sa_tpool *get_pool(sacd_overlay_ctx_t *ctx)
 {
-    if (!ctx) return NULL;
-    return ctx->source_dir;
+    sa_tpool *pool;
+
+    mtx_lock(&ctx->lock);
+    if (!ctx->pool) {
+        ctx->pool = sa_tpool_init(ctx->thread_count > 0 ? ctx->thread_count : sa_cpu_count());
+    }
+    pool = ctx->pool;
+    mtx_unlock(&ctx->lock);
+    return pool;
 }
 
 /* =============================================================================
- * Path Resolution - Public API
+ * Images
  * ===========================================================================*/
 
-/**
- * Timestamps of an ISO's virtual entries: those of the ISO file, or of its XML
- * sidecar where that is newer. They must not change between two calls, because
- * media libraries scan a file again when its modification time changes.
- */
-static void _set_iso_times(sacd_overlay_entry_t *entry, const char *iso_path)
+static uint32_t hash_string(const char *text)
 {
-    char xml_path[SACD_OVERLAY_MAX_PATH + 4];
-    struct stat st;
+    uint32_t hash = 2166136261u;
 
-    if (sa_stat(iso_path, &st) != 0) return;
-    entry->mtime = st.st_mtime;
-    entry->atime = st.st_atime;
-    entry->ctime = st.st_ctime;
-
-    sa_snprintf(xml_path, sizeof(xml_path), "%s.xml", iso_path);
-    if (sa_stat(xml_path, &st) != 0) return;
-    if ((uint64_t)st.st_mtime > entry->mtime) entry->mtime = st.st_mtime;
-    if ((uint64_t)st.st_ctime > entry->ctime) entry->ctime = st.st_ctime;
+    for (; *text; text++) {
+        hash = (hash ^ (uint8_t)*text) * 16777619u;
+    }
+    return hash;
 }
 
-int sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
-                      sacd_overlay_entry_t *entry)
+static mount_t *find_folder(sacd_overlay_ctx_t *ctx, const char *folder)
 {
-    if (!ctx || !path || !entry) {
-        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
-    }
+    const uint32_t hash = hash_string(folder);
+    mount_t *found = NULL;
 
-    memset(entry, 0, sizeof(*entry));
+    mtx_lock(&ctx->lock);
+    for (size_t i = 0; i < ctx->slot_count && !found; i++) {
+        mount_t *mount = ctx->slots[i].mount;
 
-    /* Handle root */
-    if (strcmp(path, "/") == 0 || strcmp(path, "") == 0) {
-        sa_strlcpy(entry->name, "/", sizeof(entry->name));
-        entry->type = SACD_OVERLAY_ENTRY_DIRECTORY;
-        entry->source = SACD_OVERLAY_SOURCE_PASSTHROUGH;
-        entry->mode = 0755;
-
-        struct stat st;
-        if (sa_stat(ctx->source_dir, &st) == 0) {
-            entry->mtime = st.st_mtime;
-            entry->atime = st.st_atime;
-            entry->ctime = st.st_ctime;
+        if (ctx->slots[i].folder_hash == hash && mount->folder &&
+            strcmp(mount->folder, folder) == 0) {
+            found = mount;
         }
-        return SACD_OVERLAY_OK;
     }
+    mtx_unlock(&ctx->lock);
+    return found;
+}
 
-    /* Build source path */
-    char source_path[SACD_OVERLAY_MAX_PATH];
-    int result = _overlay_build_source_path(ctx, path, source_path, sizeof(source_path));
+static mount_t *create_mount(const sacd_overlay_ctx_t *ctx, const char *iso_path)
+{
+    mount_t *mount = (mount_t *)sa_calloc(1, sizeof(*mount));
 
-    if (result == SACD_OVERLAY_OK) {
-        /* Check if it's a real file/directory */
-        struct stat st;
-        if (stat(source_path, &st) == 0) {
-            /* Extract filename */
-            const char *name = strrchr(path, '/');
-            name = name ? name + 1 : path;
+    if (!mount) {
+        return NULL;
+    }
+    mount->iso_path = sa_strdup(iso_path);
+    mount->vfs = sacd_vfs_create();
+    if (!mount->iso_path || !mount->vfs || vfs_set_image(mount->vfs, iso_path) != SACD_VFS_OK) {
+        sacd_vfs_destroy(mount->vfs);
+        sa_free(mount->iso_path);
+        sa_free(mount);
+        return NULL;
+    }
+    sacd_vfs_set_area_visibility(mount->vfs, SACD_VFS_AREA_STEREO, ctx->stereo_visible);
+    sacd_vfs_set_area_visibility(mount->vfs, SACD_VFS_AREA_MULTICHANNEL,
+                                 ctx->multichannel_visible);
+    return mount;
+}
 
-            /* Check if this is an ISO file being accessed directly */
-            if (S_ISREG(st.st_mode) && _overlay_is_iso_file(source_path, ctx->iso_extensions)) {
-                /* ISO files are hidden - return not found */
-                return SACD_OVERLAY_ERROR_NOT_FOUND;
+/** Find or add the slot of an image. The caller holds the lock. */
+static mount_slot_t *get_slot(sacd_overlay_ctx_t *ctx, const char *iso_path)
+{
+    const uint32_t hash = hash_string(iso_path);
+    mount_slot_t *slot;
+
+    for (size_t i = 0; i < ctx->slot_count; i++) {
+        slot = &ctx->slots[i];
+        if (slot->iso_hash == hash && strcmp(slot->mount->iso_path, iso_path) == 0) {
+            return slot;
+        }
+    }
+    if (ctx->slot_count == ctx->slot_capacity) {
+        const size_t capacity = ctx->slot_capacity ? ctx->slot_capacity * 2 : 64;
+        mount_slot_t *slots =
+            (mount_slot_t *)sa_realloc_array(ctx->slots, capacity, sizeof(*slots));
+
+        if (!slots) {
+            return NULL;
+        }
+        ctx->slots = slots;
+        ctx->slot_capacity = capacity;
+    }
+    slot = &ctx->slots[ctx->slot_count];
+    memset(slot, 0, sizeof(*slot));
+    slot->iso_hash = hash;
+    slot->mount = create_mount(ctx, iso_path);
+    if (!slot->mount) {
+        return NULL;
+    }
+    ctx->slot_count++;
+    return slot;
+}
+
+/** Return the mount of an image after giving it a folder. */
+static mount_t *assign_folder(sacd_overlay_ctx_t *ctx, const char *iso_path, const char *folder)
+{
+    const uint32_t hash = hash_string(folder);
+    mount_slot_t *slot;
+    mount_t *mount = NULL;
+
+    mtx_lock(&ctx->lock);
+    slot = get_slot(ctx, iso_path);
+    if (slot) {
+        mount = slot->mount;
+    }
+    if (mount && (!mount->folder || strcmp(mount->folder, folder) != 0)) {
+        char *copy = sa_strdup(folder);
+
+        for (size_t i = 0; i < ctx->slot_count; i++) {
+            mount_t *other = ctx->slots[i].mount;
+
+            if (ctx->slots[i].folder_hash == hash && other->folder &&
+                strcmp(other->folder, folder) == 0) {
+                sa_freep(&other->folder);
             }
+        }
+        sa_free(mount->folder);
+        mount->folder = copy;
+        slot->folder_hash = hash;
+    }
+    mtx_unlock(&ctx->lock);
+    return mount;
+}
 
-            /* Check if this is an XML sidecar file */
-            size_t name_len = strlen(name);
-            if (name_len > 8 && strcmp(name + name_len - 8, ".iso.xml") == 0) {
-                return SACD_OVERLAY_ERROR_NOT_FOUND;
+/* =============================================================================
+ * Names in a directory
+ * ===========================================================================*/
+
+static bool ends_with(const char *name, const char *suffix)
+{
+    const size_t length = strlen(name);
+    const size_t suffix_length = strlen(suffix);
+
+    return length > suffix_length && sa_strcasecmp(name + length - suffix_length, suffix) == 0;
+}
+
+static bool is_iso_name(const char *name)
+{
+    return ends_with(name, ".iso");
+}
+
+static bool is_sidecar_name(const char *name)
+{
+    return ends_with(name, ".iso.xml") || ends_with(name, ".iso.xml.tmp");
+}
+
+/** An entry as it appears in the overlay */
+typedef struct {
+    char shown[SACD_OVERLAY_MAX_FILENAME];
+    const char *source;     /* Name in the source directory */
+    bool is_iso;
+} name_t;
+
+typedef struct {
+    vfs_source_entry_t *entries;
+    size_t entry_count;
+    name_t *names;
+    size_t count;
+} listing_t;
+
+static int compare_with_entry(const void *key, const void *entry)
+{
+    return strcmp((const char *)key, ((const vfs_source_entry_t *)entry)->name);
+}
+
+/** The images before this one are the only others whose names can be the same */
+static bool is_taken(const listing_t *listing, const uint32_t *hashes, const char *name)
+{
+    const uint32_t hash = hash_string(name);
+
+    if (bsearch(name, listing->entries, listing->entry_count, sizeof(*listing->entries),
+                compare_with_entry)) {
+        return true;
+    }
+    for (size_t i = 0; i < listing->count; i++) {
+        if (hashes[i] == hash && strcmp(listing->names[i].shown, name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void free_listing(listing_t *listing)
+{
+    sa_free(listing->names);
+    vfs_source_list_free(listing->entries, listing->entry_count);
+}
+
+/**
+ * List a source directory with images under the names of their folders. The names
+ * depend on nothing but the names in the directory.
+ */
+static int list_directory(const char *source, listing_t *listing)
+{
+    uint32_t *hashes;
+    int result;
+
+    memset(listing, 0, sizeof(*listing));
+    result = vfs_source_list(source, &listing->entries, &listing->entry_count);
+    if (result != 0) {
+        return from_errno(result);
+    }
+    listing->names = (name_t *)sa_calloc(listing->entry_count + 1, sizeof(*listing->names));
+    hashes = (uint32_t *)sa_calloc(listing->entry_count + 1, sizeof(*hashes));
+    if (!listing->names || !hashes) {
+        sa_free(hashes);
+        free_listing(listing);
+        return SACD_OVERLAY_ERROR_MEMORY;
+    }
+    for (size_t i = 0; i < listing->entry_count; i++) {
+        const vfs_source_entry_t *entry = &listing->entries[i];
+        name_t *name = &listing->names[listing->count];
+
+        if (!entry->is_dir && is_sidecar_name(entry->name)) {
+            continue;
+        }
+        name->source = entry->name;
+        name->is_iso = !entry->is_dir && is_iso_name(entry->name);
+        sa_strlcpy(name->shown, entry->name, sizeof(name->shown));
+        if (name->is_iso) {
+            char base[SACD_OVERLAY_MAX_FILENAME - 16];
+
+            name->shown[strlen(name->shown) - strlen(".iso")] = '\0';
+            sa_utf8_strlcpy(base, name->shown, sizeof(base));
+            for (int n = 1; is_taken(listing, hashes, name->shown); n++) {
+                snprintf(name->shown, sizeof(name->shown), "%s (%d)", base, n);
             }
+        }
+        hashes[listing->count++] = hash_string(name->shown);
+    }
+    sa_free(hashes);
+    return SACD_OVERLAY_OK;
+}
 
-            sa_strlcpy(entry->name, name, sizeof(entry->name));
-            entry->type = S_ISDIR(st.st_mode) ? SACD_OVERLAY_ENTRY_DIRECTORY : SACD_OVERLAY_ENTRY_FILE;
-            entry->source = SACD_OVERLAY_SOURCE_PASSTHROUGH;
-            entry->size = S_ISREG(st.st_mode) ? st.st_size : 0;
-            entry->mtime = st.st_mtime;
-            entry->atime = st.st_atime;
-            entry->ctime = st.st_ctime;
-            entry->mode = st.st_mode & 0777;
-            entry->writable = (entry->type == SACD_OVERLAY_ENTRY_FILE);
+/* =============================================================================
+ * Paths
+ * ===========================================================================*/
+
+/** Where a virtual path leads to */
+typedef struct {
+    char *path;             /* Without separators at the end; "" for the root */
+    char *source;           /* In the source directory */
+    vfs_source_info_t info; /* Of source */
+    mount_t *mount;         /* Set if the path is in an image */
+    const char *inner;      /* Path in the image, a part of path */
+} location_t;
+
+static void free_location(location_t *location)
+{
+    sa_free(location->path);
+    sa_free(location->source);
+}
+
+/** Return a copy with single separators and none at the end, or NULL. */
+static char *clean_path(const char *path)
+{
+    char *clean = (char *)sa_malloc(strlen(path) + 2);
+    size_t length = 0;
+
+    if (!clean) {
+        return NULL;
+    }
+    while (*path) {
+        while (is_separator(*path)) {
+            path++;
+        }
+        if (*path) {
+            clean[length++] = '/';
+        }
+        while (*path && !is_separator(*path)) {
+            clean[length++] = *path++;
+        }
+    }
+    clean[length] = '\0';
+    return clean;
+}
+
+static bool leaves_directory(const char *clean)
+{
+    const char *found = clean;
+
+    while ((found = strstr(found, "/..")) != NULL) {
+        found += 3;
+        if (*found == '/' || *found == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Find the image whose folder is folder; its parent directory is known to exist. */
+static mount_t *find_image(sacd_overlay_ctx_t *ctx, const char *folder)
+{
+    const char *name = strrchr(folder, '/') + 1;
+    mount_t *mount = find_folder(ctx, folder);
+    char *directory;
+    listing_t listing;
+
+    if (mount && sacd_vfs_refresh(mount->vfs) == SACD_VFS_OK) {
+        return mount;
+    }
+    mount = NULL;
+    directory = sa_asprintf("%s%.*s/", ctx->source_dir, (int)(name - folder - 1), folder);
+    if (directory && list_directory(directory, &listing) == SACD_OVERLAY_OK) {
+        for (size_t i = 0; i < listing.count; i++) {
+            if (listing.names[i].is_iso && strcmp(listing.names[i].shown, name) == 0) {
+                char *iso_path = sa_asprintf("%s%s", directory, listing.names[i].source);
+
+                mount = iso_path ? assign_folder(ctx, iso_path, folder) : NULL;
+                sa_free(iso_path);
+                break;
+            }
+        }
+        free_listing(&listing);
+    }
+    sa_free(directory);
+    return mount && sacd_vfs_refresh(mount->vfs) == SACD_VFS_OK ? mount : NULL;
+}
+
+/** Find the image that contains a path which doesn't exist in the source directory. */
+static int locate_in_image(sacd_overlay_ctx_t *ctx, location_t *location)
+{
+    const size_t root_length = strlen(ctx->source_dir);
+    char *end = location->path;
+
+    while (*end) {
+        vfs_source_info_t info;
+        const char saved = *(end = end + 1 + strcspn(end + 1, "/"));
+        const size_t length = (size_t)(end - location->path);
+        const char saved_source = location->source[root_length + length];
+        int result;
+
+        /* Cut both paths after this part */
+        *end = '\0';
+        location->source[root_length + length] = '\0';
+        result = vfs_source_stat(location->source, &info);
+        location->mount = result != 0 ? find_image(ctx, location->path) : NULL;
+        location->source[root_length + length] = saved_source;
+        *end = saved;
+
+        if (location->mount) {
+            location->inner = end;
             return SACD_OVERLAY_OK;
         }
-    }
-
-    /* Check if this is a virtual ISO folder */
-    iso_mount_t *mount = _overlay_find_iso_by_vpath(ctx, path);
-    if (mount) {
-        /* This is an ISO folder or something inside it */
-        _set_iso_times(entry, mount->iso_path);
-
-        const char *rel_path = path + strlen(mount->parent_vpath);
-        if (*rel_path == '/') rel_path++;
-
-        /* Skip the display name part */
-        const char *inner_path = strchr(rel_path, '/');
-
-        if (!inner_path || strcmp(inner_path, "/") == 0) {
-            /* This is the ISO folder itself */
-            sa_strlcpy(entry->name, mount->display_name, sizeof(entry->name));
-            entry->type = SACD_OVERLAY_ENTRY_ISO_FOLDER;
-            entry->source = SACD_OVERLAY_SOURCE_VIRTUAL;
-            entry->mode = 0755;
-            return SACD_OVERLAY_OK;
-        }
-
-        /* Delegate to libsacdvfs for inner paths */
-        sacd_vfs_ctx_t *vfs = _overlay_ensure_iso_mounted(ctx, mount);
-        if (!vfs) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        sacd_vfs_entry_t vfs_entry;
-        result = sacd_vfs_stat(vfs, inner_path, &vfs_entry);
-        if (result != SACD_VFS_OK) {
-            return SACD_OVERLAY_ERROR_NOT_FOUND;
-        }
-
-        sa_strlcpy(entry->name, vfs_entry.name, sizeof(entry->name));
-        entry->type = (vfs_entry.type == SACD_VFS_ENTRY_DIRECTORY) ?
-                      SACD_OVERLAY_ENTRY_DIRECTORY : SACD_OVERLAY_ENTRY_FILE;
-        entry->source = SACD_OVERLAY_SOURCE_VIRTUAL;
-        entry->size = vfs_entry.size;
-        entry->mode = (entry->type == SACD_OVERLAY_ENTRY_DIRECTORY) ? 0755 : 0666;  /* 0666 for WinFSP write support */
-        entry->writable = (entry->type == SACD_OVERLAY_ENTRY_FILE);  /* ID3 writable */
-        return SACD_OVERLAY_OK;
-    }
-
-    /* Check if this could be an ISO folder that hasn't been mounted yet */
-    char parent_dir[SACD_OVERLAY_MAX_PATH];
-    char filename[SACD_OVERLAY_MAX_FILENAME];
-    result = _overlay_parse_path(ctx, path, parent_dir, sizeof(parent_dir),
-                                  filename, sizeof(filename));
-    if (result == SACD_OVERLAY_OK) {
-        /* Build source path for parent */
-        char parent_source[SACD_OVERLAY_MAX_PATH];
-        result = _overlay_build_source_path(ctx, parent_dir,
-                                            parent_source, sizeof(parent_source));
-        if (result == SACD_OVERLAY_OK) {
-            /* Look for ISO file with this name */
-            size_t filename_len = strlen(filename);
-
-            /* Validate that filename + ".iso" fits in buffer */
-            if (filename_len + 4 >= SACD_OVERLAY_MAX_FILENAME) {
-                return SACD_OVERLAY_ERROR_NOT_FOUND;  /* Filename too long */
-            }
-
-            char iso_name[SACD_OVERLAY_MAX_FILENAME];
-            sa_snprintf(iso_name, sizeof(iso_name), "%s.iso", filename);
-
-            /* Validate that parent_source + separator + iso_name fits in buffer */
-            size_t parent_len = strlen(parent_source);
-            size_t iso_name_len = strlen(iso_name);
-            if (parent_len + 1 + iso_name_len >= SACD_OVERLAY_MAX_PATH) {
-                return SACD_OVERLAY_ERROR_NOT_FOUND;  /* Path too long */
-            }
-
-            char iso_path[SACD_OVERLAY_MAX_PATH];
-            sa_snprintf(iso_path, sizeof(iso_path), "%s%c%s",
-                        parent_source, PATH_SEPARATOR, iso_name);
-
-            struct stat st;
-            if (stat(iso_path, &st) == 0 && S_ISREG(st.st_mode)) {
-                if (_overlay_check_sacd_magic(iso_path)) {
-                    sa_strlcpy(entry->name, filename, sizeof(entry->name));
-                    entry->type = SACD_OVERLAY_ENTRY_ISO_FOLDER;
-                    entry->source = SACD_OVERLAY_SOURCE_VIRTUAL;
-                    entry->mode = 0755;
-                    _set_iso_times(entry, iso_path);
-                    return SACD_OVERLAY_OK;
-                }
-            }
+        if (result != 0 || !info.is_dir) {
+            break;
         }
     }
-
     return SACD_OVERLAY_ERROR_NOT_FOUND;
 }
 
-int sacd_overlay_get_source_path(sacd_overlay_ctx_t *ctx, const char *path,
-                                  char *source_path, size_t size)
+/** Look up a virtual path. Release the location, also after a failure. */
+static int locate(sacd_overlay_ctx_t *ctx, const char *path, location_t *location)
 {
-    if (!ctx || !path || !source_path || size == 0) {
-        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
+    const char *name;
+    int result;
+
+    memset(location, 0, sizeof(*location));
+    location->path = clean_path(path);
+    if (!location->path) {
+        return SACD_OVERLAY_ERROR_MEMORY;
     }
-
-    /* Check if this is a virtual path */
-    if (sacd_overlay_is_virtual_path(ctx, path)) {
-        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;  /* Can't get source for virtual */
+    if (leaves_directory(location->path)) {
+        return SACD_OVERLAY_ERROR_NOT_FOUND;
     }
-
-    return _overlay_build_source_path(ctx, path, source_path, size);
-}
-
-bool sacd_overlay_is_virtual_path(sacd_overlay_ctx_t *ctx, const char *path)
-{
-    if (!ctx || !path) return false;
-
-    iso_mount_t *mount = _overlay_find_iso_by_vpath(ctx, path);
-    return (mount != NULL);
+    location->source = sa_asprintf("%s%s", ctx->source_dir,
+                                   location->path[0] ? location->path : "/");
+    if (!location->source) {
+        return SACD_OVERLAY_ERROR_MEMORY;
+    }
+    result = from_errno(vfs_source_stat(location->source, &location->info));
+    if (result == SACD_OVERLAY_ERROR_NOT_FOUND) {
+        return locate_in_image(ctx, location);
+    }
+    name = location->path[0] ? strrchr(location->path, '/') + 1 : "/";
+    if (result == SACD_OVERLAY_OK && !location->info.is_dir &&
+        (is_iso_name(name) || is_sidecar_name(name))) {
+        return SACD_OVERLAY_ERROR_NOT_FOUND;
+    }
+    return result;
 }
 
 /* =============================================================================
- * Directory Operations
+ * Entries
  * ===========================================================================*/
 
-/** Context for readdir scanning */
+static void describe_source(const char *name, const vfs_source_info_t *info,
+                            sacd_overlay_entry_t *entry)
+{
+    memset(entry, 0, sizeof(*entry));
+    sa_strlcpy(entry->name, name, sizeof(entry->name));
+    entry->type = info->is_dir ? SACD_OVERLAY_ENTRY_DIRECTORY : SACD_OVERLAY_ENTRY_FILE;
+    entry->source = SACD_OVERLAY_SOURCE_PASSTHROUGH;
+    entry->size = info->size;
+    entry->mtime = info->mtime;
+    entry->atime = info->atime;
+    entry->ctime = info->ctime;
+    entry->mode = info->mode;
+    entry->writable = !info->is_dir;
+}
+
+static void describe_virtual(const sacd_vfs_entry_t *found, sacd_overlay_entry_t *entry)
+{
+    const bool is_dir = found->type == SACD_VFS_ENTRY_DIRECTORY;
+
+    memset(entry, 0, sizeof(*entry));
+    sa_strlcpy(entry->name, found->name, sizeof(entry->name));
+    entry->type = is_dir ? SACD_OVERLAY_ENTRY_DIRECTORY : SACD_OVERLAY_ENTRY_FILE;
+    entry->source = SACD_OVERLAY_SOURCE_VIRTUAL;
+    entry->size = found->size;
+    entry->mtime = found->mtime;
+    entry->atime = found->atime;
+    entry->ctime = found->ctime;
+    entry->mode = is_dir ? 0755 : 0666;
+    entry->writable = !is_dir;
+}
+
+/** Describe the folder that stands for an image. */
+static int describe_image(sacd_vfs_ctx_t *vfs, const char *name, sacd_overlay_entry_t *entry)
+{
+    sacd_vfs_entry_t root;
+    const int result = sacd_vfs_stat(vfs, "/", &root);
+
+    if (result != SACD_VFS_OK) {
+        return from_vfs(result);
+    }
+    describe_virtual(&root, entry);
+    sa_strlcpy(entry->name, name, sizeof(entry->name));
+    entry->type = SACD_OVERLAY_ENTRY_ISO_FOLDER;
+    return SACD_OVERLAY_OK;
+}
+
+int sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path, sacd_overlay_entry_t *entry)
+{
+    location_t location;
+    int result;
+
+    if (!ctx || !path || !entry) {
+        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
+    }
+    result = locate(ctx, path, &location);
+    if (result == SACD_OVERLAY_OK) {
+        const char *name = location.path[0] ? strrchr(location.path, '/') + 1 : "/";
+
+        if (!location.mount) {
+            describe_source(name, &location.info, entry);
+        } else if (!location.inner[0]) {
+            result = describe_image(location.mount->vfs, name, entry);
+        } else {
+            sacd_vfs_entry_t found;
+
+            result = from_vfs(sacd_vfs_stat(location.mount->vfs, location.inner, &found));
+            if (result == SACD_OVERLAY_OK) {
+                describe_virtual(&found, entry);
+            }
+        }
+    }
+    free_location(&location);
+    return result;
+}
+
 typedef struct {
-    sacd_overlay_ctx_t *ctx;
-    const char *vpath;
     sacd_overlay_readdir_cb callback;
     void *userdata;
-    int count;
-    int stopped;
+} forward_t;
 
-    /* Name tracking for collision detection */
-    char **seen_names;
-    int seen_count;
-    int seen_capacity;
-} readdir_ctx_t;
-
-static int _add_seen_name(readdir_ctx_t *rctx, const char *name)
+static int forward_entry(const sacd_vfs_entry_t *found, void *userdata)
 {
-    if (rctx->seen_count >= rctx->seen_capacity) {
-        int new_cap = rctx->seen_capacity ? rctx->seen_capacity * 2 : 64;
-        char **new_names = sa_realloc(rctx->seen_names, new_cap * sizeof(char *));
-        if (!new_names) return -1;
-        rctx->seen_names = new_names;
-        rctx->seen_capacity = new_cap;
-    }
-    rctx->seen_names[rctx->seen_count++] = sa_strdup(name);
-    return 0;
-}
-
-static int _has_seen_name(readdir_ctx_t *rctx, const char *name)
-{
-    for (int i = 0; i < rctx->seen_count; i++) {
-        if (rctx->seen_names[i] && strcmp(rctx->seen_names[i], name) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void _free_seen_names(readdir_ctx_t *rctx)
-{
-    for (int i = 0; i < rctx->seen_count; i++) {
-        sa_free(rctx->seen_names[i]);
-    }
-    sa_free(rctx->seen_names);
-    rctx->seen_names = NULL;
-    rctx->seen_count = 0;
-    rctx->seen_capacity = 0;
-}
-
-static int _readdir_source_callback(const char *name, int is_dir, void *userdata)
-{
-    readdir_ctx_t *rctx = (readdir_ctx_t *)userdata;
-    if (rctx->stopped) return 0;
-
-    /* Skip . and .. */
-    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
-        return 0;
-    }
-
-    /* Build full source path */
-    char source_path[SACD_OVERLAY_MAX_PATH];
-    int result = _overlay_build_source_path(rctx->ctx, rctx->vpath,
-                                            source_path, sizeof(source_path));
-    if (result != SACD_OVERLAY_OK) return 0;
-
-    /* Validate that source_path + separator + name fits in buffer */
-    size_t source_len = strlen(source_path);
-    size_t name_len = strlen(name);
-    if (source_len + 1 + name_len >= SACD_OVERLAY_MAX_PATH) {
-        return 0;  /* Path too long, skip this entry */
-    }
-
-    char full_path[SACD_OVERLAY_MAX_PATH];
-    sa_snprintf(full_path, sizeof(full_path), "%s%c%s", source_path, PATH_SEPARATOR, name);
-
-    /* Check if this is an ISO file - hide it and add as virtual folder */
-    if (!is_dir && _overlay_is_iso_file(full_path, rctx->ctx->iso_extensions)) {
-        /* Skip expensive magic check if this ISO is already registered */
-        int is_sacd = (_overlay_find_iso_mount(rctx->ctx, full_path) != NULL);
-        if (!is_sacd) {
-            is_sacd = _overlay_check_sacd_magic(full_path);
-            sa_log(NULL, SA_LOG_DEBUG, "overlay: %s: %s\n",
-                   full_path, is_sacd ? "valid SACD" : "not SACD");
-        }
-
-        if (is_sacd) {
-            /* Get base name (without .iso) */
-            char base_name[SACD_OVERLAY_MAX_FILENAME];
-            sa_strlcpy(base_name, name, sizeof(base_name));
-            char *ext = strrchr(base_name, '.');
-            if (ext) *ext = '\0';
-
-            /* Resolve collision */
-            char display_name[SACD_OVERLAY_MAX_FILENAME];
-            sa_strlcpy(display_name, base_name, sizeof(display_name));
-            int collision_idx = 0;
-
-            while (_has_seen_name(rctx, display_name)) {
-                collision_idx++;
-                /* Reserve space for " (NNN)" suffix - max 10 chars for safety */
-                size_t base_len = strlen(base_name);
-                if (base_len + 10 >= SACD_OVERLAY_MAX_FILENAME) {
-                    /* Base name too long, truncate it */
-                    base_name[SACD_OVERLAY_MAX_FILENAME - 11] = '\0';
-                }
-                sa_snprintf(display_name, sizeof(display_name), "%s (%d)", base_name, collision_idx);
-            }
-
-            _add_seen_name(rctx, display_name);
-
-            /* Register ISO mount */
-            iso_mount_t *iso = _overlay_get_or_create_iso(
-                rctx->ctx, full_path, rctx->vpath,
-                display_name, collision_idx);
-            if (!iso) {
-                return 0;  /* Mount failed, skip this entry */
-            }
-
-            /* Add as directory entry */
-            sacd_overlay_entry_t entry;
-            memset(&entry, 0, sizeof(entry));
-            sa_strlcpy(entry.name, display_name, sizeof(entry.name));
-            entry.type = SACD_OVERLAY_ENTRY_ISO_FOLDER;
-            entry.source = SACD_OVERLAY_SOURCE_VIRTUAL;
-            entry.mode = 0755;
-            _set_iso_times(&entry, full_path);
-
-            if (rctx->callback(&entry, rctx->userdata) != 0) {
-                rctx->stopped = 1;
-                return 0;
-            }
-            rctx->count++;
-        }
-        return 0;  /* Either way, don't show the .iso file */
-    }
-
-    /* Hide XML sidecar files (reuse name_len from above) */
-    if (name_len > 8 && strcmp(name + name_len - 8, ".iso.xml") == 0) {
-        return 0;
-    }
-
-    /* Regular file or directory */
-    _add_seen_name(rctx, name);
-
+    const forward_t *forward = (const forward_t *)userdata;
     sacd_overlay_entry_t entry;
-    memset(&entry, 0, sizeof(entry));
-    sa_strlcpy(entry.name, name, sizeof(entry.name));
-    entry.type = is_dir ? SACD_OVERLAY_ENTRY_DIRECTORY : SACD_OVERLAY_ENTRY_FILE;
-    entry.source = SACD_OVERLAY_SOURCE_PASSTHROUGH;
 
-    /* Get file stats */
-    struct stat st;
-    if (stat(full_path, &st) == 0) {
-        entry.size = is_dir ? 0 : st.st_size;
-        entry.mtime = st.st_mtime;
-        entry.atime = st.st_atime;
-        entry.ctime = st.st_ctime;
-        entry.mode = st.st_mode & 0777;
-    } else {
-        entry.mode = is_dir ? 0755 : 0666;  /* 0666 for WinFSP write support */
-    }
-    entry.writable = !is_dir;
-
-    if (rctx->callback(&entry, rctx->userdata) != 0) {
-        rctx->stopped = 1;
-        return 0;
-    }
-    rctx->count++;
-    return 0;
+    describe_virtual(found, &entry);
+    return forward->callback(&entry, forward->userdata);
 }
 
-/** Context for VFS readdir adapter callback */
-typedef struct {
-    sacd_overlay_readdir_cb cb;
-    void *ud;
-    int count;
-    const char *iso_path;
-} vfs_readdir_cb_ctx_t;
-
-/** Adapter callback for VFS readdir to overlay readdir */
-static int _vfs_readdir_cb(const sacd_vfs_entry_t *vfs_entry, void *ud)
+static int read_source_directory(sacd_overlay_ctx_t *ctx, const location_t *location,
+                                 sacd_overlay_readdir_cb callback, void *userdata)
 {
-    vfs_readdir_cb_ctx_t *vctx = (vfs_readdir_cb_ctx_t *)ud;
-    sacd_overlay_entry_t entry;
-    memset(&entry, 0, sizeof(entry));
-    sa_strlcpy(entry.name, vfs_entry->name, sizeof(entry.name));
-    entry.type = (vfs_entry->type == SACD_VFS_ENTRY_DIRECTORY) ?
-                 SACD_OVERLAY_ENTRY_DIRECTORY : SACD_OVERLAY_ENTRY_FILE;
-    entry.source = SACD_OVERLAY_SOURCE_VIRTUAL;
-    entry.size = vfs_entry->size;
-    entry.mode = (entry.type == SACD_OVERLAY_ENTRY_DIRECTORY) ? 0755 : 0666;  /* 0666 for WinFSP write support */
-    entry.writable = (entry.type == SACD_OVERLAY_ENTRY_FILE);
-    _set_iso_times(&entry, vctx->iso_path);
-    vctx->count++;
-    return vctx->cb(&entry, vctx->ud);
+    listing_t listing;
+    int result = list_directory(location->source, &listing);
+    int count = 0;
+    bool stopped = false;
+
+    if (result != SACD_OVERLAY_OK) {
+        return result;
+    }
+    for (size_t i = 0; i < listing.count && !stopped; i++) {
+        const name_t *name = &listing.names[i];
+        char *source = sa_asprintf("%s/%s", location->source, name->source);
+        sacd_overlay_entry_t entry;
+        bool found = false;
+
+        if (source && name->is_iso) {
+            char *iso_path = sa_asprintf("%s%s/%s", ctx->source_dir, location->path, name->source);
+            char *folder = sa_asprintf("%s/%s", location->path, name->shown);
+            mount_t *mount = iso_path && folder ? assign_folder(ctx, iso_path, folder) : NULL;
+
+            found = mount && sacd_vfs_refresh(mount->vfs) == SACD_VFS_OK &&
+                    describe_image(mount->vfs, name->shown, &entry) == SACD_OVERLAY_OK;
+            sa_free(iso_path);
+            sa_free(folder);
+        } else if (source) {
+            vfs_source_info_t info;
+
+            found = vfs_source_stat(source, &info) == 0;
+            describe_source(name->shown, &info, &entry);
+        }
+        sa_free(source);
+        if (found) {
+            stopped = callback(&entry, userdata) != 0;
+            count += !stopped;
+        }
+    }
+    free_listing(&listing);
+    return count;
 }
 
 int sacd_overlay_readdir(sacd_overlay_ctx_t *ctx, const char *path,
                          sacd_overlay_readdir_cb callback, void *userdata)
 {
+    location_t location;
+    int result;
+
     if (!ctx || !path || !callback) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
+    result = locate(ctx, path, &location);
+    if (result == SACD_OVERLAY_OK) {
+        if (location.mount) {
+            forward_t forward = {callback, userdata};
+            sacd_vfs_entry_t found;
 
-    /* Check if this is inside an ISO folder */
-    iso_mount_t *mount = _overlay_find_iso_by_vpath(ctx, path);
-    if (mount) {
-        /* Get inner path within ISO */
-        const char *rel_path = path + strlen(mount->parent_vpath);
-        if (*rel_path == '/') rel_path++;
-
-        /* Skip the display name */
-        const char *inner_path = strchr(rel_path, '/');
-        if (!inner_path) inner_path = "/";
-
-        /* Delegate to libsacdvfs */
-        sacd_vfs_ctx_t *vfs = _overlay_ensure_iso_mounted(ctx, mount);
-        if (!vfs) {
-            return SACD_OVERLAY_ERROR_IO;
+            result = sacd_vfs_stat(location.mount->vfs, location.inner, &found);
+            if (result == SACD_VFS_OK && found.type == SACD_VFS_ENTRY_FILE) {
+                result = SACD_OVERLAY_ERROR_NOT_DIR;
+            } else {
+                result = sacd_vfs_readdir(location.mount->vfs, location.inner, forward_entry,
+                                          &forward);
+                result = result < 0 ? from_vfs(result) : result;
+            }
+        } else if (!location.info.is_dir) {
+            result = SACD_OVERLAY_ERROR_NOT_DIR;
+        } else {
+            result = read_source_directory(ctx, &location, callback, userdata);
         }
-
-        vfs_readdir_cb_ctx_t vctx = { callback, userdata, 0, mount->iso_path };
-        int result = sacd_vfs_readdir(vfs, inner_path, _vfs_readdir_cb, &vctx);
-        if (result < 0) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-        return vctx.count;
     }
-
-    /* Build source path */
-    char source_path[SACD_OVERLAY_MAX_PATH];
-    int result = _overlay_build_source_path(ctx, path, source_path, sizeof(source_path));
-    if (result != SACD_OVERLAY_OK) {
-        return result;
-    }
-
-    /* Verify it's a directory */
-    struct stat st;
-    if (stat(source_path, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        return SACD_OVERLAY_ERROR_NOT_DIR;
-    }
-
-    /* Scan directory */
-    readdir_ctx_t rctx = {
-        .ctx = ctx,
-        .vpath = path,
-        .callback = callback,
-        .userdata = userdata,
-        .count = 0,
-        .stopped = 0,
-        .seen_names = NULL,
-        .seen_count = 0,
-        .seen_capacity = 0
-    };
-
-    result = _overlay_scan_source_dir(ctx, source_path, _readdir_source_callback, &rctx);
-
-    _free_seen_names(&rctx);
-
-    if (result != SACD_OVERLAY_OK && result != SACD_OVERLAY_ERROR_INVALID_PARAMETER) {
-        return result;
-    }
-
-    return rctx.count;
+    free_location(&location);
+    return result;
 }
 
 /* =============================================================================
- * File Operations
+ * Files
  * ===========================================================================*/
 
-int sacd_overlay_open(sacd_overlay_ctx_t *ctx, const char *path,
-                      int flags, sacd_overlay_file_t **file)
+static int open_virtual(sacd_overlay_ctx_t *ctx, const location_t *location,
+                        sacd_overlay_file_t *file)
 {
+    sacd_vfs_entry_t entry;
+    int result = sacd_vfs_stat(location->mount->vfs, location->inner, &entry);
+
+    if (result != SACD_VFS_OK) {
+        return from_vfs(result);
+    }
+    if (entry.type == SACD_VFS_ENTRY_DIRECTORY) {
+        return SACD_OVERLAY_ERROR_IS_DIR;
+    }
+    return from_vfs(sacd_vfs_file_open_mt(location->mount->vfs, location->inner, get_pool(ctx),
+                                          &file->vfs_file));
+}
+
+static int open_source(const location_t *location, sacd_overlay_file_t *file)
+{
+    if (location->info.is_dir) {
+        return SACD_OVERLAY_ERROR_IS_DIR;
+    }
+    errno = 0;
+    file->fp = sa_fopen(location->source, file->writable ? "r+b" : "rb");
+    if (!file->fp) {
+        return from_errno(errno ? errno : EIO);
+    }
+    /* Other handles and programs must see writes at once, and the other way round */
+    setvbuf(file->fp, NULL, _IONBF, 0);
+    return SACD_OVERLAY_OK;
+}
+
+int sacd_overlay_open(sacd_overlay_ctx_t *ctx, const char *path, int flags,
+                      sacd_overlay_file_t **file)
+{
+    location_t location;
+    sacd_overlay_file_t *f;
+    int result;
+
     if (!ctx || !path || !file) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
-
     *file = NULL;
-
-    /* Check if this is a virtual path (inside ISO) */
-    iso_mount_t *mount = _overlay_find_iso_by_vpath(ctx, path);
-    if (mount) {
-        /* Get inner path within ISO */
-        const char *rel_path = path + strlen(mount->parent_vpath);
-        if (*rel_path == '/') rel_path++;
-
-        /* Skip the display name */
-        const char *inner_path = strchr(rel_path, '/');
-        if (!inner_path) {
-            /* Trying to open the ISO folder itself as a file */
-            return SACD_OVERLAY_ERROR_IS_DIR;
-        }
-
-        /* Mount ISO if needed */
-        sacd_vfs_ctx_t *vfs = _overlay_ensure_iso_mounted(ctx, mount);
-        if (!vfs) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        /* Open file via libsacdvfs (with MT DST decode if pool available) */
-        sacd_vfs_file_t *vfs_file = NULL;
-        int result = sacd_vfs_file_open_mt(vfs, inner_path,
-                                            ctx->thread_pool, &vfs_file);
-        if (result != SACD_VFS_OK) {
-            return SACD_OVERLAY_ERROR_NOT_FOUND;
-        }
-
-        /* Create file handle */
-        sacd_overlay_file_t *f = sa_mallocz(sizeof(sacd_overlay_file_t));
-        if (!f) {
-            sacd_vfs_file_close(vfs_file);
-            return SACD_OVERLAY_ERROR_MEMORY;
-        }
-
-        f->ctx = ctx;
-        f->source = SACD_OVERLAY_SOURCE_VIRTUAL;
-        f->open_flags = flags;
-        sa_strlcpy(f->vpath, path, sizeof(f->vpath));
-        f->virt.mount = mount;
-        f->virt.vfs_file = vfs_file;
-        f->virt.id3_write_buf = NULL;
-        f->virt.id3_write_len = 0;
-        f->virt.id3_write_offset = 0;
-        f->virt.id3_dirty = 0;
-
-        /* Increment ref count on mount */
-        mount->ref_count++;
-        mount->last_access = time(NULL);
-
-        *file = f;
-        return SACD_OVERLAY_OK;
-    }
-
-    /* Passthrough file */
-    char source_path[SACD_OVERLAY_MAX_PATH];
-    int result = _overlay_build_source_path(ctx, path, source_path, sizeof(source_path));
-    if (result != SACD_OVERLAY_OK) {
-        return result;
-    }
-
-    /* Check if it's an ISO file (should be hidden) */
-    if (_overlay_is_iso_file(source_path, ctx->iso_extensions)) {
-        return SACD_OVERLAY_ERROR_NOT_FOUND;
-    }
-
-    /* Check if file exists and is not a directory */
-    struct stat st;
-    if (stat(source_path, &st) != 0) {
-        return SACD_OVERLAY_ERROR_NOT_FOUND;
-    }
-    if (S_ISDIR(st.st_mode)) {
-        return SACD_OVERLAY_ERROR_IS_DIR;
-    }
-
-    /* Open file */
-    const char *mode = (flags & SACD_OVERLAY_OPEN_WRITE) ? "r+b" : "rb";
-    FILE *fp = sa_fopen(source_path, mode);
-    if (!fp) {
-        return SACD_OVERLAY_ERROR_IO;
-    }
-
-    /* Create file handle */
-    sacd_overlay_file_t *f = sa_mallocz(sizeof(sacd_overlay_file_t));
+    f = (sacd_overlay_file_t *)sa_calloc(1, sizeof(*f));
     if (!f) {
-        fclose(fp);
         return SACD_OVERLAY_ERROR_MEMORY;
     }
-
+    if (mtx_init(&f->lock, mtx_plain) != thrd_success) {
+        sa_free(f);
+        return SACD_OVERLAY_ERROR_MEMORY;
+    }
     f->ctx = ctx;
-    f->source = SACD_OVERLAY_SOURCE_PASSTHROUGH;
-    f->open_flags = flags;
-    sa_strlcpy(f->vpath, path, sizeof(f->vpath));
-    f->passthrough.fp = fp;
-    sa_strlcpy(f->passthrough.source_path, source_path, sizeof(f->passthrough.source_path));
+    f->writable = (flags & SACD_OVERLAY_OPEN_WRITE) != 0;
 
+    result = locate(ctx, path, &location);
+    if (result == SACD_OVERLAY_OK) {
+        result = location.mount ? open_virtual(ctx, &location, f) : open_source(&location, f);
+    }
+    f->path = location.path;
+    location.path = NULL;
+    free_location(&location);
+    if (result != SACD_OVERLAY_OK) {
+        sacd_overlay_close(f);
+        return result;
+    }
     *file = f;
     return SACD_OVERLAY_OK;
 }
 
 int sacd_overlay_close(sacd_overlay_file_t *file)
 {
+    int result = SACD_OVERLAY_OK;
+
     if (!file) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
-
-    /* Flush any pending writes */
-    sacd_overlay_flush(file);
-
-    if (file->source == SACD_OVERLAY_SOURCE_PASSTHROUGH) {
-        if (file->passthrough.fp) {
-            fclose(file->passthrough.fp);
-            file->passthrough.fp = NULL;
-        }
-    } else {
-        /* Virtual file */
-        if (file->virt.vfs_file) {
-            sacd_vfs_file_close(file->virt.vfs_file);
-            file->virt.vfs_file = NULL;
-        }
-        if (file->virt.id3_write_buf) {
-            sa_free(file->virt.id3_write_buf);
-            file->virt.id3_write_buf = NULL;
-        }
-        if (file->virt.mount) {
-            _overlay_release_iso(file->virt.mount);
-            file->virt.mount = NULL;
-        }
+    if (file->vfs_file) {
+        result = from_vfs(sacd_vfs_file_close(file->vfs_file));
     }
-
+    if (file->fp && fclose(file->fp) != 0) {
+        result = SACD_OVERLAY_ERROR_IO;
+    }
+    mtx_destroy(&file->lock);
+    sa_free(file->path);
     sa_free(file);
-    return SACD_OVERLAY_OK;
+    return result;
 }
 
-int sacd_overlay_read(sacd_overlay_file_t *file, void *buffer, size_t size,
-                      uint64_t offset, size_t *bytes_read)
+int sacd_overlay_read(sacd_overlay_file_t *file, void *buffer, size_t size, uint64_t offset,
+                      size_t *bytes_read)
 {
-    if (!file || !buffer || !bytes_read) {
+    int result = SACD_OVERLAY_OK;
+
+    if (!file || !buffer || !bytes_read || offset > INT64_MAX) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
-
+    if (file->vfs_file) {
+        return from_vfs(sacd_vfs_file_pread(file->vfs_file, (uint8_t *)buffer, size, offset,
+                                            bytes_read));
+    }
     *bytes_read = 0;
-
-    if (file->source == SACD_OVERLAY_SOURCE_PASSTHROUGH) {
-        /* Passthrough read */
-        if (!file->passthrough.fp) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        if (sa_fseek64(file->passthrough.fp, (int64_t)offset, SEEK_SET) != 0) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        size_t read = fread(buffer, 1, size, file->passthrough.fp);
-        *bytes_read = read;
-        return SACD_OVERLAY_OK;
+    mtx_lock(&file->lock);
+    clearerr(file->fp);
+    if (sa_fseek64(file->fp, (int64_t)offset, SEEK_SET) == 0) {
+        *bytes_read = fread(buffer, 1, size, file->fp);
+        result = ferror(file->fp) ? SACD_OVERLAY_ERROR_IO : SACD_OVERLAY_OK;
     } else {
-        /* Virtual file via libsacdvfs */
-        if (!file->virt.vfs_file) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        int result = sacd_vfs_file_seek(file->virt.vfs_file, (int64_t)offset, SEEK_SET);
-        if (result != SACD_VFS_OK) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        result = sacd_vfs_file_read(file->virt.vfs_file, buffer, size, bytes_read);
-        if (result != SACD_VFS_OK && result != SACD_VFS_ERROR_EOF) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        return SACD_OVERLAY_OK;
+        result = SACD_OVERLAY_ERROR_IO;
     }
+    mtx_unlock(&file->lock);
+    return result;
 }
 
-int sacd_overlay_write(sacd_overlay_file_t *file, const void *buffer,
-                       size_t size, uint64_t offset, size_t *bytes_written)
+int sacd_overlay_write(sacd_overlay_file_t *file, const void *buffer, size_t size,
+                       uint64_t offset, size_t *bytes_written)
 {
-    if (!file || !buffer || !bytes_written) {
+    int result;
+
+    if (!file || !buffer || !bytes_written || offset > INT64_MAX) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
-
     *bytes_written = 0;
-
-    if (!(file->open_flags & SACD_OVERLAY_OPEN_WRITE)) {
+    if (!file->writable) {
         return SACD_OVERLAY_ERROR_ACCESS;
     }
-
-    if (file->source == SACD_OVERLAY_SOURCE_PASSTHROUGH) {
-        /* Passthrough write */
-        if (!file->passthrough.fp) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        if (sa_fseek64(file->passthrough.fp, (int64_t)offset, SEEK_SET) != 0) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        size_t written = fwrite(buffer, 1, size, file->passthrough.fp);
-        *bytes_written = written;
-        return SACD_OVERLAY_OK;
-    } else {
-        /* Virtual file - only ID3 region is writable */
-        if (!file->virt.vfs_file || !file->virt.mount) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        sacd_vfs_file_info_t info;
-        if (sacd_vfs_file_get_info(file->virt.vfs_file, &info) != SACD_VFS_OK) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        /* Handle writes that span or precede the ID3 region */
-        uint64_t write_end = offset + size;
-
-        if (write_end <= info.metadata_offset) {
-            /* Write is entirely in header/audio region - silently accept but do nothing */
-            *bytes_written = size;
-            return SACD_OVERLAY_OK;
-        }
-
-        /* Calculate what portion of the write is in the ID3 region */
-        uint64_t id3_start = (offset < info.metadata_offset) ? info.metadata_offset : offset;
-        size_t skip_bytes = (size_t)(id3_start - offset);  /* Bytes to skip from buffer */
-        size_t id3_write_size = size - skip_bytes;         /* Bytes to actually write */
-
-        /* Buffer the write for later commit */
-        size_t id3_offset = (size_t)(id3_start - info.metadata_offset);
-        size_t required_size = id3_offset + id3_write_size;
-
-        if (required_size > file->virt.id3_write_len) {
-            uint8_t *new_buf = sa_realloc(file->virt.id3_write_buf, required_size);
-            if (!new_buf) {
-                return SACD_OVERLAY_ERROR_MEMORY;
-            }
-            /* Zero fill gap if extending */
-            if (file->virt.id3_write_len < id3_offset) {
-                memset(new_buf + file->virt.id3_write_len, 0,
-                       id3_offset - file->virt.id3_write_len);
-            }
-            file->virt.id3_write_buf = new_buf;
-            file->virt.id3_write_len = required_size;
-        }
-
-        memcpy(file->virt.id3_write_buf + id3_offset,
-               (const uint8_t *)buffer + skip_bytes, id3_write_size);
-        file->virt.id3_dirty = 1;
-        *bytes_written = size;
-        return SACD_OVERLAY_OK;
+    if (file->vfs_file) {
+        result = from_vfs(sacd_vfs_file_write(file->vfs_file, (const uint8_t *)buffer, size,
+                                              offset));
+        *bytes_written = result == SACD_OVERLAY_OK ? size : 0;
+        return result;
     }
+    mtx_lock(&file->lock);
+    if (sa_fseek64(file->fp, (int64_t)offset, SEEK_SET) == 0) {
+        *bytes_written = fwrite(buffer, 1, size, file->fp);
+    }
+    mtx_unlock(&file->lock);
+    return *bytes_written == size ? SACD_OVERLAY_OK : SACD_OVERLAY_ERROR_IO;
+}
+
+int sacd_overlay_truncate(sacd_overlay_file_t *file, uint64_t size)
+{
+    int result;
+
+    if (!file || size > INT64_MAX) {
+        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
+    }
+    if (!file->writable) {
+        return SACD_OVERLAY_ERROR_ACCESS;
+    }
+    if (file->vfs_file) {
+        return from_vfs(sacd_vfs_file_truncate(file->vfs_file, size));
+    }
+    mtx_lock(&file->lock);
+    result = sa_chsize(sa_fileno(file->fp), (int64_t)size) == 0 ? SACD_OVERLAY_OK
+                                                                : SACD_OVERLAY_ERROR_IO;
+    mtx_unlock(&file->lock);
+    return result;
 }
 
 int sacd_overlay_flush(sacd_overlay_file_t *file)
@@ -968,168 +942,23 @@ int sacd_overlay_flush(sacd_overlay_file_t *file)
     if (!file) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
-
-    if (file->source == SACD_OVERLAY_SOURCE_PASSTHROUGH) {
-        if (file->passthrough.fp) {
-            fflush(file->passthrough.fp);
-        }
-        return SACD_OVERLAY_OK;
-    }
-
-    /* Virtual file - commit ID3 changes */
-    if (file->virt.id3_dirty && file->virt.id3_write_buf && file->virt.mount) {
-        /* Get track info from file path */
-        /* Path format: /parent/Album/Stereo/01. Track.dsf */
-        sacd_vfs_file_info_t info;
-        if (sacd_vfs_file_get_info(file->virt.vfs_file, &info) != SACD_VFS_OK) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        sacd_vfs_ctx_t *vfs = file->virt.mount->vfs;
-        if (!vfs) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-
-        /* Determine area and track from path */
-        sacd_vfs_area_t area = SACD_VFS_AREA_STEREO;
-        if (strstr(file->vpath, "Multi-channel") != NULL) {
-            area = SACD_VFS_AREA_MULTICHANNEL;
-        }
-
-        /* Extract track number from filename (NN. ...) */
-        const char *fname = strrchr(file->vpath, '/');
-        if (!fname) fname = file->vpath;
-        else fname++;
-
-        uint8_t track_num = 0;
-        sscanf(fname, "%hhu.", &track_num);
-
-        if (track_num > 0) {
-            /* Set ID3 overlay */
-            int result = sacd_vfs_set_id3_overlay(vfs, area, track_num,
-                                                   file->virt.id3_write_buf,
-                                                   file->virt.id3_write_len);
-            if (result == SACD_VFS_OK) {
-                /* Save to XML sidecar */
-                sacd_vfs_save_id3_overlay(vfs);
-            }
-        }
-
-        file->virt.id3_dirty = 0;
-    }
-
-    return SACD_OVERLAY_OK;
+    return file->vfs_file ? from_vfs(sacd_vfs_file_flush(file->vfs_file)) : SACD_OVERLAY_OK;
 }
 
 int sacd_overlay_fstat(sacd_overlay_file_t *file, sacd_overlay_entry_t *entry)
 {
+    int result;
+
     if (!file || !entry) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
-
-    return sacd_overlay_stat(file->ctx, file->vpath, entry);
-}
-
-int sacd_overlay_file_size(sacd_overlay_file_t *file, uint64_t *size)
-{
-    if (!file || !size) {
-        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
-    }
-
-    if (file->source == SACD_OVERLAY_SOURCE_PASSTHROUGH) {
-        struct stat st;
-        if (stat(file->passthrough.source_path, &st) != 0) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-        *size = st.st_size;
-    } else {
+    result = sacd_overlay_stat(file->ctx, file->path, entry);
+    if (result == SACD_OVERLAY_OK && file->vfs_file) {
         sacd_vfs_file_info_t info;
-        if (sacd_vfs_file_get_info(file->virt.vfs_file, &info) != SACD_VFS_OK) {
-            return SACD_OVERLAY_ERROR_IO;
-        }
-        *size = info.total_size;
+
+        /* A tag that is being changed has its new size only in this handle */
+        result = from_vfs(sacd_vfs_file_get_info(file->vfs_file, &info));
+        entry->size = info.total_size;
     }
-
-    return SACD_OVERLAY_OK;
-}
-
-/* =============================================================================
- * ISO Management - Public API
- * ===========================================================================*/
-
-int sacd_overlay_get_mounted_iso_count(sacd_overlay_ctx_t *ctx)
-{
-    if (!ctx) return 0;
-
-    int count = 0;
-    mtx_lock(&ctx->iso_table_lock);
-
-    for (int i = 0; i < ctx->iso_count; i++) {
-        if (ctx->iso_mounts[i] && ctx->iso_mounts[i]->vfs) {
-            count++;
-        }
-    }
-
-    mtx_unlock(&ctx->iso_table_lock);
-    return count;
-}
-
-int sacd_overlay_flush_all(sacd_overlay_ctx_t *ctx)
-{
-    if (!ctx) return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
-
-    mtx_lock(&ctx->iso_table_lock);
-
-    for (int i = 0; i < ctx->iso_count; i++) {
-        iso_mount_t *mount = ctx->iso_mounts[i];
-        if (mount && mount->vfs) {
-            if (sacd_vfs_has_unsaved_id3_changes(mount->vfs)) {
-                sacd_vfs_save_id3_overlay(mount->vfs);
-            }
-        }
-    }
-
-    mtx_unlock(&ctx->iso_table_lock);
-    return SACD_OVERLAY_OK;
-}
-
-int sacd_overlay_cleanup_idle(sacd_overlay_ctx_t *ctx)
-{
-    if (!ctx || ctx->cache_timeout_seconds <= 0) return 0;
-
-    time_t now = time(NULL);
-    int cleaned = 0;
-
-    mtx_lock(&ctx->iso_table_lock);
-
-    for (int i = 0; i < ctx->iso_count; i++) {
-        iso_mount_t *mount = ctx->iso_mounts[i];
-        if (!mount || !mount->vfs) continue;
-
-        if (mount->ref_count <= 0 &&
-            (now - mount->last_access) > ctx->cache_timeout_seconds) {
-            /* Save any pending changes */
-            if (sacd_vfs_has_unsaved_id3_changes(mount->vfs)) {
-                sacd_vfs_save_id3_overlay(mount->vfs);
-            }
-
-            /* Close VFS */
-            mtx_lock(&mount->mount_lock);
-            sacd_vfs_close(mount->vfs);
-            sacd_vfs_destroy(mount->vfs);
-            mount->vfs = NULL;
-            mtx_unlock(&mount->mount_lock);
-            cleaned++;
-        }
-    }
-
-    mtx_unlock(&ctx->iso_table_lock);
-
-    if (cleaned > 0) {
-        sa_log(NULL, SA_LOG_INFO,
-               "overlay: cleaned up %d idle ISO mount(s), %d registered\n",
-               cleaned, ctx->iso_count);
-    }
-
-    return cleaned;
+    return result;
 }
