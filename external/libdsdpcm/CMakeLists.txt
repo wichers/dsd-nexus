@@ -5,119 +5,113 @@ cmake_minimum_required(VERSION 3.20)
 
 project(libdsdpcm_core LANGUAGES CXX)
 
-# Option to select parallelization backend
-option(DSDPCM_USE_TBB "Use Intel TBB for parallelization" ON)
-option(DSDPCM_USE_STL "Use C++17 STL parallel algorithms" OFF)
 option(DSDPCM_USE_IPP "Use Intel IPP for optimized signal processing" ON)
 
-# Require C++20 for std::semaphore
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # =============================================================================
-# Find or Fetch TBB if enabled
+# Find or Fetch TBB
 # =============================================================================
-if(DSDPCM_USE_TBB)
-    set(TBB_FOUND FALSE)
+set(TBB_FOUND FALSE)
 
-    # Check for Intel oneAPI TBB installation first
-    if(DEFINED ENV{TBBROOT})
-        set(TBB_ROOT "$ENV{TBBROOT}")
-    elseif(DEFINED ENV{TBB_ROOT})
-        set(TBB_ROOT "$ENV{TBB_ROOT}")
-    elseif(WIN32)
-        # Standard Intel oneAPI installation paths on Windows
-        set(TBB_SEARCH_PATHS
-            "C:/Program Files (x86)/Intel/oneAPI/tbb/latest"
-            "C:/Program Files/Intel/oneAPI/tbb/latest"
-        )
-        foreach(path ${TBB_SEARCH_PATHS})
-            if(EXISTS "${path}/include/tbb/tbb.h")
-                set(TBB_ROOT "${path}")
-                break()
-            endif()
-        endforeach()
-    else()
-        # Standard Intel oneAPI installation paths on Linux
-        set(TBB_SEARCH_PATHS
-            "/opt/intel/oneapi/tbb/latest"
-            "/opt/intel/tbb"
-        )
-        foreach(path ${TBB_SEARCH_PATHS})
-            if(EXISTS "${path}/include/tbb/tbb.h")
-                set(TBB_ROOT "${path}")
-                break()
-            endif()
-        endforeach()
-    endif()
+# Check for Intel oneAPI TBB installation first
+if(DEFINED ENV{TBBROOT})
+    set(TBB_ROOT "$ENV{TBBROOT}")
+elseif(DEFINED ENV{TBB_ROOT})
+    set(TBB_ROOT "$ENV{TBB_ROOT}")
+elseif(WIN32)
+    # Standard Intel oneAPI installation paths on Windows
+    set(TBB_SEARCH_PATHS
+        "C:/Program Files (x86)/Intel/oneAPI/tbb/latest"
+        "C:/Program Files/Intel/oneAPI/tbb/latest"
+    )
+    foreach(path ${TBB_SEARCH_PATHS})
+        if(EXISTS "${path}/include/tbb/tbb.h")
+            set(TBB_ROOT "${path}")
+            break()
+        endif()
+    endforeach()
+else()
+    # Standard Intel oneAPI installation paths on Linux
+    set(TBB_SEARCH_PATHS
+        "/opt/intel/oneapi/tbb/latest"
+        "/opt/intel/tbb"
+    )
+    foreach(path ${TBB_SEARCH_PATHS})
+        if(EXISTS "${path}/include/tbb/tbb.h")
+            set(TBB_ROOT "${path}")
+            break()
+        endif()
+    endforeach()
+endif()
 
-    # Add Intel oneAPI TBB to CMAKE_PREFIX_PATH if found
+# Add Intel oneAPI TBB to CMAKE_PREFIX_PATH if found
+if(TBB_ROOT)
+    message(STATUS "Found Intel oneAPI TBB at: ${TBB_ROOT}")
+    list(APPEND CMAKE_PREFIX_PATH "${TBB_ROOT}")
+endif()
+
+# Try CMake config first (Windows, installed TBB, Intel oneAPI)
+find_package(TBB CONFIG QUIET)
+if(TBB_FOUND)
     if(TBB_ROOT)
-        message(STATUS "Found Intel oneAPI TBB at: ${TBB_ROOT}")
-        list(APPEND CMAKE_PREFIX_PATH "${TBB_ROOT}")
-    endif()
-
-    # Try CMake config first (Windows, installed TBB, Intel oneAPI)
-    find_package(TBB CONFIG QUIET)
-    if(TBB_FOUND)
-        if(TBB_ROOT)
-            message(STATUS "libdsdpcm: TBB support enabled (Intel oneAPI)")
-        else()
-            message(STATUS "libdsdpcm: TBB support enabled (system CMake config)")
-        endif()
+        message(STATUS "libdsdpcm: TBB support enabled (Intel oneAPI)")
     else()
-        # Try pkg-config (Linux system packages like libtbb-dev)
-        find_package(PkgConfig QUIET)
-        if(PkgConfig_FOUND)
-            pkg_check_modules(TBB QUIET tbb)
-            if(TBB_FOUND)
-                # Create imported target for consistency
-                add_library(TBB::tbb INTERFACE IMPORTED)
-                set_target_properties(TBB::tbb PROPERTIES
-                    INTERFACE_INCLUDE_DIRECTORIES "${TBB_INCLUDE_DIRS}"
-                    INTERFACE_LINK_LIBRARIES "${TBB_LIBRARIES}"
-                )
-                message(STATUS "libdsdpcm: TBB support enabled (system pkg-config: ${TBB_LIBRARIES})")
-            endif()
+        message(STATUS "libdsdpcm: TBB support enabled (system CMake config)")
+    endif()
+else()
+    # Try pkg-config (Linux system packages like libtbb-dev)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(TBB QUIET tbb)
+        if(TBB_FOUND)
+            # Create imported target for consistency
+            add_library(TBB::tbb INTERFACE IMPORTED)
+            set_target_properties(TBB::tbb PROPERTIES
+                INTERFACE_INCLUDE_DIRECTORIES "${TBB_INCLUDE_DIRS}"
+                INTERFACE_LINK_LIBRARIES "${TBB_LIBRARIES}"
+            )
+            message(STATUS "libdsdpcm: TBB support enabled (system pkg-config: ${TBB_LIBRARIES})")
         endif()
     endif()
+endif()
 
-    # Fall back to FetchContent if system TBB not found
-    if(NOT TBB_FOUND)
-        message(STATUS "libdsdpcm: System TBB not found, fetching from GitHub...")
-        include(FetchContent)
-        FetchContent_Declare(
-            tbb
-            GIT_REPOSITORY https://github.com/uxlfoundation/oneTBB.git
-            GIT_TAG v2021.13.0
-            GIT_SHALLOW TRUE
-        )
-        # Disable TBB tests and examples
-        set(TBB_TEST OFF CACHE BOOL "" FORCE)
-        set(TBB_EXAMPLES OFF CACHE BOOL "" FORCE)
-        set(TBB_STRICT OFF CACHE BOOL "" FORCE)
+# Fall back to FetchContent if system TBB not found
+if(NOT TBB_FOUND)
+    message(STATUS "libdsdpcm: System TBB not found, fetching from GitHub...")
+    include(FetchContent)
+    FetchContent_Declare(
+        tbb
+        GIT_REPOSITORY https://github.com/uxlfoundation/oneTBB.git
+        GIT_TAG v2021.13.0
+        GIT_SHALLOW TRUE
+    )
+    # Disable TBB tests and examples
+    set(TBB_TEST OFF CACHE BOOL "" FORCE)
+    set(TBB_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(TBB_STRICT OFF CACHE BOOL "" FORCE)
 
-        # Keep TBB as static (third-party dependency) using save/restore
-        # to avoid globally overriding BUILD_SHARED_LIBS
-        set(_saved_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
-        set(BUILD_SHARED_LIBS OFF)
-        FetchContent_MakeAvailable(tbb)
-        set(BUILD_SHARED_LIBS ${_saved_BUILD_SHARED_LIBS})
+    # Keep TBB as static (third-party dependency) using save/restore
+    # to avoid globally overriding BUILD_SHARED_LIBS
+    set(_saved_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_MakeAvailable(tbb)
+    set(BUILD_SHARED_LIBS ${_saved_BUILD_SHARED_LIBS})
 
-        # Suppress warnings from all TBB targets (external library)
-        set(_tbb_targets tbb tbbmalloc tbbmalloc_proxy tbbbind)
-        foreach(_target ${_tbb_targets})
-            if(TARGET ${_target})
-                if(MSVC)
-                    target_compile_options(${_target} PRIVATE /W0)
-                else()
-                    target_compile_options(${_target} PRIVATE -w)
-                endif()
+    # Suppress warnings from all TBB targets (external library)
+    set(_tbb_targets tbb tbbmalloc tbbmalloc_proxy tbbbind)
+    foreach(_target ${_tbb_targets})
+        if(TARGET ${_target})
+            if(MSVC)
+                target_compile_options(${_target} PRIVATE /W0)
+            else()
+                target_compile_options(${_target} PRIVATE -w)
             endif()
-        endforeach()
+        endif()
+    endforeach()
 
-        message(STATUS "libdsdpcm: TBB support enabled (fetched from GitHub)")
-    endif()
+    message(STATUS "libdsdpcm: TBB support enabled (fetched from GitHub)")
 endif()
 
 # =============================================================================
@@ -223,22 +217,12 @@ endif()
 # =============================================================================
 set(DSDPCM_CORE_SOURCES
     binding/dsdpcm_decoder.cpp
+    binding/dsdpcm_engine_tbb.cpp
 )
-
-# Select engine based on backend
-if(DSDPCM_USE_TBB)
-    list(APPEND DSDPCM_CORE_SOURCES binding/dsdpcm_engine_tbb.cpp)
-elseif(DSDPCM_USE_STL)
-    list(APPEND DSDPCM_CORE_SOURCES binding/dsdpcm_engine_stl.cpp)
-else()
-    list(APPEND DSDPCM_CORE_SOURCES binding/dsdpcm_engine.cpp)
-endif()
 
 # Header files (for IDE project display)
 set(DSDPCM_CORE_HEADERS
     binding/dsdpcm_decoder.h
-    binding/dsdpcm_engine.h
-    binding/dsdpcm_engine_stl.h
     binding/dsdpcm_engine_tbb.h
     dsdpcm_converter.h
     dsdpcm_converter_multistage.h
@@ -250,8 +234,6 @@ set(DSDPCM_CORE_HEADERS
     dsdpcm_fir_ipp.h
     pcmpcm_fir.h
     pcmpcm_fir_ipp.h
-    pcmpcm_src.h
-    std_semaphore.h
 )
 
 # =============================================================================
@@ -275,17 +257,12 @@ target_include_directories(dsdpcm_core
 # =============================================================================
 # Link dependencies
 # =============================================================================
-if(DSDPCM_USE_TBB)
-    target_link_libraries(dsdpcm_core PUBLIC TBB::tbb)
-    target_compile_definitions(dsdpcm_core PRIVATE DSDPCM_USE_TBB=1)
+target_link_libraries(dsdpcm_core PUBLIC TBB::tbb)
 
-    # Mark TBB headers as system includes to suppress warnings from external library
-    get_target_property(TBB_INCLUDE_DIRS TBB::tbb INTERFACE_INCLUDE_DIRECTORIES)
-    if(TBB_INCLUDE_DIRS)
-        target_include_directories(dsdpcm_core SYSTEM PRIVATE ${TBB_INCLUDE_DIRS})
-    endif()
-elseif(DSDPCM_USE_STL)
-    target_compile_definitions(dsdpcm_core PRIVATE DSDPCM_USE_STL=1)
+# Mark TBB headers as system includes to suppress warnings from external library
+get_target_property(TBB_INCLUDE_DIRS TBB::tbb INTERFACE_INCLUDE_DIRECTORIES)
+if(TBB_INCLUDE_DIRS)
+    target_include_directories(dsdpcm_core SYSTEM PRIVATE ${TBB_INCLUDE_DIRS})
 endif()
 
 # Link math library on Unix
