@@ -355,6 +355,15 @@ typedef struct {
  * File Lifecycle Operations
  * ===========================================================================*/
 
+/**
+ * @brief Allocate a file handle
+ *
+ * The handle is closed. Use it with dsdiff_create(), dsdiff_open() or
+ * dsdiff_modify(), and free it with dsdiff_close() whether or not that succeeds.
+ *
+ * @param handle Pointer to receive the handle
+ * @return 0 on success, negative error code on failure
+ */
 int DSDIFF_API dsdiff_new(dsdiff_t **handle);
 
 /**
@@ -363,13 +372,17 @@ int DSDIFF_API dsdiff_new(dsdiff_t **handle);
  * Creates a new DSDIFF file and initializes it with basic properties.
  * The file is opened in write mode.
  *
- * @param handle Pointer to receive file handle (allocated on success)
+ * On failure the handle is closed and its settings are cleared, but it stays
+ * allocated: use it again or free it with dsdiff_close(). A handle that is
+ * already open returns DSDIFF_ERROR_ALREADY_OPEN and is left untouched.
+ *
+ * @param handle Closed handle from dsdiff_new()
  * @param filename File path (UTF-8 encoded)
- * @param sample_rate Sample frequency in Hz (e.g., 2822400 for DSD64)
- * @param channel_count Number of audio channels (1-6)
- * @param channel_ids Array of channel IDs (length = channel_count)
- * @param compression_type Compression type (DSDIFF_COMPRESSION_DSD or DSDIFF_AUDIO_DST)
- * @param compression_name Compression name (e.g., "not compressed" or "DST")
+ * @param file_type DSDIFF_AUDIO_DSD or DSDIFF_AUDIO_DST
+ * @param channel_count Number of audio channels (1-1000)
+ * @param sample_bits Bits per sample, must be 1
+ * @param sample_rate Sample frequency in Hz (e.g., 2822400 for DSD64), at least
+ *                    DSDIFF_SAMPLE_FREQ_1FS
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_create(dsdiff_t *handle,
@@ -378,26 +391,33 @@ int DSDIFF_API dsdiff_create(dsdiff_t *handle,
                   uint16_t channel_count,
                   uint16_t sample_bits,
                   uint32_t sample_rate);
-  /**
+
+/**
  * @brief Open existing DSDIFF file for reading
  *
  * Opens an existing DSDIFF file and parses its structure.
  * The file is opened in read-only mode.
  *
- * @param handle Pointer to receive file handle (allocated on success)
+ * On failure the handle is closed but stays allocated: use it again or free it
+ * with dsdiff_close().
+ *
+ * @param handle Closed handle from dsdiff_new()
  * @param filename File path (UTF-8 encoded)
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_open(dsdiff_t *handle, const char *filename);
 
- /**
+/**
  * @brief Open existing DSDIFF file for modification
  *
  * Opens an existing DSDIFF file for reading and allows metadata modification.
  * Audio data cannot be modified, but comments, markers, and other metadata
  * can be updated.
  *
- * @param handle Pointer to receive file handle (allocated on success)
+ * On failure the handle is closed but stays allocated: use it again or free it
+ * with dsdiff_close().
+ *
+ * @param handle Closed handle from dsdiff_new()
  * @param filename File path (UTF-8 encoded)
  * @return 0 on success, negative error code on failure
  */
@@ -406,11 +426,13 @@ int DSDIFF_API dsdiff_modify(dsdiff_t *handle, const char *filename);
 /**
  * @brief Finalize DSDIFF file
  *
- * Finalizes the file by writing all pending metadata chunks (comments,
- * markers, DIIN hierarchy) and updating chunk sizes. Must be called before
- * closing when writing a new file.
+ * Writes the metadata behind the audio and updates the chunk sizes. Must be
+ * called before closing, or the changes are lost. May be called more than once.
  *
- * @param handle File handle
+ * Everything behind the audio is rewritten, so for an existing file, chunks of
+ * unknown type stored there are dropped. The audio itself is not touched.
+ *
+ * @param handle File handle in write or modify mode
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_finalize(dsdiff_t *handle);
@@ -418,11 +440,11 @@ int DSDIFF_API dsdiff_finalize(dsdiff_t *handle);
 /**
  * @brief Close DSDIFF file
  *
- * Closes the file and frees all resources. The handle becomes invalid
- * after this call.
+ * Closes the file and frees all resources, whether or not a file is open. The
+ * handle becomes invalid after this call, also when it returns an error.
  *
  * @param handle File handle
- * @return 0 on success, negative error code on failure
+ * @return 0 on success, negative error code if written data did not reach the file
  */
 int DSDIFF_API dsdiff_close(dsdiff_t *handle);
 
@@ -527,8 +549,9 @@ int DSDIFF_API dsdiff_get_format_version(dsdiff_t *handle,
  * @param handle File handle
  * @param buffer Buffer to receive data
  * @param byte_count Number of bytes to read
- * @param bytes_read Pointer to receive actual bytes read (may be NULL)
- * @return 0 on success, negative error code on failure
+ * @param bytes_read Pointer to receive actual bytes read
+ * @return 0 on success, DSDIFF_ERROR_END_OF_DATA if there is nothing left to
+ *         read, other negative error code on failure
  */
 int DSDIFF_API dsdiff_read_dsd_data(dsdiff_t *handle,
                          uint8_t *buffer,
@@ -539,11 +562,12 @@ int DSDIFF_API dsdiff_read_dsd_data(dsdiff_t *handle,
  * @brief Write DSD sound data
  *
  * Writes raw DSD audio data to the file. Data must be interleaved by channel.
+ * After seeking back, existing data is overwritten first.
  *
  * @param handle File handle
  * @param buffer Buffer containing data to write
  * @param byte_count Number of bytes to write
- * @param bytes_written Pointer to receive actual bytes written (may be NULL)
+ * @param bytes_written Pointer to receive actual bytes written
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_write_dsd_data(dsdiff_t *handle,
@@ -552,9 +576,9 @@ int DSDIFF_API dsdiff_write_dsd_data(dsdiff_t *handle,
                           uint32_t *bytes_written);
 
 /**
- * @brief Seek to beginning of DSD data
+ * @brief Seek to the beginning of the sound data
  *
- * Seeks to the start of the audio data chunk.
+ * For DST files, the next frame read is the first one.
  *
  * @param handle File handle
  * @return 0 on success, negative error code on failure
@@ -568,7 +592,7 @@ int DSDIFF_API dsdiff_seek_dsd_start(dsdiff_t *handle);
  *
  * @param handle File handle
  * @param skip_count Number of sample frames to skip
- * @param skipped_count Pointer to receive actual frames skipped (may be NULL)
+ * @param skipped_count Pointer to receive actual frames skipped
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_skip_dsd_data(dsdiff_t *handle,
@@ -578,7 +602,8 @@ int DSDIFF_API dsdiff_skip_dsd_data(dsdiff_t *handle,
 /**
  * @brief Seek sound data (signed offset, relative to origin)
  *
- * Seeks to a position using signed offset and origin (can go backward).
+ * Seeks to a position using signed offset and origin (can go backward). A
+ * position outside the sound data is moved to its nearest end, in every mode.
  *
  * @param handle File handle
  * @param frame_offset Signed offset in sample frames
@@ -609,7 +634,7 @@ int DSDIFF_API dsdiff_get_dst_frame_count(dsdiff_t *handle, uint32_t *frame_coun
  * DST data to a new file.
  *
  * @param handle File handle
- * @param frame_rate DST frame rate (typically 75)
+ * @param frame_rate DST frame rate (typically 75), not 0
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_set_dst_frame_rate(dsdiff_t *handle, uint16_t frame_rate);
@@ -626,7 +651,8 @@ int DSDIFF_API dsdiff_get_dst_frame_rate(dsdiff_t *handle, uint16_t *frame_rate)
 /**
  * @brief Get maximum DST frame size
  *
- * Returns the size of the largest DST frame in the file.
+ * Returns the size of a frame that could not be compressed. The frames in the
+ * file are not inspected, so a damaged file can have larger ones.
  *
  * @param handle File handle
  * @param frame_size Pointer to receive max frame size in bytes
@@ -646,7 +672,7 @@ int DSDIFF_API dsdiff_has_dst_crc(dsdiff_t *handle, int *has_crc);
 /**
  * @brief Get CRC size
  *
- * Returns the total size of CRC data in the file.
+ * Returns the size of the CRC of the first frame.
  *
  * @param handle File handle
  * @param crc_size Pointer to receive CRC size in bytes
@@ -671,13 +697,14 @@ int DSDIFF_API dsdiff_write_dst_frame(dsdiff_t *handle,
 /**
  * @brief Write DST frame with CRC
  *
- * Writes a single DST frame with CRC to the file.
+ * Writes a single DST frame with CRC to the file. Either all frames of a file
+ * have a CRC or none.
  *
  * @param handle File handle
  * @param dst_data Buffer containing DST frame data
  * @param frame_size Size of DST frame in bytes
  * @param crc_data CRC data for the frame
- * @param crc_size Size of CRC data
+ * @param crc_size Size of CRC data, at least 1
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_write_dst_frame_with_crc(dsdiff_t *handle,
@@ -695,7 +722,9 @@ int DSDIFF_API dsdiff_write_dst_frame_with_crc(dsdiff_t *handle,
  * @param dst_data Buffer to receive DST frame data
  * @param max_frame_size Maximum buffer size
  * @param frame_size Pointer to receive actual frame size
- * @return 0 on success, negative error code on failure
+ * @return 0 on success, DSDIFF_ERROR_END_OF_DATA after the last frame,
+ *         DSDIFF_ERROR_BUFFER_TOO_SMALL if the frame does not fit; it is then
+ *         read by the next call, other negative error code on failure
  */
 int DSDIFF_API dsdiff_read_dst_frame(dsdiff_t *handle,
                           uint8_t *dst_data,
@@ -705,7 +734,8 @@ int DSDIFF_API dsdiff_read_dst_frame(dsdiff_t *handle,
 /**
  * @brief Read DST frame with CRC
  *
- * Reads a single DST frame with CRC from the file (sequential access).
+ * Same as dsdiff_read_dst_frame(), with the CRC of the frame. crc_size is 0 if
+ * the frame has none.
  *
  * @param handle File handle
  * @param dst_data Buffer to receive DST frame data
@@ -738,7 +768,8 @@ int DSDIFF_API dsdiff_has_dst_index(dsdiff_t *handle, int *has_index);
 /**
  * @brief Go to DST frame by index
  *
- * Seeks to the specified DST frame using the index.
+ * Seeks to the specified DST frame using the index. On failure the position
+ * does not change.
  *
  * @param handle File handle
  * @param frame_index Frame index number (0-based)
@@ -749,7 +780,8 @@ int DSDIFF_API dsdiff_seek_dst_frame(dsdiff_t *handle, uint32_t frame_index);
 /**
  * @brief Read DST frame at index (without CRC)
  *
- * Reads a specific DST frame by index (random access).
+ * Reads a specific DST frame by index (random access). The position for
+ * sequential reads does not change.
  *
  * @param handle File handle
  * @param frame_index Frame index number (0-based)
@@ -796,7 +828,8 @@ int DSDIFF_API dsdiff_read_dst_frame_at_index_with_crc(dsdiff_t *handle,
  * @param handle File handle
  * @param frame_index Frame index number (0-based)
  * @param frame_size Pointer to receive frame size in bytes
- * @return 0 on success, negative error code on failure
+ * @return 0 on success, DSDIFF_ERROR_END_OF_DATA if there is no such frame,
+ *         other negative error code on failure
  */
 int DSDIFF_API dsdiff_get_dst_frame_size(dsdiff_t *handle,
                               uint32_t frame_index,
@@ -817,6 +850,10 @@ int DSDIFF_API dsdiff_has_loudspeaker_config(dsdiff_t *handle, int *has_config);
 
 /**
  * @brief Set loudspeaker configuration
+ *
+ * Can be set until the file is finalized. A new file for which it is never set
+ * gets DSDIFF_LS_CONFIG_INVALID. An existing file can only be changed if it
+ * already has a configuration.
  *
  * @param handle File handle
  * @param loudspeaker_config Loudspeaker configuration
@@ -885,7 +922,8 @@ int DSDIFF_API dsdiff_get_comment_count(dsdiff_t *handle, int *comment_count);
  * @brief Get comment by index
  *
  * Retrieves a comment at the specified index (0-based).
- * The caller is responsible for freeing comment->comment_text.
+ * comment->text points to internal memory and must not be freed by the caller. It
+ * is valid until the comment is deleted or the file is closed.
  *
  * @param handle File handle
  * @param comment_index Comment index (0-based)
@@ -897,12 +935,12 @@ int DSDIFF_API dsdiff_get_comment(dsdiff_t *handle,
                        dsdiff_comment_t *comment);
 
 /**
- * @brief Set/add comment
+ * @brief Add comment
  *
- * Adds a new comment to the file or updates an existing one.
+ * Adds a new comment to the file. The text is copied.
  *
  * @param handle File handle
- * @param comment Comment to add/update
+ * @param comment Comment to add
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_add_comment(dsdiff_t *handle, const dsdiff_comment_t *comment);
@@ -922,11 +960,12 @@ int DSDIFF_API dsdiff_delete_comment(dsdiff_t *handle, int comment_index);
  * @brief Get ID3 tag data
  *
  * Retrieves the ID3 tag from the DSDIFF file. The returned pointer points
- * to internal memory and must not be freed by the caller.
+ * to internal memory and must not be freed by the caller. It is valid until the
+ * tag is replaced or the file is closed.
  *
  * @param handle File handle
- * @param tag_data Pointer to receive ID3 tag data (do not free)
- * @param tag_size Pointer to receive ID3 tag size in bytes
+ * @param tag_data Pointer to receive ID3 tag data (do not free), NULL if there is none
+ * @param tag_size Pointer to receive ID3 tag size in bytes, 0 if there is none
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_get_id3_tag(dsdiff_t *handle,
@@ -1069,9 +1108,9 @@ int DSDIFF_API dsdiff_get_dsd_marker(dsdiff_t *handle,
                           dsdiff_marker_t *marker);
 
 /**
- * @brief Set/add DSD marker
+ * @brief Add DSD marker
  *
- * Adds a new DSD marker to the file.
+ * Adds a new DSD marker to the file. The text is copied.
  *
  * @param handle File handle
  * @param marker Marker to add
@@ -1109,7 +1148,7 @@ int DSDIFF_API dsdiff_sort_dsd_markers(dsdiff_t *handle, int sort_type);
  * @brief Check if EMID (Edition/Modification ID) is present
  *
  * @param handle File handle
- * @param has_emid Pointer to receive result (1=yes, 0=no)
+ * @param has_emid Pointer to receive the buffer size the string needs, 0 if there is none
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_has_emid(dsdiff_t *handle, int *has_emid);
@@ -1117,10 +1156,10 @@ int DSDIFF_API dsdiff_has_emid(dsdiff_t *handle, int *has_emid);
 /**
  * @brief Get EMID (Edition/Modification ID)
  *
- * Retrieves the EMID string. The caller must allocate the buffer.
+ * Retrieves the EMID string, cut off if the buffer is too small.
  *
  * @param handle File handle
- * @param length Pointer to receive string length
+ * @param length Size of the buffer; receives the bytes used including the terminator
  * @param emid Buffer to receive EMID string (UTF-8)
  * @return 0 on success, negative error code on failure
  */
@@ -1141,7 +1180,7 @@ int DSDIFF_API dsdiff_set_emid(dsdiff_t *handle, const char *emid);
  * @brief Check if disc artist is present
  *
  * @param handle File handle
- * @param has_artist Pointer to receive result (1=yes, 0=no)
+ * @param has_artist Pointer to receive the buffer size the string needs, 0 if there is none
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_has_disc_artist(dsdiff_t *handle, int *has_artist);
@@ -1149,10 +1188,10 @@ int DSDIFF_API dsdiff_has_disc_artist(dsdiff_t *handle, int *has_artist);
 /**
  * @brief Get disc artist
  *
- * Retrieves the disc artist string. The caller must allocate the buffer.
+ * Retrieves the disc artist string, cut off if the buffer is too small.
  *
  * @param handle File handle
- * @param length Pointer to receive string length
+ * @param length Size of the buffer; receives the bytes used including the terminator
  * @param disc_artist Buffer to receive artist string (UTF-8)
  * @return 0 on success, negative error code on failure
  */
@@ -1173,7 +1212,7 @@ int DSDIFF_API dsdiff_set_disc_artist(dsdiff_t *handle, const char *disc_artist)
  * @brief Check if disc title is present
  *
  * @param handle File handle
- * @param has_title Pointer to receive result (1=yes, 0=no)
+ * @param has_title Pointer to receive the buffer size the string needs, 0 if there is none
  * @return 0 on success, negative error code on failure
  */
 int DSDIFF_API dsdiff_has_disc_title(dsdiff_t *handle, int *has_title);
@@ -1181,10 +1220,10 @@ int DSDIFF_API dsdiff_has_disc_title(dsdiff_t *handle, int *has_title);
 /**
  * @brief Get disc title
  *
- * Retrieves the disc title string. The caller must allocate the buffer.
+ * Retrieves the disc title string, cut off if the buffer is too small.
  *
  * @param handle File handle
- * @param length Pointer to receive string length
+ * @param length Size of the buffer; receives the bytes used including the terminator
  * @param disc_title Buffer to receive title string (UTF-8)
  * @return 0 on success, negative error code on failure
  */

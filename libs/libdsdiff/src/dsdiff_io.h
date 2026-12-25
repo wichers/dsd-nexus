@@ -158,6 +158,22 @@ int dsdiff_io_set_position(dsdiff_io_t *io, uint64_t position);
  */
 int dsdiff_io_get_file_size(dsdiff_io_t *io, uint64_t *size);
 
+/**
+ * @brief Write buffered data to the file
+ *
+ * @param io I/O handle
+ * @return 0 on success, negative error code on failure
+ */
+int dsdiff_io_flush(dsdiff_io_t *io);
+
+/**
+ * @brief End the file at the current position
+ *
+ * @param io I/O handle (open for writing or modification)
+ * @return 0 on success, negative error code on failure
+ */
+int dsdiff_io_truncate(dsdiff_io_t *io);
+
 /* =============================================================================
  * Chunk ID Operations
  * ===========================================================================*/
