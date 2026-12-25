@@ -18,9 +18,6 @@
 #include "notification.h"
 #include "notificationservice-qt.h"
 #include "notificationservice-notifysend.h"
-#ifdef USE_LIBNOTIFY
- #include "notificationservice-libnotify.h"
-#endif
 
 namespace {
     NotificationService* notify_service[Notification::END_OF_TYPE];
@@ -34,9 +31,6 @@ void Notification::init()
     // define all notification services here
     SERVICE(TYPE_MSGBOX, NotificationService_qt)
     SERVICE(TYPE_NOTIFYSEND, NotificationService_NotifySend)
-#ifdef USE_LIBNOTIFY
-    SERVICE(TYPE_LIBNOTIFY, NotificationService_libnotify);
-#endif
 
     // default to msgbox
     m_type = TYPE_MSGBOX;
