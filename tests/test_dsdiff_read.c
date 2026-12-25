@@ -3,7 +3,6 @@
  * Copyright (c) 2026 Alexander Wichers
  *
  * @brief Unit tests for DSDIFF file reading operations using CMocka
- * Converted from: DSDIFF13ReadTest.cpp
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -38,11 +37,19 @@
  * Helper: Create test file for reading
  * ===========================================================================*/
 
+#define AUDIO_SIZE 1024
+
+/* Every position within reach of a wrong seek holds another value */
+static unsigned char audio_byte(int position)
+{
+    return (unsigned char)(position % 251);
+}
+
 static int create_test_dsd_file(const char *filename)
 {
     dsdiff_t *file = NULL;
-    unsigned char *data;
-    uint32_t frames_written;
+    unsigned char data[AUDIO_SIZE];
+    uint32_t bytes_written;
     int ret;
 
     ret = dsdiff_new(&file);
@@ -55,11 +62,14 @@ static int create_test_dsd_file(const char *filename)
         return ret;
     }
 
-    /* Write some test data (digital silence pattern: 0x55 = 01010101) */
-    data = (unsigned char*)sa_malloc(2 * 1024);
-    memset(data, 0x55, 2 * 1024);
-    dsdiff_write_dsd_data(file, data, 1024, &frames_written);
-    sa_free(data);
+    for (int i = 0; i < AUDIO_SIZE; i++) {
+        data[i] = audio_byte(i);
+    }
+    ret = dsdiff_write_dsd_data(file, data, sizeof(data), &bytes_written);
+    if (ret != DSDIFF_SUCCESS) {
+        dsdiff_close(file);
+        return ret;
+    }
 
     /* Add a marker */
     dsdiff_marker_t marker;
@@ -74,10 +84,10 @@ static int create_test_dsd_file(const char *filename)
     marker.marker_text = NULL;
     dsdiff_add_dsd_marker(file, &marker);
 
-    dsdiff_finalize(file);
+    ret = dsdiff_finalize(file);
     dsdiff_close(file);
 
-    return DSDIFF_SUCCESS;
+    return ret;
 }
 
 static int create_test_dst_file(const char *filename)
@@ -104,10 +114,10 @@ static int create_test_dst_file(const char *filename)
     dsdiff_write_dst_frame(file, data, 512);
     sa_free(data);
 
-    dsdiff_finalize(file);
+    ret = dsdiff_finalize(file);
     dsdiff_close(file);
 
-    return DSDIFF_SUCCESS;
+    return ret;
 }
 
 /* =============================================================================
@@ -128,6 +138,7 @@ static int group_teardown(void **state)
     remove("test_chanids.dff");
     remove("test_read_data.dff");
     remove("test_read_twice.dff");
+    remove("test_seek.dff");
     remove("test_read_dst.dff");
     remove("test_dst_indexed.dff");
     remove("test_read_markers.dff");
@@ -200,11 +211,11 @@ static void test_read_file_properties(void **state)
 
     ret = dsdiff_get_dsd_data_size(file, &sound_data_size);
     assert_int_equal(ret, DSDIFF_SUCCESS);
-    assert_true(sound_data_size != 0);
+    assert_int_equal(sound_data_size, AUDIO_SIZE);
 
     ret = dsdiff_get_sample_frame_count(file, &num_sample_frames);
     assert_int_equal(ret, DSDIFF_SUCCESS);
-    assert_true(num_sample_frames != 0);
+    assert_int_equal(num_sample_frames, AUDIO_SIZE / 2);
 
     dsdiff_close(file);
 }
@@ -241,27 +252,27 @@ static void test_read_dsd_data(void **state)
 {
     (void)state;
     dsdiff_t *file = NULL;
-    unsigned char data[20];
-    uint32_t frames_read;
-    int ret;
+    unsigned char data[AUDIO_SIZE + 100];
+    uint32_t bytes_read;
 
-    ret = create_test_dsd_file("test_read_data.dff");
-    assert_int_equal(ret, DSDIFF_SUCCESS);
+    assert_int_equal(create_test_dsd_file("test_read_data.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_read_data.dff"), DSDIFF_SUCCESS);
 
-    ret = dsdiff_new(&file);
-    assert_int_equal(ret, DSDIFF_SUCCESS);
-
-    ret = dsdiff_open(file, "test_read_data.dff");
-    assert_int_equal(ret, DSDIFF_SUCCESS);
-
-    ret = dsdiff_read_dsd_data(file, data, 10, &frames_read);
-    assert_int_equal(ret, DSDIFF_SUCCESS);
-    assert_true(frames_read != 0);
-
-    /* Verify data (should be 0x55 pattern) */
-    for (uint32_t i = 0; i < frames_read * 2; i++) {
-        assert_int_equal(data[i], 0x55);
+    assert_int_equal(dsdiff_read_dsd_data(file, data, 10, &bytes_read), DSDIFF_SUCCESS);
+    assert_int_equal(bytes_read, 10);
+    for (int i = 0; i < 10; i++) {
+        assert_int_equal(data[i], audio_byte(i));
     }
+
+    /* The rest of the audio, without the chunks behind it */
+    assert_int_equal(dsdiff_read_dsd_data(file, data, sizeof(data), &bytes_read), DSDIFF_SUCCESS);
+    assert_int_equal(bytes_read, AUDIO_SIZE - 10);
+    assert_int_equal(data[AUDIO_SIZE - 11], audio_byte(AUDIO_SIZE - 1));
+
+    assert_int_equal(dsdiff_read_dsd_data(file, data, sizeof(data), &bytes_read),
+                     DSDIFF_ERROR_END_OF_DATA);
+    assert_int_equal(bytes_read, 0);
 
     dsdiff_close(file);
 }
@@ -271,28 +282,64 @@ static void test_read_dsd_data_twice(void **state)
     (void)state;
     dsdiff_t *file = NULL;
     unsigned char data1[20], data2[20];
-    uint32_t frames_read;
-    int ret;
+    uint32_t bytes_read;
 
-    ret = create_test_dsd_file("test_read_twice.dff");
-    assert_int_equal(ret, DSDIFF_SUCCESS);
+    assert_int_equal(create_test_dsd_file("test_read_twice.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_read_twice.dff"), DSDIFF_SUCCESS);
 
-    ret = dsdiff_new(&file);
-    assert_int_equal(ret, DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_read_dsd_data(file, data1, sizeof(data1), &bytes_read), DSDIFF_SUCCESS);
+    assert_int_equal(bytes_read, sizeof(data1));
+    assert_int_equal(dsdiff_seek_dsd_start(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_read_dsd_data(file, data2, sizeof(data2), &bytes_read), DSDIFF_SUCCESS);
+    assert_int_equal(bytes_read, sizeof(data2));
+    assert_memory_equal(data1, data2, sizeof(data1));
 
-    ret = dsdiff_open(file, "test_read_twice.dff");
-    assert_int_equal(ret, DSDIFF_SUCCESS);
+    dsdiff_close(file);
+}
 
-    ret = dsdiff_read_dsd_data(file, data1, 10, &frames_read);
-    assert_int_equal(ret, DSDIFF_SUCCESS);
+/* Offsets count sample frames: one byte for each of the two channels */
+static void test_seek_dsd_data(void **state)
+{
+    (void)state;
+    static const struct {
+        int64_t offset;
+        dsdiff_seek_dir_t origin;
+        int position; /* in bytes, starting each time from byte 200 */
+    } cases[] = {
+        { 100, DSDIFF_SEEK_SET, 200 },
+        { -1, DSDIFF_SEEK_SET, 0 },
+        { INT64_MAX, DSDIFF_SEEK_SET, AUDIO_SIZE },
+        { INT64_MIN, DSDIFF_SEEK_SET, 0 },
+        { 5, DSDIFF_SEEK_CUR, 210 },
+        { -5, DSDIFF_SEEK_CUR, 190 },
+        { -101, DSDIFF_SEEK_CUR, 0 },
+        { INT64_MAX, DSDIFF_SEEK_CUR, AUDIO_SIZE },
+        { INT64_MIN, DSDIFF_SEEK_CUR, 0 },
+        { 0, DSDIFF_SEEK_END, AUDIO_SIZE },
+        { 1, DSDIFF_SEEK_END, AUDIO_SIZE },
+        { -2, DSDIFF_SEEK_END, AUDIO_SIZE - 4 },
+        { INT64_MIN, DSDIFF_SEEK_END, 0 },
+    };
+    dsdiff_t *file = NULL;
+    unsigned char data;
+    uint32_t bytes_read;
 
-    ret = dsdiff_seek_dsd_start(file);
-    assert_int_equal(ret, DSDIFF_SUCCESS);
+    assert_int_equal(create_test_dsd_file("test_seek.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_seek.dff"), DSDIFF_SUCCESS);
 
-    ret = dsdiff_read_dsd_data(file, data2, 10, &frames_read);
-    assert_int_equal(ret, DSDIFF_SUCCESS);
-
-    assert_memory_equal(data1, data2, 20);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        assert_int_equal(dsdiff_seek_dsd_data(file, 100, DSDIFF_SEEK_SET), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_seek_dsd_data(file, cases[i].offset, cases[i].origin), DSDIFF_SUCCESS);
+        if (cases[i].position == AUDIO_SIZE) {
+            assert_int_equal(dsdiff_read_dsd_data(file, &data, 1, &bytes_read),
+                             DSDIFF_ERROR_END_OF_DATA);
+        } else {
+            assert_int_equal(dsdiff_read_dsd_data(file, &data, 1, &bytes_read), DSDIFF_SUCCESS);
+            assert_int_equal(data, audio_byte(cases[i].position));
+        }
+    }
 
     dsdiff_close(file);
 }
@@ -353,14 +400,14 @@ static void test_read_dst_frame_indexed(void **state)
     ret = dsdiff_has_dst_index(file, &is_indexed);
     assert_int_equal(ret, DSDIFF_SUCCESS);
 
-    if (is_indexed) {
-        ret = dsdiff_read_dst_frame_at_index(file, 1, data, 2048, &frame_size);
-        assert_int_equal(ret, DSDIFF_SUCCESS);
-        assert_int_equal(frame_size, 512);
+    assert_int_equal(is_indexed, 1);
 
-        for (uint32_t i = 0; i < frame_size; i++) {
-            assert_int_equal(data[i], 0x77);
-        }
+    ret = dsdiff_read_dst_frame_at_index(file, 1, data, 2048, &frame_size);
+    assert_int_equal(ret, DSDIFF_SUCCESS);
+    assert_int_equal(frame_size, 512);
+
+    for (uint32_t i = 0; i < frame_size; i++) {
+        assert_int_equal(data[i], 0x77);
     }
 
     dsdiff_close(file);
@@ -417,7 +464,7 @@ static void test_read_filename(void **state)
 
     ret = dsdiff_get_filename(file, filename, 256);
     assert_int_equal(ret, DSDIFF_SUCCESS);
-    assert_true(strlen(filename) != 0);
+    assert_string_equal(filename, "test_filename.dff");
 
     dsdiff_close(file);
 }
@@ -437,6 +484,7 @@ int main(void)
     const struct CMUnitTest dsd_reading_tests[] = {
         cmocka_unit_test(test_read_dsd_data),
         cmocka_unit_test(test_read_dsd_data_twice),
+        cmocka_unit_test(test_seek_dsd_data),
     };
 
     const struct CMUnitTest dst_reading_tests[] = {
