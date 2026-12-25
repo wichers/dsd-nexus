@@ -2,16 +2,16 @@
  * @file decoder_batch.c
  * @brief Batch parallel DST decoder implementation using sa_tpool
  *
- * This implementation uses the sa_tpool thread pool to decode multiple
- * DST frames in parallel. Each worker thread has its own dst_decoder_t
- * instance to avoid sharing state.
+ * A batch is split into groups of consecutive frames, the unit that the SIMD
+ * decoder handles at once, and each group is one thread pool job. Workers
+ * borrow a group decoder for the duration of a job.
  *
  * SPDX-License-Identifier: MIT
  */
 
 
 #include <libdst/decoder_batch.h>
-#include <libdst/decoder.h>
+#include "dst_group.h"
 #include <libsautil/sa_tpool.h>
 #include <libsautil/cpu.h>
 #include <libsautil/mem.h>
@@ -30,32 +30,36 @@
 /** Maximum threads to use (sanity limit) */
 #define DST_MAX_THREADS 64
 
-/** Frames in flight; larger batches are decoded in slices of this size */
+/** Groups in flight; larger batches are decoded in slices of this many groups */
 #define DST_QUEUE_SIZE 128
 
 /*============================================================================
  * Types
  *============================================================================*/
 
-/** One frame handed to a worker thread */
+/** Group of consecutive frames handed to a worker thread */
 typedef struct dst_decode_job_s {
     dst_batch_decoder_t *batch_decoder;
-    const uint8_t *input;
-    size_t input_size;
-    uint8_t *output;
-    size_t output_size;
+    const uint8_t **inputs;
+    const size_t *input_sizes;
+    uint8_t **outputs;
+    size_t *output_sizes;
+    size_t count;
     int error;
 } dst_decode_job_t;
 
 struct dst_batch_decoder_s {
-    int thread_count;           /**< Number of decoder instances */
+    int channel_count;
+    int thread_count;           /**< Number of group decoder slots */
+    int group_size;             /**< Frames per job */
     sa_tpool *pool;
     int owns_pool;              /**< True if we created the pool */
     sa_tpool_process *queue;
     dst_decode_job_t jobs[DST_QUEUE_SIZE];
 
-    /* Decoder instances, borrowed by workers for one frame at a time */
-    dst_decoder_t **decoders;
+    /* Group decoders, borrowed by workers for one job at a time. They are large,
+     * so a slot stays empty until that many workers are busy at once. */
+    dst_group_t **decoders;
     int *decoder_available;     /**< 1 = available */
     int available_count;
     mtx_t pool_mutex;           /**< Protects decoder_available and available_count */
@@ -67,36 +71,29 @@ struct dst_batch_decoder_s {
  *============================================================================*/
 
 /**
- * @brief Acquire a decoder from the pool (blocks if none available)
+ * @brief Acquire a decoder slot (blocks if none available)
  *
- * Returns the decoder and sets *index to the decoder's index for release.
+ * @return Slot index; its decoder is NULL if it could not be allocated
  */
-static dst_decoder_t *acquire_decoder(dst_batch_decoder_t *dec, int *index)
+static int acquire_decoder(dst_batch_decoder_t *dec)
 {
-    int i;
-    dst_decoder_t *decoder = NULL;
+    int index = 0;
 
     mtx_lock(&dec->pool_mutex);
-
-    /* Wait until a decoder is available */
     while (dec->available_count == 0) {
         cnd_wait(&dec->pool_cond, &dec->pool_mutex);
     }
-
-    /* Find and acquire an available decoder */
-    for (i = 0; i < dec->thread_count; i++) {
-        if (dec->decoder_available[i]) {
-            dec->decoder_available[i] = 0;
-            dec->available_count--;
-            decoder = dec->decoders[i];
-            *index = i;
-            break;
-        }
+    while (!dec->decoder_available[index]) {
+        index++;
     }
-
+    dec->decoder_available[index] = 0;
+    dec->available_count--;
     mtx_unlock(&dec->pool_mutex);
 
-    return decoder;
+    if (!dec->decoders[index]) {
+        dec->decoders[index] = dst_group_create(dec->channel_count, DST_SAMPLE_RATE);
+    }
+    return index;
 }
 
 /**
@@ -118,15 +115,15 @@ static void release_decoder(dst_batch_decoder_t *dec, int index)
 static void *dst_decode_worker(void *arg)
 {
     dst_decode_job_t *job = (dst_decode_job_t *)arg;
-    int out_len = 0;
-    int index;
-    dst_decoder_t *decoder = acquire_decoder(job->batch_decoder, &index);
+    dst_batch_decoder_t *dec = job->batch_decoder;
+    int index = acquire_decoder(dec);
 
-    job->error = dst_decoder_decode(decoder, job->input, (int)job->input_size,
-                                    job->output, &out_len);
-    job->output_size = (size_t)out_len;
+    if (dec->decoders[index]) {
+        job->error = dst_group_decode(dec->decoders[index], job->inputs, job->input_sizes,
+                                      job->outputs, job->output_sizes, job->count);
+    }
 
-    release_decoder(job->batch_decoder, index);
+    release_decoder(dec, index);
     return job;
 }
 
@@ -204,16 +201,20 @@ dst_batch_decoder_t *dst_batch_decoder_create_with_pool(int channel_count,
 
     dec->pool = pool;
     dec->thread_count = threads;
+    dec->channel_count = channel_count;
+    dec->group_size = dst_group_size();
     dec->decoder_available = (int *)sa_calloc((size_t)threads, sizeof(int));
-    dec->decoders = (dst_decoder_t **)sa_calloc((size_t)threads, sizeof(dst_decoder_t *));
+    dec->decoders = (dst_group_t **)sa_calloc((size_t)threads, sizeof(dst_group_t *));
     if (!dec->decoder_available || !dec->decoders) {
         goto fail;
     }
 
+    /* Also validates the channel count */
+    dec->decoders[0] = dst_group_create(channel_count, DST_SAMPLE_RATE);
+    if (!dec->decoders[0]) {
+        goto fail;
+    }
     for (i = 0; i < threads; i++) {
-        if (dst_decoder_init(&dec->decoders[i], channel_count, DST_SAMPLE_RATE) != 0) {
-            goto fail;
-        }
         dec->decoder_available[i] = 1;
     }
     dec->available_count = threads;
@@ -244,7 +245,7 @@ void dst_batch_decoder_destroy(dst_batch_decoder_t *decoder)
 
     if (decoder->decoders) {
         for (i = 0; i < decoder->thread_count; i++) {
-            dst_decoder_close(decoder->decoders[i]);
+            dst_group_destroy(decoder->decoders[i]);
         }
         sa_free(decoder->decoders);
     }
@@ -260,28 +261,31 @@ void dst_batch_decoder_destroy(dst_batch_decoder_t *decoder)
     sa_free(decoder);
 }
 
-/** Decode up to DST_QUEUE_SIZE frames */
+/** Decode up to DST_QUEUE_SIZE groups */
 static int decode_slice(dst_batch_decoder_t *decoder,
                         const uint8_t *inputs[], const size_t input_sizes[],
                         uint8_t *outputs[], size_t output_sizes[],
                         size_t count)
 {
-    size_t dispatched, i;
+    const size_t group_size = (size_t)decoder->group_size;
+    size_t dispatched = 0, start, i;
     int first_error = 0;
 
-    for (dispatched = 0; dispatched < count; dispatched++) {
+    for (start = 0; start < count; start += group_size) {
         dst_decode_job_t *job = &decoder->jobs[dispatched];
 
         job->batch_decoder = decoder;
-        job->input = inputs[dispatched];
-        job->input_size = input_sizes[dispatched];
-        job->output = outputs[dispatched];
-        job->output_size = 0;
-        job->error = 0;
+        job->inputs = inputs + start;
+        job->input_sizes = input_sizes + start;
+        job->outputs = outputs + start;
+        job->output_sizes = output_sizes + start;
+        job->count = count - start < group_size ? count - start : group_size;
+        job->error = -1;
 
         if (sa_tpool_dispatch(decoder->pool, decoder->queue, dst_decode_worker, job) != 0) {
             break;
         }
+        dispatched++;
     }
 
     /* Workers own the jobs and buffers until every dispatched result is back */
@@ -293,16 +297,12 @@ static int decode_slice(dst_batch_decoder_t *decoder,
         sa_tpool_delete_result(result, 0);
     }
 
-    for (i = 0; i < count; i++) {
-        const dst_decode_job_t *job = &decoder->jobs[i];
-        const int error = i < dispatched ? job->error : -1;
-
-        output_sizes[i] = error ? 0 : job->output_size;
-        if (error && !first_error) {
-            first_error = error;
-        }
+    for (i = 0; i < dispatched && !first_error; i++) {
+        first_error = decoder->jobs[i].error;
     }
-
+    if (start < count && !first_error) {
+        first_error = -1;
+    }
     return first_error;
 }
 
@@ -312,14 +312,17 @@ int dst_batch_decode(dst_batch_decoder_t *decoder,
                      size_t count)
 {
     int first_error = 0;
-    size_t start;
+    size_t slice, start;
 
     if (!decoder || !inputs || !input_sizes || !outputs || !output_sizes) {
         return -1;
     }
 
-    for (start = 0; start < count; start += DST_QUEUE_SIZE) {
-        const size_t n = count - start < DST_QUEUE_SIZE ? count - start : DST_QUEUE_SIZE;
+    memset(output_sizes, 0, count * sizeof(*output_sizes));
+    slice = (size_t)DST_QUEUE_SIZE * decoder->group_size;
+
+    for (start = 0; start < count; start += slice) {
+        const size_t n = count - start < slice ? count - start : slice;
         const int error = decode_slice(decoder, inputs + start, input_sizes + start,
                                        outputs + start, output_sizes + start, n);
         if (error && !first_error) {

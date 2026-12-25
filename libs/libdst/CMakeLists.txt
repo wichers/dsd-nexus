@@ -6,7 +6,23 @@
 set(LIBDST_SOURCES
     src/decoder.c
     src/decoder_batch.c
+    src/dst_group.c
+    src/dst_lanes.c
+    src/dst_lanes_avx.c
+    src/dst_lanes_avx2.c
+    src/frame_header.c
 )
+
+# SIMD variants, selected at run time; their sources are empty on other CPUs
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|x64")
+    if(MSVC)
+        set_source_files_properties(src/dst_lanes_avx.c PROPERTIES COMPILE_OPTIONS "/arch:AVX")
+        set_source_files_properties(src/dst_lanes_avx2.c PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    else()
+        set_source_files_properties(src/dst_lanes_avx.c PROPERTIES COMPILE_OPTIONS "-mavx")
+        set_source_files_properties(src/dst_lanes_avx2.c PROPERTIES COMPILE_OPTIONS "-mavx2")
+    endif()
+endif()
 
 # Public headers (in include/libdst/)
 set(LIBDST_PUBLIC_HEADERS
