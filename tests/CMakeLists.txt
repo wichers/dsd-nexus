@@ -90,6 +90,7 @@ add_unit_test(test_dst_write)
 add_unit_test(test_dst_decoder dst_encoder.c)
 add_unit_test(test_dsf_file)
 add_unit_test(test_dsf_errors)
+add_unit_test(test_sacd_reader iso_builder.c)
 add_unit_test(test_sacd_vfs)
 add_unit_test(test_sacd_vfs_id3)
 add_unit_test(test_sautil)
@@ -98,6 +99,13 @@ add_unit_test(test_sautil)
 if(BUILD_PS3DRIVE AND NOT WIN32)
     add_unit_test(test_ps3drive)
     target_include_directories(test_ps3drive PRIVATE ${CMAKE_SOURCE_DIR}/libs/libps3drive/src)
+
+    # Built with its own copy of the client, which does not wait long for a silent daemon
+    add_unit_test(test_network_input iso_builder.c ${LIBSACD_PRIVATE_DIR}/sacd_input_network.c)
+    target_compile_definitions(test_network_input PRIVATE
+        REPLY_TIMEOUT_MS=300 CLOSE_TIMEOUT_MS=300)
+    target_include_directories(test_network_input PRIVATE ${CMAKE_SOURCE_DIR}/libs/libsacd/proto)
+    target_link_libraries(test_network_input PRIVATE nanopb tinycsocket)
 endif()
 
 add_test_tool(verify_vfs_dsd)
