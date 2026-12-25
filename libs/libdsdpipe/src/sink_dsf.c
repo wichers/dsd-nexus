@@ -657,7 +657,6 @@ int dsdpipe_sink_dsf_create(dsdpipe_sink_t **sink,
     new_sink->ctx = ctx;
     new_sink->config = *config;
     new_sink->config.path = dsdpipe_strdup(config->path);
-    new_sink->caps = dsf_sink_get_capabilities(ctx);
     new_sink->is_open = false;
 
     *sink = new_sink;

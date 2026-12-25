@@ -60,31 +60,26 @@ void dsdpipe_frame_queue_destroy(dsdpipe_frame_queue_t *queue);
  * cancelled.
  *
  * @param queue Frame queue
- * @param frame Frame to push (ownership transferred to queue)
- * @param is_last True if this is the last frame of the track
+ * @param frame Frame to push (ownership transferred to queue on success)
  * @return 0 on success, -1 on error or cancellation
  */
 int dsdpipe_frame_queue_push(dsdpipe_frame_queue_t *queue,
-                               dsdpipe_buffer_t *frame,
-                               bool is_last);
+                               dsdpipe_buffer_t *frame);
 
 /**
  * @brief Pop a batch of frames from the queue (consumer/main thread)
  *
- * Blocks until at least one frame is available or the queue is cancelled/EOF.
+ * Blocks until max_count frames are available, the queue is full or EOF is
+ * signaled.
  *
  * @param queue Frame queue
  * @param frames Array to receive frame pointers (ownership transferred to caller)
  * @param max_count Maximum number of frames to pop
- * @param actual_count Receives actual number of frames popped
- * @param track_complete Receives true if this batch includes the last frame
- * @return 0 on success, -1 on error or cancellation
+ * @return Number of frames popped, 0 once the queue is empty after EOF
  */
-int dsdpipe_frame_queue_pop_batch(dsdpipe_frame_queue_t *queue,
-                                    dsdpipe_buffer_t **frames,
-                                    size_t max_count,
-                                    size_t *actual_count,
-                                    bool *track_complete);
+size_t dsdpipe_frame_queue_pop_batch(dsdpipe_frame_queue_t *queue,
+                                       dsdpipe_buffer_t **frames,
+                                       size_t max_count);
 
 /**
  * @brief Signal end-of-file (producer thread)
@@ -96,46 +91,13 @@ int dsdpipe_frame_queue_pop_batch(dsdpipe_frame_queue_t *queue,
 void dsdpipe_frame_queue_signal_eof(dsdpipe_frame_queue_t *queue);
 
 /**
- * @brief Check if EOF has been signaled
+ * @brief Stop accepting frames (consumer thread)
  *
- * @param queue Frame queue
- * @return true if EOF has been signaled
- */
-bool dsdpipe_frame_queue_is_eof(dsdpipe_frame_queue_t *queue);
-
-/**
- * @brief Cancel the queue (wake up blocked threads)
- *
- * After cancellation, all push/pop operations will return -1.
+ * Wakes a blocked push. After cancellation every push returns -1.
  *
  * @param queue Frame queue
  */
 void dsdpipe_frame_queue_cancel(dsdpipe_frame_queue_t *queue);
-
-/**
- * @brief Check if the queue has been cancelled
- *
- * @param queue Frame queue
- * @return true if cancelled
- */
-bool dsdpipe_frame_queue_is_cancelled(dsdpipe_frame_queue_t *queue);
-
-/**
- * @brief Reset the queue for reuse
- *
- * Clears EOF and cancellation flags, drains any remaining frames.
- *
- * @param queue Frame queue
- */
-void dsdpipe_frame_queue_reset(dsdpipe_frame_queue_t *queue);
-
-/**
- * @brief Get current number of frames in the queue
- *
- * @param queue Frame queue
- * @return Number of frames currently queued
- */
-size_t dsdpipe_frame_queue_size(dsdpipe_frame_queue_t *queue);
 
 #ifdef __cplusplus
 }

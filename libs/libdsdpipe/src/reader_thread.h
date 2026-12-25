@@ -38,66 +38,30 @@ extern "C" {
 typedef struct dsdpipe_reader_thread_s dsdpipe_reader_thread_t;
 
 /**
- * @brief Create a reader thread
+ * @brief Start a thread that reads one track into a queue
  *
- * The reader thread will read frames from the pipe's source and push them
- * to the output queue. It starts in a stopped state.
+ * The thread reads until the end of the track, an error, dsdpipe_cancel() or
+ * dsdpipe_reader_thread_destroy(), and then signals EOF on the queue.
  *
  * @param pipe Pipeline to read from
  * @param output_queue Queue to push frames to
+ * @param track_number Track number to read (1-based)
  * @return New reader thread, or NULL on error
  */
 dsdpipe_reader_thread_t *dsdpipe_reader_thread_create(
     dsdpipe_t *pipe,
-    dsdpipe_frame_queue_t *output_queue);
+    dsdpipe_frame_queue_t *output_queue,
+    uint8_t track_number);
 
 /**
- * @brief Start reading a track
+ * @brief Get the result of reading the track
  *
- * Seeks to the beginning of the specified track and starts reading frames.
- * The thread will read until end-of-track, cancellation, or error.
- *
- * @param reader Reader thread
- * @param track_number Track number to read (1-based)
- * @return 0 on success, -1 on error
- */
-int dsdpipe_reader_thread_start_track(dsdpipe_reader_thread_t *reader,
-                                        uint8_t track_number);
-
-/**
- * @brief Wait for the reader to finish the current track
- *
- * Blocks until the reader has finished reading all frames for the track
- * or an error/cancellation occurs.
- *
- * @param reader Reader thread
- */
-void dsdpipe_reader_thread_wait(dsdpipe_reader_thread_t *reader);
-
-/**
- * @brief Cancel reading (non-blocking)
- *
- * Signals the reader to stop and wake up from any blocking operations.
- *
- * @param reader Reader thread
- */
-void dsdpipe_reader_thread_cancel(dsdpipe_reader_thread_t *reader);
-
-/**
- * @brief Check if the reader encountered an error
- *
- * @param reader Reader thread
- * @return true if an error occurred
- */
-bool dsdpipe_reader_thread_has_error(dsdpipe_reader_thread_t *reader);
-
-/**
- * @brief Get the last error from the reader
+ * Valid only after the queue has returned its last frame.
  *
  * @param reader Reader thread
  * @return Error code (DSDPIPE_OK if no error)
  */
-int dsdpipe_reader_thread_get_error(dsdpipe_reader_thread_t *reader);
+int dsdpipe_reader_thread_get_error(const dsdpipe_reader_thread_t *reader);
 
 /**
  * @brief Stop and destroy the reader thread
