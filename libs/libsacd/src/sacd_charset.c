@@ -24,6 +24,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <libsautil/log.h>
 #include <libsautil/mem.h>
 
 /* Maximum number of supported codepage indices (0-7) */
@@ -57,12 +58,12 @@
 static const uint32_t codepage_ids[CODEPAGE_COUNT] = {
     CP_ACP,     /* 0: System default (ISO 646 approximation) */
     20127,      /* 1: US-ASCII */
-    28591,      /* 2: ISO 8859-1 */
+    0,          /* 2: Latin-1, see latin1_to_utf8() */
     932,        /* 3: Shift-JIS (Japanese) */
     949,        /* 4: KSC 5601 / EUC-KR (Korean) */
     936,        /* 5: GB 2312 / GBK (Simplified Chinese) */
     950,        /* 6: Big5 (Traditional Chinese) */
-    28591,      /* 7: ISO 8859-1 (fallback) */
+    0,          /* 7: Latin-1 */
 };
 
 static char *convert(const char *str, size_t length, uint8_t index)
@@ -110,12 +111,12 @@ static char *convert(const char *str, size_t length, uint8_t index)
 static const char *iconv_charsets[CODEPAGE_COUNT] = {
     "US-ASCII",     /* 0: ISO 646 */
     "US-ASCII",     /* 1: ISO 646 */
-    "ISO-8859-1",   /* 2: Latin-1 */
+    NULL,           /* 2: Latin-1, see latin1_to_utf8() */
     "CP932",        /* 3: Shift-JIS (Japanese) */
     "CP949",        /* 4: Korean */
     "GBK",          /* 5: Simplified Chinese */
     "BIG5",         /* 6: Traditional Chinese */
-    "ISO-8859-1",   /* 7: Latin-1 (fallback) */
+    NULL,           /* 7: Latin-1 */
 };
 
 static char *convert(const char *str, size_t length, uint8_t index)
@@ -134,6 +135,8 @@ static char *convert(const char *str, size_t length, uint8_t index)
     }
     cd = iconv_open("UTF-8", iconv_charsets[index]);
     if (cd == (iconv_t)-1) {
+        sa_log(NULL, SA_LOG_WARNING, "sacd: this system cannot convert %s, text left out\n",
+               iconv_charsets[index]);
         sa_free(utf8);
         return NULL;
     }
@@ -155,17 +158,57 @@ static char *convert(const char *str, size_t length, uint8_t index)
 
 #endif /* _WIN32 */
 
+static int is_ascii(const char *str, size_t length)
+{
+    size_t i;
+
+    for (i = 0; i < length; i++) {
+        if ((uint8_t)str[i] >= 0x80) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** Covers nearly every disc without the conversion tables, which small systems lack. */
+static char *latin1_to_utf8(const char *str, size_t length)
+{
+    char *utf8 = (char *)sa_malloc(length * 2 + 1);
+    char *output = utf8;
+    size_t i;
+
+    if (!utf8) {
+        return NULL;
+    }
+    for (i = 0; i < length; i++) {
+        const uint8_t c = (uint8_t)str[i];
+
+        if (c < 0x80) {
+            *output++ = (char)c;
+        } else {
+            *output++ = (char)(0xC0 | (c >> 6));
+            *output++ = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    *output = '\0';
+    return utf8;
+}
+
 char *sacd_special_string_to_utf8(const char *str, size_t max_len, uint8_t codepage_index)
 {
+    const uint8_t index = codepage_index & CODEPAGE_INDEX_MASK;
     const char *end;
+    size_t length;
     char *utf8;
 
     if (!str || max_len == 0) {
         return NULL;
     }
     end = (const char *)memchr(str, 0, max_len);
-    utf8 = convert(str, end ? (size_t)(end - str) : max_len,
-                   codepage_index & CODEPAGE_INDEX_MASK);
+    length = end ? (size_t)(end - str) : max_len;
+    /* ASCII is the same in every character set used on discs */
+    utf8 = index == 2 || index == 7 || is_ascii(str, length) ? latin1_to_utf8(str, length)
+                                                             : convert(str, length, index);
     if (utf8 && utf8[0] == '\0') {
         sa_free(utf8);
         return NULL;
