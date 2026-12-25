@@ -31,8 +31,8 @@ ExtractDialog::ExtractDialog(QWidget *parent)
     : QDialog(parent)
     , m_thread(nullptr)
     , m_worker(nullptr)
+    , m_closeRequested(false)
 #ifndef SACD_NO_PS3DRIVE
-    , m_driveThread(nullptr)
     , m_driveWorker(nullptr)
 #endif
 {
@@ -41,18 +41,49 @@ ExtractDialog::ExtractDialog(QWidget *parent)
 
 ExtractDialog::~ExtractDialog()
 {
-    if (m_thread) {
-        if (m_worker)
-            m_worker->cancel();
-        m_thread->quit();
-        m_thread->wait(5000);
+    if (m_worker)
+        m_worker->cancel();
+    endWorkerThread();
+}
+
+void ExtractDialog::reject()
+{
+    if (!m_thread) {
+        QDialog::reject();
+    } else if (m_worker) {
+        m_closeRequested = true;
+        slotCancelExtract();
+    } else {
+        m_lblStatus->setText(tr("Please wait until the drive operation has finished."));
     }
+}
+
+void ExtractDialog::startWorkerThread(QObject *worker)
+{
+    m_thread = new QThread(this);
+    worker->moveToThread(m_thread);
+    m_thread->start();
+}
+
+/* Waits without a limit: destroying a running thread ends the application.
+ * The workers are deleted here and not by their thread, so that the GUI can
+ * use its pointers until then. */
+void ExtractDialog::endWorkerThread()
+{
+    if (!m_thread)
+        return;
+
+    m_thread->quit();
+    m_thread->wait();
+
+    delete m_worker;
+    m_worker = nullptr;
 #ifndef SACD_NO_PS3DRIVE
-    if (m_driveThread) {
-        m_driveThread->quit();
-        m_driveThread->wait(5000);
-    }
+    delete m_driveWorker;
+    m_driveWorker = nullptr;
 #endif
+    delete m_thread;
+    m_thread = nullptr;
 }
 
 void ExtractDialog::slotBrowseOutput()
@@ -96,20 +127,14 @@ void ExtractDialog::slotStartExtract()
 
     /* Create worker and thread */
     m_worker = new ExtractWorker();
-    m_thread = new QThread();
-
-    m_worker->moveToThread(m_thread);
+    m_closeRequested = false;
 
     connect(m_worker, &ExtractWorker::progressUpdated,
             this, &ExtractDialog::slotProgressUpdated, Qt::QueuedConnection);
     connect(m_worker, &ExtractWorker::finished,
             this, &ExtractDialog::slotFinished, Qt::QueuedConnection);
 
-    /* Clean up when thread finishes */
-    connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
-    connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
-
-    m_thread->start();
+    startWorkerThread(m_worker);
 
     /* Invoke run() on the worker thread */
     QMetaObject::invokeMethod(m_worker, "run",
@@ -151,11 +176,13 @@ void ExtractDialog::slotProgressUpdated(uint32_t currentSector, uint32_t totalSe
 
 void ExtractDialog::slotFinished(int resultCode, const QString &errorMessage)
 {
+    endWorkerThread();
     setExtracting(false);
 
-    /* Detach worker/thread pointers (they will self-delete via deleteLater) */
-    m_worker = nullptr;
-    m_thread = nullptr;
+    if (m_closeRequested) {
+        QDialog::reject();
+        return;
+    }
 
     if (resultCode == 0) {
         m_progressBar->setValue(100);
@@ -324,6 +351,18 @@ void ExtractDialog::setDriveOperationRunning(bool running)
     m_btnPair->setEnabled(!running);
 }
 
+void ExtractDialog::startDriveWorker(const QString &status)
+{
+    setDriveOperationRunning(true);
+    m_lblStatus->setText(status);
+
+    m_driveWorker = new Ps3DriveWorker();
+    connect(m_driveWorker, &Ps3DriveWorker::finished,
+            this, &ExtractDialog::slotDriveOperationFinished, Qt::QueuedConnection);
+
+    startWorkerThread(m_driveWorker);
+}
+
 void ExtractDialog::slotAuthenticateDrive()
 {
     QString device = m_editDevicePath->text().trimmed();
@@ -333,21 +372,7 @@ void ExtractDialog::slotAuthenticateDrive()
         return;
     }
 
-    setDriveOperationRunning(true);
-    m_lblStatus->setText(tr("Authenticating..."));
-
-    m_driveWorker = new Ps3DriveWorker();
-    m_driveThread = new QThread();
-
-    m_driveWorker->moveToThread(m_driveThread);
-
-    connect(m_driveWorker, &Ps3DriveWorker::finished,
-            this, &ExtractDialog::slotDriveOperationFinished, Qt::QueuedConnection);
-    connect(m_driveThread, &QThread::finished, m_driveWorker, &QObject::deleteLater);
-    connect(m_driveThread, &QThread::finished, m_driveThread, &QObject::deleteLater);
-
-    m_driveThread->start();
-
+    startDriveWorker(tr("Authenticating..."));
     QMetaObject::invokeMethod(m_driveWorker, "authenticate",
                               Qt::QueuedConnection,
                               Q_ARG(QString, device));
@@ -373,21 +398,7 @@ void ExtractDialog::slotPairDrive()
     if (reply != QMessageBox::Yes)
         return;
 
-    setDriveOperationRunning(true);
-    m_lblStatus->setText(tr("Pairing drive..."));
-
-    m_driveWorker = new Ps3DriveWorker();
-    m_driveThread = new QThread();
-
-    m_driveWorker->moveToThread(m_driveThread);
-
-    connect(m_driveWorker, &Ps3DriveWorker::finished,
-            this, &ExtractDialog::slotDriveOperationFinished, Qt::QueuedConnection);
-    connect(m_driveThread, &QThread::finished, m_driveWorker, &QObject::deleteLater);
-    connect(m_driveThread, &QThread::finished, m_driveThread, &QObject::deleteLater);
-
-    m_driveThread->start();
-
+    startDriveWorker(tr("Pairing drive..."));
     QMetaObject::invokeMethod(m_driveWorker, "pair",
                               Qt::QueuedConnection,
                               Q_ARG(QString, device));
@@ -395,10 +406,8 @@ void ExtractDialog::slotPairDrive()
 
 void ExtractDialog::slotDriveOperationFinished(int resultCode, const QString &message)
 {
+    endWorkerThread();
     setDriveOperationRunning(false);
-
-    m_driveWorker = nullptr;
-    m_driveThread = nullptr;
 
     if (resultCode == 0) {
         m_lblStatus->setText(message);

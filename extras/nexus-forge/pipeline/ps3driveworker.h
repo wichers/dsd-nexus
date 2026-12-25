@@ -38,6 +38,12 @@ public slots:
 
     /** @brief Pair the PS3 drive with default pairing data */
     void pair(const QString &devicePath);
+
+private:
+    int doAuthenticate(const QString &devicePath, QString &message);
+    int doPair(const QString &devicePath, QString &message);
+    void runOperation(int (Ps3DriveWorker::*operation)(const QString &, QString &),
+                      const QString &devicePath);
 };
 
 #endif // PS3DRIVEWORKER_H
