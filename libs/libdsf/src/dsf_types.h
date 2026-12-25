@@ -60,12 +60,6 @@ extern "C" {
 /** Maximum string size for internal buffers */
 #define DSF_MAX_STR_SIZE 4096
 
-/** Maximum DSF data size */
-#define DSF_MAX_DATA_SIZE (INT64_MAX - 100000)
-
-/** Maximum reasonable chunk size (10 GB - prevents obvious malicious values) */
-#define DSF_MAX_REASONABLE_CHUNK_SIZE ((uint64_t)10 * 1024 * 1024 * 1024)
-
 /** Maximum reasonable metadata size (100 MB) */
 #define DSF_MAX_REASONABLE_METADATA_SIZE ((uint64_t)100 * 1024 * 1024)
 
@@ -80,15 +74,6 @@ extern "C" {
 
 /** Data chunk header size (12 bytes) */
 #define DSF_DATA_CHUNK_HEADER_SIZE 12
-
-/**
- * @brief Validate DSF chunk ID
- */
-static inline int dsf_is_valid_chunk_id(uint32_t chunk_id) {
-    return (chunk_id == DSF_DSD_CHUNK_ID ||
-            chunk_id == DSF_FMT_CHUNK_ID ||
-            chunk_id == DSF_DATA_CHUNK_ID);
-}
 
 #ifdef __cplusplus
 }

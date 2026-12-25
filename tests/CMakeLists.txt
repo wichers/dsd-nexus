@@ -88,6 +88,7 @@ add_unit_test(test_dsdiff_write)
 add_unit_test(test_dsdiff_malformed)
 add_unit_test(test_dst_write)
 add_unit_test(test_dsf_file)
+add_unit_test(test_dsf_errors)
 add_unit_test(test_sacd_vfs)
 add_unit_test(test_sacd_vfs_id3)
 
