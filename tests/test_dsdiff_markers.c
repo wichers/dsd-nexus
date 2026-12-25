@@ -191,6 +191,9 @@ static void test_marker_list_get(void **state)
     marker_in.time.minutes = 23;
     marker_in.time.seconds = 45;
     marker_in.time.samples = 5000;
+    marker_in.offset = -12;
+    marker_in.mark_channel = (dsdiff_mark_channel_t)3;
+    marker_in.track_flags = DSDIFF_TRACK_FLAG_TMF1_MUTE;
     marker_in.marker_text = (char *)test_text;
 
     ret = dsdiff_marker_list_add(&list, &marker_in, DSDIFF_SAMPLE_FREQ_128FS);
@@ -210,10 +213,12 @@ static void test_marker_list_get(void **state)
     assert_non_null(marker_out.marker_text);
     assert_string_equal(marker_out.marker_text, test_text);
 
-    /* Free the duplicated text */
-    if (marker_out.marker_text) {
-        sa_free(marker_out.marker_text);
-    }
+    assert_int_equal(marker_out.text_length, strlen(test_text));
+    assert_int_equal(marker_out.offset, -12);
+    assert_int_equal(marker_out.mark_channel, 3);
+    assert_int_equal(marker_out.track_flags, DSDIFF_TRACK_FLAG_TMF1_MUTE);
+
+    sa_free(marker_out.marker_text);
 
     dsdiff_marker_list_free(&list);
 }

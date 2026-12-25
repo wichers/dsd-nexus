@@ -82,64 +82,21 @@ int dsf_io_open_modify(dsf_io_t *io, const char *filename) {
 }
 
 int dsf_io_close(dsf_io_t *io) {
-    uint64_t current_pos;
-    int ret;
+    int ret = DSF_SUCCESS;
 
     if (!io) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    /* Special handling for WRITE and MODIFY modes - truncate file to current position */
-    if (io->mode == DSF_FILE_MODE_WRITE || io->mode == DSF_FILE_MODE_MODIFY) {
-        if (io->file) {
-            /* Get current file position before closing */
-            int64_t pos = sa_ftell64(io->file);
-            if (pos < 0) {
-                fclose(io->file);
-                return DSF_ERROR_GENERIC;
-            }
-            current_pos = (uint64_t)pos;
-
-            ret = sa_chsize(sa_fileno(io->file), (int64_t)current_pos);
-            if (ret != 0) {
-                fclose(io->file);
-                return DSF_ERROR_GENERIC;
-            }
-
-            /* Close the file */
-            fclose(io->file);
-            io->file = NULL;
+    if (io->file) {
+        /* Buffered data can still fail to reach the disk here */
+        if (fclose(io->file) != 0 && io->mode != DSF_FILE_MODE_READ) {
+            ret = DSF_ERROR_WRITE;
         }
-    } else {
-        /* For READ mode, just close normally */
-        if (io->file) {
-            fclose(io->file);
-        }
+        io->file = NULL;
     }
 
-    return DSF_SUCCESS;
-}
-
-int dsf_io_remove_file(dsf_io_t *io) {
-    char filename[DSF_MAX_STR_SIZE];
-    int ret;
-
-    if (!io) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    sa_strlcpy(filename, io->filename, sizeof(filename));
-
-    ret = dsf_io_close(io);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    if (sa_unlink(filename) != 0) {
-        return DSF_ERROR_GENERIC;
-    }
-
-    return DSF_SUCCESS;
+    return ret;
 }
 
 int dsf_io_get_filename(dsf_io_t *io, char *filename, size_t buffer_size) {
@@ -151,39 +108,9 @@ int dsf_io_get_filename(dsf_io_t *io, char *filename, size_t buffer_size) {
     return DSF_SUCCESS;
 }
 
-int dsf_io_is_file_open(dsf_io_t *io, int *is_open) {
-    if (!io || !is_open) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    *is_open = (io->file != NULL) ? 1 : 0;
-    return DSF_SUCCESS;
-}
-
 /* =============================================================================
  * Position Operations
  * ===========================================================================*/
-
-int dsf_io_seek(dsf_io_t *io, int64_t offset, dsf_seek_dir_t origin,
-                   uint64_t *new_pos) {
-    if (!io || !io->file) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    if (sa_fseek64(io->file, offset, origin) != 0) {
-        return DSF_ERROR_GENERIC;
-    }
-
-    if (new_pos) {
-        int64_t pos = sa_ftell64(io->file);
-        if (pos < 0) {
-            return DSF_ERROR_GENERIC;
-        }
-        *new_pos = (uint64_t)pos;
-    }
-
-    return DSF_SUCCESS;
-}
 
 int dsf_io_get_position(dsf_io_t *io, uint64_t *position) {
     if (!io || !io->file || !position) {
@@ -209,6 +136,30 @@ int dsf_io_set_position(dsf_io_t *io, uint64_t position) {
     return DSF_SUCCESS;
 }
 
+int dsf_io_truncate(dsf_io_t *io) {
+    uint64_t position;
+    int ret;
+
+    ret = dsf_io_get_position(io, &position);
+    if (ret != DSF_SUCCESS) {
+        return ret;
+    }
+
+    if (fflush(io->file) != 0 || sa_chsize(sa_fileno(io->file), (int64_t)position) != 0) {
+        return DSF_ERROR_WRITE;
+    }
+
+    return DSF_SUCCESS;
+}
+
+int dsf_io_flush(dsf_io_t *io) {
+    if (!io || !io->file) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+
+    return fflush(io->file) == 0 ? DSF_SUCCESS : DSF_ERROR_WRITE;
+}
+
 int dsf_io_get_file_size(dsf_io_t *io, uint64_t *size) {
     if (!io || !io->file || !size) {
         return DSF_ERROR_INVALID_PARAMETER;
@@ -223,134 +174,9 @@ int dsf_io_get_file_size(dsf_io_t *io, uint64_t *size) {
     return DSF_SUCCESS;
 }
 
-int dsf_io_claim_extra_size(dsf_io_t *io, uint64_t extra_bytes) {
-    uint64_t current_size;
-    int64_t position;
-    int ret;
-
-    if (!io || !io->file) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    struct sa_stat_s st;
-    if (sa_fstat(sa_fileno(io->file), &st) != 0) {
-        return DSF_ERROR_GENERIC;
-    }
-    current_size = (uint64_t)st.st_size;
-
-    position = sa_ftell64(io->file);
-    if (position < 0) {
-        return DSF_ERROR_GENERIC;
-    }
-
-    ret = sa_chsize(sa_fileno(io->file), (int64_t)(current_size + extra_bytes));
-    if (ret != 0) {
-        return DSF_ERROR_GENERIC;
-    }
-
-    if (sa_fseek64(io->file, position, SEEK_SET) != 0) {
-        return DSF_ERROR_GENERIC;
-    }
-    return DSF_SUCCESS;
-}
-
-/* =============================================================================
- * Chunk ID Operations
- * ===========================================================================*/
-
-int dsf_io_read_chunk_id(dsf_io_t *io, uint32_t *chunk_id) {
-    uint32_t id;
-    int ret;
-
-    if (!io || !chunk_id) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    ret = dsf_io_read_uint32_le(io, &id);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    *chunk_id = id;
-    return DSF_SUCCESS;
-}
-
-int dsf_io_write_chunk_id(dsf_io_t *io, uint32_t chunk_id) {
-    if (!io) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    return dsf_io_write_uint32_le(io, chunk_id);
-}
-
 /* =============================================================================
  * Integer I/O Operations
  * ===========================================================================*/
-
-int dsf_io_read_uint8(dsf_io_t *io, uint8_t *data) {
-    size_t bytes_read;
-
-    if (!io || !io->file || !data) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    bytes_read = fread(data, 1, 1, io->file);
-    if (bytes_read != 1) {
-        return DSF_ERROR_READ;
-    }
-
-    return DSF_SUCCESS;
-}
-
-int dsf_io_write_uint8(dsf_io_t *io, uint8_t data) {
-    size_t bytes_written;
-
-    if (!io || !io->file) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    bytes_written = fwrite(&data, 1, 1, io->file);
-    if (bytes_written != 1) {
-        return DSF_ERROR_WRITE;
-    }
-
-    return DSF_SUCCESS;
-}
-
-int dsf_io_read_uint16_le(dsf_io_t *io, uint16_t *data) {
-    uint16_t value;
-    size_t bytes_read;
-
-    if (!io || !io->file || !data) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    bytes_read = fread(&value, 1, 2, io->file);
-    if (bytes_read != 2) {
-        return DSF_ERROR_READ;
-    }
-
-    *data = sa_le2ne16(value);
-    return DSF_SUCCESS;
-    
-}
-int dsf_io_write_uint16_le(dsf_io_t *io, uint16_t data) {
-    uint16_t value;
-    size_t bytes_written;
-
-    if (!io || !io->file) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    value = sa_le2ne16(data);
-
-    bytes_written = fwrite(&value, 1, 2, io->file);
-    if (bytes_written != 2) {
-        return DSF_ERROR_WRITE;
-    }
-
-    return DSF_SUCCESS;
-}
 
 int dsf_io_read_uint32_le(dsf_io_t *io, uint32_t *data) {
     uint32_t value;
@@ -385,41 +211,6 @@ int dsf_io_write_uint32_le(dsf_io_t *io, uint32_t data) {
     }
 
     return DSF_SUCCESS;
-}
-
-int dsf_io_read_int32_le(dsf_io_t *io, int32_t *data) {
-    int32_t value;
-    size_t bytes_read;
-
-    if (!io || !io->file || !data) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    bytes_read = fread(&value, 1, 4, io->file);
-    if (bytes_read != 4) {
-        return DSF_ERROR_READ;
-    }
-
-    *data = (int32_t)sa_le2ne32(value);
-    return DSF_SUCCESS;
-}
-
-int dsf_io_write_int32_le(dsf_io_t *io, int32_t data) {
-  int32_t value;
-  size_t bytes_written;
-
-  if (!io || !io->file) {
-    return DSF_ERROR_INVALID_PARAMETER;
-  }
-
-  value = (int32_t) sa_le2ne32(data);
-
-  bytes_written = fwrite(&value, 1, 4, io->file);
-  if (bytes_written != 4) {
-    return DSF_ERROR_WRITE;
-  }
-
-  return DSF_SUCCESS;
 }
 
 int dsf_io_read_uint64_le(dsf_io_t *io, uint64_t *data) {
@@ -461,36 +252,18 @@ int dsf_io_write_uint64_le(dsf_io_t *io, uint64_t data) {
  * Raw Byte Operations
  * ===========================================================================*/
 
-int dsf_io_read_bytes(dsf_io_t *io, uint8_t *buffer, size_t num_bytes,
-                          size_t *bytes_read) {
-    size_t read;
-
+int dsf_io_read_bytes(dsf_io_t *io, uint8_t *buffer, size_t num_bytes) {
     if (!io || !io->file || !buffer) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    read = fread(buffer, 1, num_bytes, io->file);
-    if (read != num_bytes) {
-        return DSF_ERROR_READ;
-    }
-    *bytes_read = read;
-
-    return DSF_SUCCESS;
+    return fread(buffer, 1, num_bytes, io->file) == num_bytes ? DSF_SUCCESS : DSF_ERROR_READ;
 }
 
-int dsf_io_write_bytes(dsf_io_t *io, const uint8_t *buffer,
-                           size_t num_bytes, size_t *bytes_written) {
-    size_t written;
-
+int dsf_io_write_bytes(dsf_io_t *io, const uint8_t *buffer, size_t num_bytes) {
     if (!io || !io->file || !buffer) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    written = fwrite(buffer, 1, num_bytes, io->file);
-    if (written != num_bytes) {
-        return DSF_ERROR_WRITE;
-    }
-    *bytes_written = written;
-
-    return DSF_SUCCESS;
+    return fwrite(buffer, 1, num_bytes, io->file) == num_bytes ? DSF_SUCCESS : DSF_ERROR_WRITE;
 }

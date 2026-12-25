@@ -118,30 +118,37 @@ int dsdiff_marker_list_remove(dsdiff_marker_list_t *list, uint32_t index) {
     return DSDIFF_ERROR_INVALID_ARG;
 }
 
+/* The text decides its own length, whatever source->text_length says */
+static int dsdiff_marker_copy(dsdiff_marker_t *target, const dsdiff_marker_t *source) {
+    *target = *source;
+    target->marker_text = NULL;
+    target->text_length = 0;
+
+    if (source->marker_text) {
+        target->marker_text = sa_strdup(source->marker_text);
+        if (!target->marker_text) {
+            return DSDIFF_ERROR_OUT_OF_MEMORY;
+        }
+        target->text_length = (uint32_t)strlen(source->marker_text);
+    }
+
+    return DSDIFF_SUCCESS;
+}
+
 int dsdiff_marker_list_get(const dsdiff_marker_list_t *list, uint32_t index,
                             dsdiff_marker_t *marker, uint32_t *sample_rate) {
     dsdiff_marker_entry_t *entry;
     uint32_t i = 0;
 
-    if (!list || !marker || index > list->count - 1) {
+    if (!list || !marker || index >= list->count) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
     list_for_each_entry(entry, &(list->list_head), list) {
         if (i == index) {
-            marker->mark_type = entry->marker.mark_type;
-            marker->time.hours = entry->marker.time.hours;
-            marker->time.minutes = entry->marker.time.minutes;
-            marker->time.seconds = entry->marker.time.seconds;
-            marker->time.samples = entry->marker.time.samples;
-
-            if (entry->marker.marker_text) {
-                marker->marker_text = sa_strdup(entry->marker.marker_text);
-                if (marker->marker_text == 0) {
-                    return DSDIFF_ERROR_OUT_OF_MEMORY;
-                }
-            } else {
-                marker->marker_text = NULL;
+            int ret = dsdiff_marker_copy(marker, &entry->marker);
+            if (ret != DSDIFF_SUCCESS) {
+                return ret;
             }
 
             if (sample_rate) {
@@ -373,20 +380,9 @@ dsdiff_marker_entry_t *dsdiff_marker_entry_create(const dsdiff_marker_t *marker,
 
     INIT_LIST_HEAD(&entry->list);
 
-    entry->marker.mark_type = marker->mark_type;
-    entry->marker.time.hours = marker->time.hours;
-    entry->marker.time.minutes = marker->time.minutes;
-    entry->marker.time.seconds = marker->time.seconds;
-    entry->marker.time.samples = marker->time.samples;
-
-    if (marker->marker_text) {
-        entry->marker.marker_text = sa_strdup(marker->marker_text);
-        if (entry->marker.marker_text == 0) {
-            sa_free(entry);
-            return NULL;
-        }
-    } else {
-        entry->marker.marker_text = NULL;
+    if (dsdiff_marker_copy(&entry->marker, marker) != DSDIFF_SUCCESS) {
+        sa_free(entry);
+        return NULL;
     }
 
     entry->sample_rate = sample_rate;
@@ -404,32 +400,4 @@ void dsdiff_marker_entry_free(dsdiff_marker_entry_t *entry) {
     }
 
     sa_free(entry);
-}
-
-/* =============================================================================
- * Standalone Marker Creation/Destruction
- * ===========================================================================*/
-
-dsdiff_marker_t *dsdiff_marker_create(void) {
-    dsdiff_marker_t *marker;
-
-    marker = (dsdiff_marker_t *)sa_malloc(sizeof(dsdiff_marker_t));
-    if (!marker) {
-        return NULL;
-    }
-    memset(marker, 0, sizeof(dsdiff_marker_t));
-
-    return marker;
-}
-
-void dsdiff_marker_free(dsdiff_marker_t *marker) {
-    if (!marker) {
-        return;
-    }
-
-    if (marker->marker_text) {
-        sa_free(marker->marker_text);
-    }
-
-    sa_free(marker);
 }

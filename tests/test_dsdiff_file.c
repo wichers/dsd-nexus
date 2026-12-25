@@ -3,7 +3,6 @@
  * Copyright (c) 2026 Alexander Wichers
  *
  * @brief Unit tests for DSDIFF file operations using CMocka
- * Converted from: DSDIFF14Test.cpp
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -34,6 +33,11 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/resource.h>
+#endif
+
 /* =============================================================================
  * Setup and Teardown
  * ===========================================================================*/
@@ -59,6 +63,12 @@ static int group_teardown(void **state)
     remove("test_metadata.dff");
     remove("test_stereo.dff");
     remove("test_mc5.dff");
+    remove("test_text.dff");
+    remove("test_id3.dff");
+    remove("test_junk.dff");
+    remove("test_reuse.dff");
+    remove("test_busy.dff");
+    remove("test_full.dff");
     return 0;
 }
 
@@ -214,10 +224,10 @@ static void test_marker_write_and_read(void **state)
     marker_in.time.minutes = 2;
     marker_in.time.seconds = 3;
     marker_in.time.samples = 4;
-    marker_in.offset = 5;
-    marker_in.mark_channel = DSDIFF_MARK_CHANNEL_ALL;
+    marker_in.offset = -5;
+    marker_in.mark_channel = (dsdiff_mark_channel_t)2;
     marker_in.mark_type = DSDIFF_MARK_TRACK_START;
-    marker_in.track_flags = DSDIFF_TRACK_FLAG_NONE;
+    marker_in.track_flags = DSDIFF_TRACK_FLAG_TMF2_MUTE;
     marker_in.text_length = (uint32_t) strlen(marker_text);
     marker_in.marker_text = marker_text;
 
@@ -248,9 +258,15 @@ static void test_marker_write_and_read(void **state)
     assert_int_equal(marker_out.time.samples, 4);
     assert_int_equal(marker_out.mark_type, DSDIFF_MARK_TRACK_START);
 
-    if (marker_out.marker_text) {
-        sa_free(marker_out.marker_text);
-    }
+    assert_int_equal(marker_out.offset, -5);
+    assert_int_equal(marker_out.mark_channel, 2);
+    assert_int_equal(marker_out.track_flags, DSDIFF_TRACK_FLAG_TMF2_MUTE);
+    assert_int_equal(marker_out.text_length, strlen(marker_text));
+    assert_string_equal(marker_out.marker_text, marker_text);
+    sa_free(marker_out.marker_text);
+
+    assert_int_equal(dsdiff_get_dsd_marker(file, 1, &marker_out), DSDIFF_ERROR_NO_MARKER);
+    assert_int_equal(dsdiff_get_dsd_marker(file, -1, &marker_out), DSDIFF_ERROR_NO_MARKER);
 
     dsdiff_close(file);
 }
@@ -335,6 +351,26 @@ static void test_marker_all_types(void **state)
     ret = dsdiff_get_dsd_marker_count(file, &nr_markers);
     assert_int_equal(ret, DSDIFF_SUCCESS);
     assert_int_equal(nr_markers, 5);
+
+    static const struct {
+        dsdiff_mark_type_t type;
+        dsdiff_track_flags_t flags;
+        const char *text;
+    } expected[5] = {
+        { DSDIFF_MARK_TRACK_START, DSDIFF_TRACK_FLAG_NONE, "noflags" },
+        { DSDIFF_MARK_TRACK_STOP, DSDIFF_TRACK_FLAG_TMF4_MUTE, "MUTE4" },
+        { DSDIFF_MARK_PROGRAM_START, DSDIFF_TRACK_FLAG_TMF1_MUTE, "Mute1" },
+        { DSDIFF_MARK_INDEX, DSDIFF_TRACK_FLAG_TMF2_MUTE, "Mute2" },
+        { DSDIFF_MARK_INDEX, DSDIFF_TRACK_FLAG_TMF3_MUTE, "Mute3" },
+    };
+    for (int i = 0; i < 5; i++) {
+        ret = dsdiff_get_dsd_marker(file, i, &marker);
+        assert_int_equal(ret, DSDIFF_SUCCESS);
+        assert_int_equal(marker.mark_type, expected[i].type);
+        assert_int_equal(marker.track_flags, expected[i].flags);
+        assert_string_equal(marker.marker_text, expected[i].text);
+        sa_free(marker.marker_text);
+    }
 
     dsdiff_close(file);
 }
@@ -469,6 +505,10 @@ static void test_comment_write_and_read(void **state)
     assert_int_equal(comment_out.year, 2025);
     assert_int_equal(comment_out.month, 1);
     assert_int_equal(comment_out.day, 15);
+    assert_int_equal(comment_out.hour, 10);
+    assert_int_equal(comment_out.minute, 30);
+    assert_int_equal(comment_out.text_length, strlen(comment_text));
+    assert_string_equal(comment_out.text, comment_text);
 
     dsdiff_close(file);
 }
@@ -628,6 +668,198 @@ static void test_channel_multichannel(void **state)
 }
 
 /* =============================================================================
+ * Test: Binary and Text Metadata Limits
+ * ===========================================================================*/
+
+static void test_text_getters_respect_the_buffer(void **state)
+{
+    (void)state;
+    dsdiff_t *file = NULL;
+    char text[8];
+    uint32_t length;
+    int size;
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "test_text.dff", DSDIFF_AUDIO_DSD, 1, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+
+    length = sizeof(text);
+    assert_int_equal(dsdiff_get_disc_title(file, &length, text), DSDIFF_ERROR_NO_TITLE);
+    assert_int_equal(dsdiff_set_disc_title(file, "replaced"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_set_disc_title(file, "A long title"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_has_disc_title(file, &size), DSDIFF_SUCCESS);
+    assert_int_equal(size, sizeof("A long title"));
+
+    memset(text, 'x', sizeof(text));
+    length = 7;
+    assert_int_equal(dsdiff_get_disc_title(file, &length, text), DSDIFF_SUCCESS);
+    assert_string_equal(text, "A long");
+    assert_int_equal(length, 7);
+    assert_int_equal(text[7], 'x');
+
+    length = 0;
+    assert_int_equal(dsdiff_get_disc_title(file, &length, text), DSDIFF_ERROR_BUFFER_TOO_SMALL);
+    dsdiff_close(file);
+}
+
+static void test_id3_and_manufacturer(void **state)
+{
+    (void)state;
+    static const uint8_t album[] = "ID3 album", first[] = "ID3 one", third[] = "ID3 three";
+    dsdiff_manufacturer_t manf_in = { .man_id = "ABCD", .data_size = 5, .data = (uint8_t *)"12345" };
+    dsdiff_manufacturer_t manf_out;
+    dsdiff_t *file = NULL;
+    uint8_t *tag;
+    uint32_t size, count;
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "test_id3.dff", DSDIFF_AUDIO_DSD, 1, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_id3_tag(file, &tag, &size), DSDIFF_SUCCESS);
+    assert_null(tag);
+    assert_int_equal(size, 0);
+
+    assert_int_equal(dsdiff_set_id3_tag(file, first, sizeof(first)), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_set_id3_tag(file, album, sizeof(album)), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_set_track_id3_tag(file, UINT32_MAX, first, sizeof(first)),
+                     DSDIFF_ERROR_TRACK_INDEX_INVALID);
+    assert_int_equal(dsdiff_set_track_id3_tag(file, 1, third, sizeof(third)), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_track_id3_tag(file, 0, &tag, &size), DSDIFF_ERROR_NO_TRACK_ID3);
+    assert_int_equal(dsdiff_set_track_id3_tag(file, 0, first, sizeof(first)), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_set_manufacturer(file, &manf_in), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_id3.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_id3_tag(file, &tag, &size), DSDIFF_SUCCESS);
+    assert_int_equal(size, sizeof(album));
+    assert_memory_equal(tag, album, size);
+    assert_int_equal(dsdiff_get_track_id3_count(file, &count), DSDIFF_SUCCESS);
+    assert_int_equal(count, 2);
+    assert_int_equal(dsdiff_get_track_id3_tag(file, 1, &tag, &size), DSDIFF_SUCCESS);
+    assert_int_equal(size, sizeof(third));
+    assert_memory_equal(tag, third, size);
+    sa_free(tag);
+    assert_int_equal(dsdiff_get_manufacturer(file, &manf_out), DSDIFF_SUCCESS);
+    assert_memory_equal(manf_out.man_id, "ABCD", 4);
+    assert_int_equal(manf_out.data_size, 5);
+    assert_memory_equal(manf_out.data, "12345", 5);
+    dsdiff_close(file);
+}
+
+/* =============================================================================
+ * Test: Handle Lifecycle After Failures
+ * ===========================================================================*/
+
+static void test_failed_open_keeps_the_handle(void **state)
+{
+    (void)state;
+    dsdiff_t *file = NULL;
+    dsdiff_file_mode_t mode;
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_not_equal(dsdiff_open(file, "does-not-exist.dff"), DSDIFF_SUCCESS);
+    assert_int_not_equal(dsdiff_modify(file, "does-not-exist.dff"), DSDIFF_SUCCESS);
+
+    FILE *f = fopen("test_junk.dff", "wb");
+    assert_non_null(f);
+    fputs("This is not a DSDIFF file", f);
+    fclose(f);
+    assert_int_equal(dsdiff_open(file, "test_junk.dff"), DSDIFF_ERROR_INVALID_FILE);
+    assert_int_equal(dsdiff_get_open_mode(file, &mode), DSDIFF_SUCCESS);
+    assert_int_equal(mode, DSDIFF_FILE_MODE_CLOSED);
+
+    /* The same handle still works */
+    assert_int_equal(dsdiff_create(file, "test_reuse.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+}
+
+static void test_failed_create_keeps_the_handle(void **state)
+{
+    (void)state;
+    dsdiff_t *file = NULL;
+    dsdiff_file_mode_t mode;
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_not_equal(dsdiff_create(file, "no-such-dir/x.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                       DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "x.dff", DSDIFF_AUDIO_UNKNOWN, 2, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_ERROR_INVALID_ARG);
+    assert_int_equal(dsdiff_create(file, "x.dff", DSDIFF_AUDIO_DSD, 0, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_ERROR_INVALID_CHANNELS);
+    assert_int_equal(dsdiff_create(file, "x.dff", DSDIFF_AUDIO_DSD, 2, 1, 0),
+                     DSDIFF_ERROR_INVALID_ARG);
+    assert_int_equal(dsdiff_get_open_mode(file, &mode), DSDIFF_SUCCESS);
+    assert_int_equal(mode, DSDIFF_FILE_MODE_CLOSED);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_ERROR_NOT_OPEN);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+}
+
+static void test_open_handle_refuses_another_file(void **state)
+{
+    (void)state;
+    dsdiff_t *file = NULL;
+    uint64_t size;
+    uint32_t written;
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "test_busy.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "x.dff", DSDIFF_AUDIO_DST, 6, 1,
+                                   DSDIFF_SAMPLE_FREQ_128FS), DSDIFF_ERROR_ALREADY_OPEN);
+    assert_int_equal(dsdiff_open(file, "test_busy.dff"), DSDIFF_ERROR_ALREADY_OPEN);
+    assert_int_equal(dsdiff_modify(file, "test_busy.dff"), DSDIFF_ERROR_ALREADY_OPEN);
+
+    assert_int_equal(dsdiff_write_dsd_data(file, (const uint8_t *)"abcd", 4, &written), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_busy.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_dsd_data_size(file, &size), DSDIFF_SUCCESS);
+    assert_int_equal(size, 4);
+    dsdiff_close(file);
+}
+
+#ifndef _WIN32
+static void test_disk_full_is_reported(void **state)
+{
+    (void)state;
+    dsdiff_t *file = NULL;
+    static uint8_t data[4096];
+    uint32_t written;
+    int ret = DSDIFF_SUCCESS;
+    struct rlimit old_limit, limit;
+    void (*old_handler)(int) = signal(SIGXFSZ, SIG_IGN);
+
+    assert_int_equal(getrlimit(RLIMIT_FSIZE, &old_limit), 0);
+    limit = old_limit;
+    limit.rlim_cur = 10000;
+    assert_int_equal(setrlimit(RLIMIT_FSIZE, &limit), 0);
+
+    int created = dsdiff_new(&file) == DSDIFF_SUCCESS &&
+                  dsdiff_create(file, "test_full.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                DSDIFF_SAMPLE_FREQ_64FS) == DSDIFF_SUCCESS;
+    for (int i = 0; i < 3 && ret == DSDIFF_SUCCESS; i++) {
+        ret = dsdiff_write_dsd_data(file, data, sizeof(data), &written);
+    }
+    if (ret == DSDIFF_SUCCESS) {
+        ret = dsdiff_finalize(file);
+    }
+    dsdiff_close(file);
+
+    setrlimit(RLIMIT_FSIZE, &old_limit);
+    signal(SIGXFSZ, old_handler);
+
+    assert_true(created);
+    assert_int_equal(ret, DSDIFF_ERROR_WRITE_FAILED);
+}
+#endif
+
+/* =============================================================================
  * Main Test Runner
  * ===========================================================================*/
 
@@ -659,6 +891,20 @@ int main(void)
         cmocka_unit_test(test_channel_multichannel),
     };
 
+    const struct CMUnitTest limit_tests[] = {
+        cmocka_unit_test(test_text_getters_respect_the_buffer),
+        cmocka_unit_test(test_id3_and_manufacturer),
+    };
+
+    const struct CMUnitTest lifecycle_tests[] = {
+        cmocka_unit_test(test_failed_open_keeps_the_handle),
+        cmocka_unit_test(test_failed_create_keeps_the_handle),
+        cmocka_unit_test(test_open_handle_refuses_another_file),
+#ifndef _WIN32
+        cmocka_unit_test(test_disk_full_is_reported),
+#endif
+    };
+
     int failed = 0;
 
     failed += cmocka_run_group_tests_name("File Creation Tests",
@@ -670,7 +916,11 @@ int main(void)
     failed += cmocka_run_group_tests_name("Metadata Tests",
                                           metadata_tests, NULL, NULL);
     failed += cmocka_run_group_tests_name("Channel Tests",
-                                          channel_tests, NULL, group_teardown);
+                                          channel_tests, NULL, NULL);
+    failed += cmocka_run_group_tests_name("Metadata Limit Tests",
+                                          limit_tests, NULL, NULL);
+    failed += cmocka_run_group_tests_name("Lifecycle Tests",
+                                          lifecycle_tests, NULL, group_teardown);
 
     return failed;
 }
