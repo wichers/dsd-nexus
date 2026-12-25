@@ -38,6 +38,10 @@
 /** Text channel to use for metadata (1 = primary language) */
 #define SACD_TEXT_CHANNEL               1
 
+/** Entries in libsacd's genre tables */
+#define SACD_GENRE_GENERAL_COUNT        30
+#define SACD_GENRE_JAPANESE_COUNT       25
+
 /*============================================================================
  * SACD Source Context
  *============================================================================*/
@@ -85,9 +89,9 @@ static channel_t map_channel_type(dsdpipe_channel_type_t type)
  */
 static const char *get_genre_string(uint8_t genre_table, uint16_t genre_index)
 {
-    if (genre_table == CATEGORY_GENERAL && genre_index < 256) {
+    if (genre_table == CATEGORY_GENERAL && genre_index < SACD_GENRE_GENERAL_COUNT) {
         return album_genre_general[genre_index];
-    } else if (genre_table == CATEGORY_JAPANESE && genre_index < 256) {
+    } else if (genre_table == CATEGORY_JAPANESE && genre_index < SACD_GENRE_JAPANESE_COUNT) {
         return album_genre_japanese[genre_index];
     }
     return NULL;
