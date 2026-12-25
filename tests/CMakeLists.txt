@@ -89,6 +89,14 @@ add_unit_test(test_dst_write)
 add_unit_test(test_dsf_file)
 add_unit_test(test_sacd_vfs)
 add_unit_test(test_sacd_vfs_id3)
+add_unit_test(test_dsdpcm)
+
+# oneTBB checks its stack with the address of a local variable, which ASan can
+# move to the heap
+if(ENABLE_ASAN)
+    set_tests_properties(test_dsdpcm PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
+endif()
 
 add_test_tool(verify_vfs_dsd)
 add_test_tool(test_dst_reader)
