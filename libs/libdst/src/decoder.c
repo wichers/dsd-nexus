@@ -31,6 +31,8 @@
 
 #include <libdst/decoder.h>
 
+#include "frame_header.h"
+
 #include <libsautil/attributes.h>
 #include <libsautil/get_bits.h>
 #include <libsautil/mem_internal.h>
@@ -51,14 +53,8 @@
  * Constants
  *============================================================================*/
 
-#define DST_MAX_CHANNELS 6
-#define DST_MAX_ELEMENTS (2 * DST_MAX_CHANNELS)
-
 #define DSD_FS44(sample_rate) (sample_rate / 44100)
 #define DST_SAMPLES_PER_FRAME(sample_rate) (588 * DSD_FS44(sample_rate))
-
-/* Extra bytes the bit reader may load beyond the end of a frame */
-#define DST_INPUT_PADDING 8
 
 /*============================================================================
  * Internal types
@@ -68,22 +64,6 @@ typedef struct dst_arith_coder_s {
     unsigned int a;
     unsigned int c;
 } dst_arith_coder_t;
-
-typedef struct dst_table_s {
-    unsigned int elements;
-    unsigned int length[DST_MAX_ELEMENTS];
-    int coeff[DST_MAX_ELEMENTS][128];
-} dst_table_t;
-
-/** Everything a frame states ahead of its arithmetic coded data */
-typedef struct dst_frame_header_s {
-    unsigned int filter_map[DST_MAX_CHANNELS];  /* Channel to element of filters */
-    unsigned int prob_map[DST_MAX_CHANNELS];    /* Channel to element of probs */
-    unsigned int half_prob[DST_MAX_CHANNELS];
-    dst_table_t filters;
-    dst_table_t probs;
-    int code_position;                          /* First bit of the coded data */
-} dst_frame_header_t;
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -107,191 +87,8 @@ struct dst_decoder_s {
 #endif
 
 /*============================================================================
- * Prediction coefficient tables
- *============================================================================*/
-
-static const int8_t fsets_code_pred_coeff[3][3] = {
-    {  -8 },
-    { -16,  8 },
-    {  -9, -5, 6 },
-};
-
-static const int8_t probs_code_pred_coeff[3][3] = {
-    {  -8 },
-    { -16,  8 },
-    { -24, 24, -8 },
-};
-
-/*============================================================================
  * Internal decoding functions
  *============================================================================*/
-
-static int read_map(GetBitContext *gb, dst_table_t *t, unsigned int map[DST_MAX_CHANNELS], int channels)
-{
-    int ch;
-    t->elements = 1;
-    map[0] = 0;
-    if (!get_bits1(gb)) {
-        for (ch = 1; ch < channels; ch++) {
-            int bits = sa_log2(t->elements) + 1;
-            map[ch] = get_bits(gb, bits);
-            if (map[ch] == t->elements) {
-                t->elements++;
-                if (t->elements >= DST_MAX_ELEMENTS)
-                    return AVERROR_INVALIDDATA;
-            } else if (map[ch] > t->elements) {
-                return AVERROR_INVALIDDATA;
-            }
-        }
-    } else {
-        memset(map, 0, sizeof(*map) * DST_MAX_CHANNELS);
-    }
-    return 0;
-}
-
-/**
- * Read a signed Rice code: a run of zeros ended by a one, `lsb_size` low
- * bits and, unless the value is zero, a sign bit.
- *
- * The run may be longer than the bit cache. Runs whose value cannot be a
- * coefficient difference are rejected.
- */
-static int read_rice(GetBitContext *gb, int lsb_size, int *value)
-{
-    const int max_run = 1024 >> lsb_size;
-    int run = 0;
-    int v, zeros;
-    unsigned int window;
-
-    while (!(window = show_bits(gb, MIN_CACHE_BITS))) {
-        skip_bits(gb, MIN_CACHE_BITS);
-        run += MIN_CACHE_BITS;
-        if (run > max_run)
-            return AVERROR_INVALIDDATA;
-    }
-    zeros = MIN_CACHE_BITS - 1 - sa_log2(window);
-    skip_bits(gb, zeros + 1);
-    run += zeros;
-    if (run > max_run)
-        return AVERROR_INVALIDDATA;
-
-    v = run << lsb_size;
-    if (lsb_size)
-        v |= get_bits(gb, lsb_size);
-    if (v && get_bits1(gb))
-        v = -v;
-    *value = v;
-    return 0;
-}
-
-static void read_uncoded_coeff(GetBitContext *gb, int *dst, unsigned int elements,
-                               int coeff_bits, int is_signed, int offset)
-{
-    unsigned int i;
-
-    for (i = 0; i < elements; i++) {
-        dst[i] = (is_signed ? get_sbits(gb, coeff_bits) : (int)get_bits(gb, coeff_bits)) + offset;
-    }
-}
-
-static int read_table(GetBitContext *gb, dst_table_t *t, const int8_t code_pred_coeff[3][3],
-                      int length_bits, int coeff_bits, int is_signed, int offset)
-{
-    const int min_coeff = is_signed ? -(1 << (coeff_bits - 1)) : offset;
-    const int max_coeff = min_coeff + (1 << coeff_bits) - 1;
-    unsigned int i, j, k;
-
-    for (i = 0; i < t->elements; i++) {
-        t->length[i] = get_bits(gb, length_bits) + 1;
-        if (!get_bits1(gb)) {
-            read_uncoded_coeff(gb, t->coeff[i], t->length[i], coeff_bits, is_signed, offset);
-        } else {
-            unsigned int method = get_bits(gb, 2);
-            int lsb_size;
-
-            if (method == 3 || method + 1 > t->length[i])
-                return AVERROR_INVALIDDATA;
-
-            read_uncoded_coeff(gb, t->coeff[i], method + 1, coeff_bits, is_signed, offset);
-
-            lsb_size = get_bits(gb, 3);
-            for (j = method + 1; j < t->length[i]; j++) {
-                int c, x = 0;
-                for (k = 0; k < method + 1; k++)
-                    x += code_pred_coeff[method][k] * t->coeff[i][j - k - 1];
-                if (read_rice(gb, lsb_size, &c) < 0)
-                    return AVERROR_INVALIDDATA;
-                if (x >= 0)
-                    c -= (x + 4) / 8;
-                else
-                    c += (-x + 3) / 8;
-                if (c < min_coeff || c > max_coeff)
-                    return AVERROR_INVALIDDATA;
-                t->coeff[i][j] = c;
-            }
-        }
-    }
-    return 0;
-}
-
-/**
- * Parse the header of a compressed frame.
- *
- * @param frame  Frame data, readable for DST_INPUT_PADDING bytes past size
- */
-static int read_frame_header(dst_frame_header_t *header, const uint8_t *frame, int size,
-                             int channels)
-{
-    GetBitContext gb;
-    int ch, ret, same_map;
-
-    if ((ret = init_get_bits8(&gb, frame, size)) < 0)
-        return ret;
-    skip_bits1(&gb);
-
-    /* Segmentation (10.4, 10.5, 10.6): one segment shared by all channels */
-
-    if (get_bits(&gb, 3) != 7) {
-        sa_log(NULL, SA_LOG_WARNING, "dst: frames with several segments are not supported\n");
-        return AVERROR_PATCHWELCOME;
-    }
-
-    /* Mapping (10.7, 10.8, 10.9) */
-
-    same_map = get_bits1(&gb);
-
-    if ((ret = read_map(&gb, &header->filters, header->filter_map, channels)) < 0)
-        return ret;
-
-    if (same_map) {
-        header->probs.elements = header->filters.elements;
-        memcpy(header->prob_map, header->filter_map, sizeof(header->prob_map));
-    } else if ((ret = read_map(&gb, &header->probs, header->prob_map, channels)) < 0) {
-        return ret;
-    }
-
-    /* Half Probability (10.10) */
-
-    for (ch = 0; ch < channels; ch++)
-        header->half_prob[ch] = get_bits1(&gb);
-
-    /* Filter Coef Sets (10.12) */
-
-    if ((ret = read_table(&gb, &header->filters, fsets_code_pred_coeff, 7, 9, 1, 0)) < 0)
-        return ret;
-
-    /* Probability Tables (10.13) */
-
-    if ((ret = read_table(&gb, &header->probs, probs_code_pred_coeff, 6, 7, 0, 1)) < 0)
-        return ret;
-
-    /* Encoders drop trailing zeros, even those of the tables: bits past the end read as zero */
-    if (get_bits1(&gb))
-        return AVERROR_INVALIDDATA;
-
-    header->code_position = get_bits_count(&gb);
-    return 0;
-}
 
 static void ac_init(dst_arith_coder_t *ac, GetBitContext *gb)
 {
@@ -444,7 +241,7 @@ int dst_decoder_decode(dst_decoder_t *decoder,
     memcpy(decoder->input, dst_data, frame_size);
     memset(decoder->input + frame_size, 0, DST_INPUT_PADDING);
 
-    if ((ret = read_frame_header(&decoder->header, decoder->input, frame_size, channels)) < 0)
+    if ((ret = dst_frame_header_read(&decoder->header, decoder->input, frame_size, channels)) < 0)
         return ret;
     if ((ret = build_filter(decoder->filter, &header->filters)) < 0)
         return ret;
