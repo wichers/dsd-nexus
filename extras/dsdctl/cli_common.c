@@ -42,8 +42,8 @@
  * ========================================================================== */
 
 static bool g_verbose = false;
-static volatile int g_interrupted = 0;
-static dsdpipe_t *g_cancel_pipe = NULL;
+static volatile sig_atomic_t g_interrupted = 0;
+static dsdpipe_t *volatile g_cancel_pipe = NULL;
 
 /* ==========================================================================
  * Console initialization
@@ -73,10 +73,12 @@ void cli_init_console(void)
 
 static void signal_handler(int sig)
 {
+    dsdpipe_t *pipe = g_cancel_pipe;
+
     (void)sig;
     g_interrupted = 1;
-    if (g_cancel_pipe) {
-        dsdpipe_cancel(g_cancel_pipe);
+    if (pipe) {
+        dsdpipe_cancel(pipe);
     }
 }
 
@@ -246,10 +248,28 @@ const char *cli_track_format_name(dsdpipe_track_format_t format)
  * Input source detection
  * ========================================================================== */
 
+static bool is_device_path(const char *path)
+{
+#ifdef _WIN32
+    if (strncmp(path, "\\\\.\\", 4) == 0) {
+        return true;
+    }
+    /* Bare drive: "D:" or "D:\" */
+    return path[0] != '\0' && path[1] == ':' &&
+           (path[2] == '\0' || (sa_is_path_separator(path[2]) && path[3] == '\0'));
+#else
+    return strncmp(path, "/dev/", 5) == 0;
+#endif
+}
+
 cli_input_type_t cli_detect_input_type(const char *path)
 {
     if (!path) {
         return CLI_INPUT_SACD;
+    }
+
+    if (is_device_path(path)) {
+        return CLI_INPUT_PS3_DEVICE;
     }
 
     /* Check for network address pattern: host:port
