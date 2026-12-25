@@ -31,6 +31,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <iconv.h>
+#endif
+
 #include <libsacd/sacd.h>
 
 #include "iso_builder.h"
@@ -277,8 +281,7 @@ static void test_supplementary_data_is_separate(void **state)
 static void test_metadata(void **state)
 {
     static const iso_track_t tracks[3] = {
-        {.pause = 2, .frames = 20, .title = "Caf\xE9", .performer = "One",
-         .title2 = "\x83\x65\x83\x58\x83\x67"},
+        {.pause = 2, .frames = 20, .title = "Caf\xE9", .performer = "One"},
         {.pause = 3, .frames = 30, .performer = "Only a performer", .index2 = 12},
         {.frames = 10, .title = "Last", .title2 = "ABC\\~"},
     };
@@ -316,8 +319,6 @@ static void test_metadata(void **state)
     assert_string_equal(text, "Caf\xC3\xA9");
     assert_int_equal(sacd_get_track_text(ctx, 1, 1, TRACK_TYPE_PERFORMER, &text), SACD_OK);
     assert_string_equal(text, "One");
-    assert_int_equal(sacd_get_track_text(ctx, 1, 2, TRACK_TYPE_TITLE, &text), SACD_OK);
-    assert_string_equal(text, "\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88");
     assert_int_equal(sacd_get_track_text(ctx, 2, 1, TRACK_TYPE_TITLE, &text),
                      SACD_ITEM_NOT_AVAILABLE);
     assert_int_equal(sacd_get_track_text(ctx, 2, 1, TRACK_TYPE_PERFORMER, &text), SACD_OK);
@@ -326,6 +327,8 @@ static void test_metadata(void **state)
                      SACD_ITEM_NOT_AVAILABLE);
     assert_int_equal(sacd_get_track_text(ctx, 3, 2, TRACK_TYPE_TITLE, &text), SACD_OK);
     assert_string_equal(text, "ABC\\~");
+    assert_int_equal(sacd_get_track_text(ctx, 1, 2, TRACK_TYPE_TITLE, &text),
+                     SACD_ITEM_NOT_AVAILABLE);
     assert_int_equal(sacd_get_track_text(ctx, 1, 3, TRACK_TYPE_TITLE, &text),
                      SACD_ITEM_NOT_AVAILABLE);
 
@@ -345,6 +348,39 @@ static void test_metadata(void **state)
     assert_int_equal(sacd_get_track_index_count(ctx, 3, &count), SACD_OK);
     assert_int_equal(count, 1);
 
+    sacd_destroy(ctx);
+    iso_free(&image);
+}
+
+static void test_japanese_text(void **state)
+{
+    static const iso_track_t track = {.frames = 10, .title = "Test",
+                                      .title2 = "\x83\x65\x83\x58\x83\x67"};
+    iso_disc_t disc;
+    iso_image_t image;
+    sacd_t *ctx;
+    const char *text = NULL;
+
+    (void)state;
+#ifndef _WIN32
+    {
+        iconv_t cd = iconv_open("UTF-8", "CP932");
+
+        if (cd == (iconv_t)-1) {
+            skip(); /* A system without the conversion tables */
+        }
+        iconv_close(cd);
+    }
+#endif
+    ctx = sacd_create();
+    iso_default_disc(&disc, FRAME_FORMAT_DST);
+    disc.text_channels = 2;
+    disc.stereo.tracks = &track;
+    disc.stereo.track_count = 1;
+    iso_build(&disc, &image);
+    assert_int_equal(open_image(ctx, &image), SACD_OK);
+    assert_int_equal(sacd_get_track_text(ctx, 1, 2, TRACK_TYPE_TITLE, &text), SACD_OK);
+    assert_string_equal(text, "\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88");
     sacd_destroy(ctx);
     iso_free(&image);
 }
@@ -742,6 +778,7 @@ int main(void)
         cmocka_unit_test(test_uncompressed_six_channel_frames),
         cmocka_unit_test(test_supplementary_data_is_separate),
         cmocka_unit_test(test_metadata),
+        cmocka_unit_test(test_japanese_text),
         cmocka_unit_test(test_most_tracks_possible),
         cmocka_unit_test(test_two_areas),
         cmocka_unit_test(test_raw_sectors),
