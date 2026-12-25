@@ -309,6 +309,7 @@ static int dsdiff_source_open(void *ctx, const char *path)
     /* Open DSDIFF file for reading */
     result = dsdiff_open(dsdiff_ctx->dsdiff, path);
     if (result != DSDIFF_SUCCESS) {
+        dsdiff_close(dsdiff_ctx->dsdiff);
         dsdiff_ctx->dsdiff = NULL;
         sa_free(dsdiff_ctx->path);
         dsdiff_ctx->path = NULL;
@@ -509,7 +510,12 @@ static int dsdiff_source_seek_track(void *ctx, uint8_t track_number)
         /* Check if file has DST index for seeking */
         int has_index = 0;
         dsdiff_has_dst_index(dsdiff_ctx->dsdiff, &has_index);
-        if (has_index && dsdiff_ctx->dst_frame_index > 0) {
+        if (dsdiff_ctx->dst_frame_index == 0) {
+            result = dsdiff_seek_dsd_start(dsdiff_ctx->dsdiff);
+            if (result != DSDIFF_SUCCESS) {
+                return DSDPIPE_ERROR_READ;
+            }
+        } else if (has_index) {
             result = dsdiff_seek_dst_frame(dsdiff_ctx->dsdiff, dsdiff_ctx->dst_frame_index);
             if (result != DSDIFF_SUCCESS) {
                 return DSDPIPE_ERROR_READ;
@@ -563,7 +569,7 @@ static int dsdiff_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
                                        (uint32_t)buffer->capacity,
                                        &frame_size);
 
-        if (result == DSDIFF_ERROR_END_OF_DATA || frame_size == 0) {
+        if (result == DSDIFF_ERROR_END_OF_DATA) {
             buffer->flags = DSDPIPE_BUF_FLAG_TRACK_END | DSDPIPE_BUF_FLAG_EOF;
             buffer->size = 0;
             return 1;  /* EOF */

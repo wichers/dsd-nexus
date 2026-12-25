@@ -344,7 +344,7 @@ static int convert_dsf_to_dsdiff(convert_ctx_t *ctx)
 
         size_t bytes_read = 0;
         ret = dsf_read_audio_data(dsf_in, dsf_buffer, to_read, &bytes_read);
-        if (bytes_read == 0) {
+        if (ret == DSF_ERROR_END_OF_DATA) {
             break;
         }
         if (ret != DSF_SUCCESS) {
@@ -385,7 +385,10 @@ static int convert_dsf_to_dsdiff(convert_ctx_t *ctx)
 cleanup:
     sa_free(dsf_buffer);
     if (dsdiff_out) {
-        dsdiff_close(dsdiff_out);
+        if (dsdiff_close(dsdiff_out) != DSDIFF_SUCCESS && result == 0) {
+            fprintf(stderr, "Error: Failed to write '%s'\n", ctx->output_path);
+            result = -1;
+        }
     }
     if (dsf_in) {
         dsf_close(dsf_in);
@@ -502,7 +505,6 @@ static int convert_dsdiff_to_dsf(convert_ctx_t *ctx)
             } else if (ctx->verbose) {
                 printf("  ID3 Tag Size: %u bytes\n", id3_tag_size);
             }
-            sa_free(id3_tag);
         }
     }
 
@@ -540,10 +542,10 @@ static int convert_dsdiff_to_dsf(convert_ctx_t *ctx)
 
         uint32_t bytes_read = 0;
         ret = dsdiff_read_dsd_data(dsdiff_in, dsdiff_buffer, to_read, &bytes_read);
-        if (ret == DSDIFF_ERROR_END_OF_DATA || bytes_read == 0) {
+        if (ret == DSDIFF_ERROR_END_OF_DATA) {
             break;
         }
-        if (ret != DSDIFF_SUCCESS && ret != DSDIFF_ERROR_END_OF_DATA) {
+        if (ret != DSDIFF_SUCCESS) {
             fprintf(stderr, "Error: Failed to read DSDIFF audio data\n");
             goto cleanup;
         }
@@ -581,7 +583,10 @@ static int convert_dsdiff_to_dsf(convert_ctx_t *ctx)
 cleanup:
     sa_free(dsdiff_buffer);
     if (dsf_out) {
-        dsf_close(dsf_out);
+        if (dsf_close(dsf_out) != DSF_SUCCESS && result == 0) {
+            fprintf(stderr, "Error: Failed to write '%s'\n", ctx->output_path);
+            result = -1;
+        }
         dsf_free(dsf_out);
     }
     if (dsdiff_in) {
@@ -695,7 +700,7 @@ static int convert_dsf_to_dsf(convert_ctx_t *ctx)
 
         size_t bytes_read = 0;
         ret = dsf_read_audio_data(dsf_in, buffer, to_read, &bytes_read);
-        if (bytes_read == 0) {
+        if (ret == DSF_ERROR_END_OF_DATA) {
             break;
         }
         if (ret != DSF_SUCCESS) {
@@ -747,7 +752,10 @@ cleanup:
     sa_free(buffer);
     sa_free(metadata_buffer);
     if (dsf_out) {
-        dsf_close(dsf_out);
+        if (dsf_close(dsf_out) != DSF_SUCCESS && result == 0) {
+            fprintf(stderr, "Error: Failed to write '%s'\n", ctx->output_path);
+            result = -1;
+        }
         dsf_free(dsf_out);
     }
     if (dsf_in) {
@@ -909,8 +917,7 @@ static int convert_dsdiff_to_dsdiff(convert_ctx_t *ctx)
             memset(&marker, 0, sizeof(marker));
             if (dsdiff_get_dsd_marker(dsdiff_in, i, &marker) == DSDIFF_SUCCESS) {
                 dsdiff_add_dsd_marker(dsdiff_out, &marker);
-                /* Note: marker.marker_text is a shallow copy pointing to input handle's memory.
-                 * dsdiff_add_dsd_marker makes its own copy, so we don't free it here. */
+                sa_free(marker.marker_text);
             }
         }
     }
@@ -927,7 +934,6 @@ static int convert_dsdiff_to_dsdiff(convert_ctx_t *ctx)
             } else if (ctx->verbose) {
                 printf("  ID3 Tag Size: %u bytes\n", id3_tag_size);
             }
-            sa_free(id3_tag);
         }
     }
 
@@ -959,10 +965,10 @@ static int convert_dsdiff_to_dsdiff(convert_ctx_t *ctx)
 
         uint32_t bytes_read = 0;
         ret = dsdiff_read_dsd_data(dsdiff_in, buffer, to_read, &bytes_read);
-        if (ret == DSDIFF_ERROR_END_OF_DATA || bytes_read == 0) {
+        if (ret == DSDIFF_ERROR_END_OF_DATA) {
             break;
         }
-        if (ret != DSDIFF_SUCCESS && ret != DSDIFF_ERROR_END_OF_DATA) {
+        if (ret != DSDIFF_SUCCESS) {
             fprintf(stderr, "Error: Failed to read DSDIFF audio data\n");
             goto cleanup;
         }
@@ -1000,7 +1006,10 @@ static int convert_dsdiff_to_dsdiff(convert_ctx_t *ctx)
 cleanup:
     sa_free(buffer);
     if (dsdiff_out) {
-        dsdiff_close(dsdiff_out);
+        if (dsdiff_close(dsdiff_out) != DSDIFF_SUCCESS && result == 0) {
+            fprintf(stderr, "Error: Failed to write '%s'\n", ctx->output_path);
+            result = -1;
+        }
     }
     if (dsdiff_in) {
         dsdiff_close(dsdiff_in);

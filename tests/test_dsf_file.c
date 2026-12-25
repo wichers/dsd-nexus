@@ -90,6 +90,26 @@ static int group_teardown(void **state)
     return 0;
 }
 
+static void close_file(dsf_t *file)
+{
+    assert_int_equal(dsf_close(file), DSF_SUCCESS);
+    assert_int_equal(dsf_free(file), DSF_SUCCESS);
+}
+
+static void finish_file(dsf_t *file)
+{
+    assert_int_equal(dsf_finalize(file), DSF_SUCCESS);
+    close_file(file);
+}
+
+/* Differs between channels and between blocks */
+static void fill_pattern(uint8_t *buffer, size_t size)
+{
+    for (size_t i = 0; i < size; i++) {
+        buffer[i] = (uint8_t)(i * 31 + i / 251);
+    }
+}
+
 /* =============================================================================
  * Test: File Allocation and Deallocation
  * ===========================================================================*/
@@ -275,9 +295,7 @@ static void test_open_for_read(void **state)
                      2, DSF_BITS_PER_SAMPLE_1);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Now open for reading */
     ret = dsf_alloc(&file);
@@ -335,9 +353,7 @@ static void test_open_for_modify(void **state)
                      2, DSF_BITS_PER_SAMPLE_1);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Now open for modification */
     ret = dsf_alloc(&file);
@@ -432,8 +448,7 @@ static void test_get_file_properties(void **state)
     assert_int_equal(ret, DSF_SUCCESS);
     assert_true(file_size > 0);
 
-    dsf_close(file);
-    dsf_free(file);
+    close_file(file);
 }
 
 /* =============================================================================
@@ -450,9 +465,7 @@ static void test_audio_write_and_read(void **state)
     int ret;
 
     /* Initialize write buffer with test pattern */
-    for (size_t i = 0; i < sizeof(write_buffer); i++) {
-        write_buffer[i] = (uint8_t)(i & 0xFF);
-    }
+    fill_pattern(write_buffer, sizeof(write_buffer));
 
     /* Create file and write audio data */
     ret = dsf_alloc(&file);
@@ -469,9 +482,7 @@ static void test_audio_write_and_read(void **state)
     assert_int_equal(ret, DSF_SUCCESS);
     assert_int_equal(bytes_written, sizeof(write_buffer));
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Open file and read audio data back */
     ret = dsf_alloc(&file);
@@ -489,8 +500,7 @@ static void test_audio_write_and_read(void **state)
     /* Verify data matches */
     assert_memory_equal(write_buffer, read_buffer, sizeof(write_buffer));
 
-    dsf_close(file);
-    dsf_free(file);
+    close_file(file);
 }
 
 static void test_audio_seek(void **state)
@@ -504,9 +514,7 @@ static void test_audio_seek(void **state)
     int ret;
 
     /* Initialize write buffer */
-    for (size_t i = 0; i < sizeof(write_buffer); i++) {
-        write_buffer[i] = (uint8_t)(i & 0xFF);
-    }
+    fill_pattern(write_buffer, sizeof(write_buffer));
 
     /* Create file and write audio data */
     ret = dsf_alloc(&file);
@@ -521,9 +529,7 @@ static void test_audio_seek(void **state)
     ret = dsf_write_audio_data(file, write_buffer, sizeof(write_buffer), &bytes_written);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Open file and test seeking */
     ret = dsf_alloc(&file);
@@ -532,7 +538,7 @@ static void test_audio_seek(void **state)
     ret = dsf_open(file, TEST_FILE_AUDIO);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    /* Seek to offset 4096 from start */
+    /* Inside the first block group, where file and output order differ */
     ret = dsf_seek_audio_data(file, 4096, DSF_SEEK_SET);
     assert_int_equal(ret, DSF_SUCCESS);
 
@@ -556,8 +562,7 @@ static void test_audio_seek(void **state)
     assert_int_equal(ret, DSF_SUCCESS);
     assert_int_equal(position, 0);
 
-    dsf_close(file);
-    dsf_free(file);
+    close_file(file);
 }
 
 /* =============================================================================
@@ -600,9 +605,7 @@ static void test_metadata_write_and_read(void **state)
     ret = dsf_write_metadata(file, metadata_in, sizeof(metadata_in));
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Open file and read metadata */
     ret = dsf_alloc(&file);
@@ -633,8 +636,7 @@ static void test_metadata_write_and_read(void **state)
     /* Free metadata buffer */
     sa_free(metadata_out);
 
-    dsf_close(file);
-    dsf_free(file);
+    close_file(file);
 }
 
 static void test_metadata_modify(void **state)
@@ -645,7 +647,12 @@ static void test_metadata_modify(void **state)
     uint8_t metadata_v2[256];
     uint8_t *metadata_out = NULL;
     uint64_t metadata_size_out;
+    uint8_t audio_in[16384];
+    uint8_t audio_out[sizeof(audio_in)];
+    size_t count;
     int ret;
+
+    fill_pattern(audio_in, sizeof(audio_in));
 
     /* Create initial metadata */
     memset(metadata_v1, 0xAA, sizeof(metadata_v1));
@@ -661,12 +668,13 @@ static void test_metadata_modify(void **state)
                      2, DSF_BITS_PER_SAMPLE_1);
     assert_int_equal(ret, DSF_SUCCESS);
 
+    ret = dsf_write_audio_data(file, audio_in, sizeof(audio_in), &count);
+    assert_int_equal(ret, DSF_SUCCESS);
+
     ret = dsf_write_metadata(file, metadata_v1, sizeof(metadata_v1));
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Open for modification and update metadata */
     ret = dsf_alloc(&file);
@@ -682,9 +690,7 @@ static void test_metadata_modify(void **state)
     ret = dsf_write_metadata(file, metadata_v2, sizeof(metadata_v2));
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Read back and verify updated metadata */
     ret = dsf_alloc(&file);
@@ -702,8 +708,13 @@ static void test_metadata_modify(void **state)
 
     sa_free(metadata_out);
 
-    dsf_close(file);
-    dsf_free(file);
+    /* The audio is still there */
+    ret = dsf_read_audio_data(file, audio_out, sizeof(audio_out), &count);
+    assert_int_equal(ret, DSF_SUCCESS);
+    assert_int_equal(count, sizeof(audio_out));
+    assert_memory_equal(audio_in, audio_out, sizeof(audio_out));
+
+    close_file(file);
 }
 
 static void test_file_without_metadata(void **state)
@@ -724,9 +735,7 @@ static void test_file_without_metadata(void **state)
                      2, DSF_BITS_PER_SAMPLE_1);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Open and verify no metadata */
     ret = dsf_alloc(&file);
@@ -743,8 +752,7 @@ static void test_file_without_metadata(void **state)
     assert_int_equal(ret, DSF_SUCCESS);
     assert_int_equal(metadata_size, 0);
 
-    dsf_close(file);
-    dsf_free(file);
+    close_file(file);
 }
 
 /* =============================================================================
@@ -767,9 +775,7 @@ static void test_validate_valid_file(void **state)
                      2, DSF_BITS_PER_SAMPLE_1);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Reopen for reading and validate */
     ret = dsf_alloc(&file);
@@ -782,8 +788,7 @@ static void test_validate_valid_file(void **state)
     ret = dsf_validate(file);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_close(file);
-    dsf_free(file);
+    close_file(file);
 }
 
 /* =============================================================================
@@ -853,9 +858,7 @@ static void test_write_in_read_mode(void **state)
                      2, DSF_BITS_PER_SAMPLE_1);
     assert_int_equal(ret, DSF_SUCCESS);
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
     /* Open in read mode */
     ret = dsf_alloc(&file);
@@ -869,8 +872,7 @@ static void test_write_in_read_mode(void **state)
     ret = dsf_write_audio_data(file, buffer, sizeof(buffer), &bytes_written);
     assert_int_not_equal(ret, DSF_SUCCESS);
 
-    dsf_close(file);
-    dsf_free(file);
+    close_file(file);
 }
 
 /* =============================================================================
@@ -916,7 +918,9 @@ static void test_large_audio_write(void **state)
     dsf_t *file = NULL;
     uint8_t *buffer;
     size_t buffer_size = 1024 * 1024;  /* 1 MB */
+    uint8_t *read_back;
     size_t bytes_written;
+    size_t bytes_read;
     int ret;
 
     /* Allocate large buffer */
@@ -924,9 +928,7 @@ static void test_large_audio_write(void **state)
     assert_non_null(buffer);
 
     /* Initialize buffer */
-    for (size_t i = 0; i < buffer_size; i++) {
-        buffer[i] = (uint8_t)(i & 0xFF);
-    }
+    fill_pattern(buffer, buffer_size);
 
     /* Create file and write large data */
     ret = dsf_alloc(&file);
@@ -945,10 +947,28 @@ static void test_large_audio_write(void **state)
         assert_int_equal(bytes_written, buffer_size);
     }
 
-    dsf_finalize(file);
-    dsf_close(file);
-    dsf_free(file);
+    finish_file(file);
 
+    /* Every megabyte comes back */
+    read_back = (uint8_t *)sa_malloc(buffer_size);
+    assert_non_null(read_back);
+    ret = dsf_alloc(&file);
+    assert_int_equal(ret, DSF_SUCCESS);
+    ret = dsf_open(file, TEST_FILE_AUDIO);
+    assert_int_equal(ret, DSF_SUCCESS);
+    ret = dsf_validate(file);
+    assert_int_equal(ret, DSF_SUCCESS);
+    for (int i = 0; i < 10; i++) {
+        ret = dsf_read_audio_data(file, read_back, buffer_size, &bytes_read);
+        assert_int_equal(ret, DSF_SUCCESS);
+        assert_int_equal(bytes_read, buffer_size);
+        assert_memory_equal(read_back, buffer, buffer_size);
+    }
+    ret = dsf_read_audio_data(file, read_back, buffer_size, &bytes_read);
+    assert_int_equal(ret, DSF_ERROR_END_OF_DATA);
+    close_file(file);
+
+    sa_free(read_back);
     sa_free(buffer);
 }
 
