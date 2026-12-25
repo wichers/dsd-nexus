@@ -285,8 +285,8 @@ static int read_frame_header(dst_frame_header_t *header, const uint8_t *frame, i
     if ((ret = read_table(&gb, &header->probs, probs_code_pred_coeff, 6, 7, 0, 1)) < 0)
         return ret;
 
-    /* Encoders drop trailing zeros, so the coded data may be shorter than its register */
-    if (get_bits_left(&gb) < 1 || get_bits1(&gb))
+    /* Encoders drop trailing zeros, even those of the tables: bits past the end read as zero */
+    if (get_bits1(&gb))
         return AVERROR_INVALIDDATA;
 
     header->code_position = get_bits_count(&gb);

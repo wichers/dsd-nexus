@@ -177,6 +177,19 @@ static void test_shortest_silence_frame(void **state)
     assert_int_equal(out_len, 2 * DST_TEST_CHANNEL_BYTES);
 }
 
+/* The dropped zeros can include the end of the probability table */
+static void test_silence_frame_with_cut_table(void **state)
+{
+    static const uint8_t frame[] = { 0xFF, 0x06, 0x00, 0x80, 0x00, 0x10, 0x10, 0x60, 0x01 };
+    int out_len = -1, i;
+    (void)state;
+
+    assert_int_equal(decode(2, frame, sizeof(frame), &out_len), 0);
+    assert_int_equal(out_len, 2 * DST_TEST_CHANNEL_BYTES);
+    for (i = 0; i < out_len; i++)
+        assert_int_equal(s_out[i], 0x5A);
+}
+
 static void test_damaged_frames_fail_cleanly(void **state)
 {
     dst_test_params_t params;
@@ -287,6 +300,7 @@ int main(void)
         cmocka_unit_test(test_long_rice_codes),
         cmocka_unit_test(test_uncompressed_frame),
         cmocka_unit_test(test_shortest_silence_frame),
+        cmocka_unit_test(test_silence_frame_with_cut_table),
         cmocka_unit_test(test_damaged_frames_fail_cleanly),
         cmocka_unit_test(test_unsupported_formats_rejected),
         cmocka_unit_test(test_batch_with_damaged_frames),
