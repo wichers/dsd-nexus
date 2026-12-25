@@ -33,58 +33,6 @@
 #include <mbedtls/platform_util.h>
 
 /* ============================================================================
- * Random Number Generator State
- * ============================================================================ */
-
-typedef struct {
-    mbedtls_entropy_context  entropy;
-    mbedtls_ctr_drbg_context ctr_drbg;
-    int                      initialized;
-} ps3drive_rng_ctx_t;
-
-static ps3drive_rng_ctx_t g_rng = {0};
-
-/* ============================================================================
- * Initialization / Cleanup
- * ============================================================================ */
-
-int ps3drive_crypto_init(void)
-{
-    int ret;
-    const char *personalization = "ps3drive_crypto";
-
-    if (g_rng.initialized) {
-        return 0;
-    }
-
-    mbedtls_entropy_init(&g_rng.entropy);
-    mbedtls_ctr_drbg_init(&g_rng.ctr_drbg);
-
-    ret = mbedtls_ctr_drbg_seed(&g_rng.ctr_drbg,
-                                 mbedtls_entropy_func,
-                                 &g_rng.entropy,
-                                 (const unsigned char *)personalization,
-                                 strlen(personalization));
-    if (ret != 0) {
-        mbedtls_ctr_drbg_free(&g_rng.ctr_drbg);
-        mbedtls_entropy_free(&g_rng.entropy);
-        return ret;
-    }
-
-    g_rng.initialized = 1;
-    return 0;
-}
-
-void ps3drive_crypto_cleanup(void)
-{
-    if (g_rng.initialized) {
-        mbedtls_ctr_drbg_free(&g_rng.ctr_drbg);
-        mbedtls_entropy_free(&g_rng.entropy);
-        g_rng.initialized = 0;
-    }
-}
-
-/* ============================================================================
  * AES Operations
  * ============================================================================ */
 
@@ -477,19 +425,29 @@ cleanup:
 
 int ps3drive_random_bytes(uint8_t *output, size_t len)
 {
+    static const unsigned char personalization[] = "ps3drive_crypto";
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context ctr_drbg;
     int ret;
+
     if (output == NULL || len == 0) {
         return -1;
     }
 
-    if (!g_rng.initialized) {
-        ret = ps3drive_crypto_init();
-        if (ret != 0) {
-            return ret;
-        }
+    /* A generator per call needs no lock when several drives are in use */
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&ctr_drbg);
+
+    ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+                                 personalization, sizeof(personalization) - 1);
+    if (ret == 0) {
+        ret = mbedtls_ctr_drbg_random(&ctr_drbg, output, len);
     }
 
-    return mbedtls_ctr_drbg_random(&g_rng.ctr_drbg, output, len);
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
+
+    return ret;
 }
 
 /* ============================================================================

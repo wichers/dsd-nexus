@@ -44,25 +44,6 @@
 #include <sg_cmds_ps3.h>
 
 /* ============================================================================
- * Helper Functions
- * ============================================================================ */
-
-/**
- * @brief Fill buffer with pseudo-random data.
- *
- * Uses the cryptographic RNG if available, falls back to less secure method.
- */
-static void fill_random(uint8_t *buf, size_t len)
-{
-    if (ps3drive_random_bytes(buf, len) != 0) {
-        /* Fallback to less secure method if crypto RNG fails */
-        for (size_t i = 0; i < len; i++) {
-            buf[i] = (uint8_t)(i * 17 + 0x42);  /* Deterministic fallback */
-        }
-    }
-}
-
-/* ============================================================================
  * BD Authentication Protocol
  * ============================================================================ */
 
@@ -124,7 +105,11 @@ ps3drive_error_t ps3drive_auth_bd_internal(ps3drive_t *handle,
     buf[0] = 0x00;  /* Length MSB */
     buf[1] = 0x10;  /* Length LSB (16 bytes) */
 
-    fill_random(rnd1, 16);
+    if (ps3drive_random_bytes(rnd1, sizeof(rnd1)) != 0) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_CRYPTO_FAILED,
+                           "Random number generation failed");
+        return PS3DRIVE_ERR_CRYPTO_FAILED;
+    }
     memcpy(buf + 4, rnd1, 16);
 
     /* Encrypt host random with key1 using IV1 */
