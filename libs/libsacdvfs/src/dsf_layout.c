@@ -25,7 +25,7 @@
 
 #include <string.h>
 
-#define BLOCK_SIZE 4096u
+#define BLOCK_SIZE ((uint32_t)DSF_BLOCK_SIZE_PER_CHANNEL)
 
 void dsf_layout_init(dsf_layout_t *layout, uint32_t channels, uint32_t sample_rate,
                      uint32_t frames)
@@ -61,12 +61,12 @@ void dsf_layout_write_header(const dsf_layout_t *layout, uint64_t tag_size,
     uint8_t *p = header;
 
     p = put_tag(p, "DSD ");
-    p = put_le(p, 28, 8);
+    p = put_le(p, DSF_DSD_CHUNK_SIZE, 8);
     p = put_le(p, tag_offset + tag_size, 8);
     p = put_le(p, tag_size ? tag_offset : 0, 8);
 
     p = put_tag(p, "fmt ");
-    p = put_le(p, 52, 8);
+    p = put_le(p, DSF_FMT_CHUNK_SIZE, 8);
     p = put_le(p, 1, 4);    /* Format version */
     p = put_le(p, 0, 4);    /* Format: DSD raw */
     p = put_le(p, channel_types[layout->channels], 4);

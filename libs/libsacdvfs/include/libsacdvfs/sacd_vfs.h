@@ -38,6 +38,16 @@ extern "C" {
  * ===========================================================================*/
 
 #define SACD_VFS_MAX_FILENAME       256
+#define SACD_VFS_MAX_PATH           (2 * SACD_VFS_MAX_FILENAME + 32)   /* Of a path in an image */
+#define SACD_VFS_MAX_TRACKS         255     /* In an area */
+
+/* Layout of the virtual DSF files: DSD chunk, fmt chunk, and the data chunk with blocks of
+ * each channel in turn. sacd_vfs_file_info_t has the offsets for a file. */
+#define DSF_DSD_CHUNK_SIZE          28
+#define DSF_FMT_CHUNK_SIZE          52
+#define DSF_DATA_CHUNK_HEADER_SIZE  12
+#define DSF_AUDIO_DATA_OFFSET       (DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE)   /* The data chunk */
+#define DSF_BLOCK_SIZE_PER_CHANNEL  4096
 
 /* =============================================================================
  * Error Codes
@@ -51,9 +61,11 @@ typedef enum {
     SACD_VFS_ERROR_MEMORY = -4,
     SACD_VFS_ERROR_NOT_OPEN = -5,
     SACD_VFS_ERROR_SEEK = -6,
-    SACD_VFS_ERROR_FORMAT = -7,         /* Not a usable SACD image */
-    SACD_VFS_ERROR_EOF = -8,
-    SACD_VFS_ERROR_ACCESS = -9          /* Tag too large */
+    SACD_VFS_ERROR_READ = -7,           /* Reserved: audio that can't be read is silent */
+    SACD_VFS_ERROR_FORMAT = -8,         /* Not a usable SACD image */
+    SACD_VFS_ERROR_DST_DECODE = -9,     /* Reserved, as SACD_VFS_ERROR_READ */
+    SACD_VFS_ERROR_EOF = -10,
+    SACD_VFS_ERROR_ACCESS = -11         /* Tag too large */
 } sacd_vfs_error_t;
 
 /* =============================================================================
@@ -63,7 +75,8 @@ typedef enum {
 /** Channel/area type */
 typedef enum {
     SACD_VFS_AREA_STEREO = 0,
-    SACD_VFS_AREA_MULTICHANNEL = 1
+    SACD_VFS_AREA_MULTICHANNEL = 1,
+    SACD_VFS_AREA_UNKNOWN = 2           /* Of the folders above the areas */
 } sacd_vfs_area_t;
 
 /** Entry type in virtual directory */
@@ -203,6 +216,24 @@ bool SACDVFS_API sacd_vfs_has_area(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area);
  * @return SACD_VFS_OK on success
  */
 int SACDVFS_API sacd_vfs_set_area_visibility(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area, bool visible);
+
+/**
+ * Get area visibility preference.
+ *
+ * @param ctx   VFS context
+ * @param area  Area type
+ * @return The value set with sacd_vfs_set_area_visibility(), true by default
+ */
+bool SACDVFS_API sacd_vfs_get_area_visibility(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area);
+
+/**
+ * Check if an area is shown in listings.
+ *
+ * @param ctx   VFS context
+ * @param area  Area type
+ * @return true if the disc has the area and it is visible or the only one
+ */
+bool SACDVFS_API sacd_vfs_should_show_area(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area);
 
 /**
  * Get the number of tracks in an area.

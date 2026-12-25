@@ -306,6 +306,32 @@ int sacd_vfs_set_area_visibility(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area, bool
     return SACD_VFS_OK;
 }
 
+bool sacd_vfs_get_area_visibility(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area)
+{
+    bool visible;
+
+    if (!ctx || (unsigned)area >= VFS_AREA_COUNT) {
+        return true;
+    }
+    mtx_lock(&ctx->lock);
+    visible = ctx->visible[area];
+    mtx_unlock(&ctx->lock);
+    return visible;
+}
+
+bool sacd_vfs_should_show_area(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area)
+{
+    bool shown;
+
+    if (!ctx || (unsigned)area >= VFS_AREA_COUNT) {
+        return false;
+    }
+    mtx_lock(&ctx->lock);
+    shown = is_shown(ctx, area);
+    mtx_unlock(&ctx->lock);
+    return shown;
+}
+
 int sacd_vfs_get_track_count(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area, uint8_t *track_count)
 {
     const vfs_area_info_t *info;
@@ -409,6 +435,7 @@ static void describe(const sacd_vfs_ctx_t *ctx, const node_t *node, sacd_vfs_ent
 
     memset(entry, 0, sizeof(*entry));
     entry->type = SACD_VFS_ENTRY_DIRECTORY;
+    entry->area = node->depth >= 2 ? node->area : SACD_VFS_AREA_UNKNOWN;
     /* A tag edit must show as a change of the tracks and the folders around them */
     entry->mtime = SAMAX(ctx->iso.mtime, ctx->sidecar.mtime);
     entry->ctime = SAMAX(ctx->iso.ctime, ctx->sidecar.ctime);
@@ -427,7 +454,6 @@ static void describe(const sacd_vfs_ctx_t *ctx, const node_t *node, sacd_vfs_ent
         entry->type = SACD_VFS_ENTRY_FILE;
         entry->size = dsf_layout_tag_offset(&layout) + vfs_track_tag(track)->size;
         entry->track_num = node->track_num;
-        entry->area = node->area;
     }
     sa_strlcpy(entry->name, name, sizeof(entry->name));
 }

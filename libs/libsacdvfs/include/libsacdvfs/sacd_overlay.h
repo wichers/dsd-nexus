@@ -38,6 +38,7 @@ extern "C" {
  * ===========================================================================*/
 
 #define SACD_OVERLAY_MAX_FILENAME   256
+#define SACD_OVERLAY_MAX_PATH       1024    /**< For buffers; longer paths work, too */
 
 /* =============================================================================
  * Error Codes
@@ -128,6 +129,15 @@ SACDVFS_API sacd_overlay_ctx_t *sacd_overlay_create(const sacd_overlay_config_t 
  */
 void SACDVFS_API sacd_overlay_destroy(sacd_overlay_ctx_t *ctx);
 
+/**
+ * Get the source directory path.
+ *
+ * @param ctx Overlay context
+ * @return Source directory without separators at the end, valid until the context is
+ *         destroyed, or NULL without a context
+ */
+SACDVFS_API const char *sacd_overlay_get_source_dir(sacd_overlay_ctx_t *ctx);
+
 /* =============================================================================
  * Path Resolution
  * ===========================================================================*/
@@ -148,6 +158,29 @@ void SACDVFS_API sacd_overlay_destroy(sacd_overlay_ctx_t *ctx);
  */
 int SACDVFS_API sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
                       sacd_overlay_entry_t *entry);
+
+/**
+ * Translate virtual path to source filesystem path.
+ * Only for paths outside ISO folders. The path does not have to exist.
+ *
+ * @param ctx         Overlay context
+ * @param path        Virtual path
+ * @param source_path Output buffer for source path
+ * @param size        Buffer size
+ * @return SACD_OVERLAY_OK on success, SACD_OVERLAY_ERROR_INVALID_PARAMETER for a path in an
+ *         ISO folder or if the buffer is too small, error code on other failures
+ */
+int SACDVFS_API sacd_overlay_get_source_path(sacd_overlay_ctx_t *ctx, const char *path,
+                                  char *source_path, size_t size);
+
+/**
+ * Check if a path points to a virtual (ISO-based) entry.
+ *
+ * @param ctx  Overlay context
+ * @param path Virtual path
+ * @return true if path is an ISO folder or below one, whether or not the entry exists
+ */
+bool SACDVFS_API sacd_overlay_is_virtual_path(sacd_overlay_ctx_t *ctx, const char *path);
 
 /* =============================================================================
  * Directory Operations
@@ -258,6 +291,30 @@ int SACDVFS_API sacd_overlay_flush(sacd_overlay_file_t *file);
  * @return SACD_OVERLAY_OK on success
  */
 int SACDVFS_API sacd_overlay_fstat(sacd_overlay_file_t *file, sacd_overlay_entry_t *entry);
+
+/**
+ * Get file size from open handle.
+ *
+ * @param file File handle
+ * @param size Output file size
+ * @return SACD_OVERLAY_OK on success
+ */
+int SACDVFS_API sacd_overlay_file_size(sacd_overlay_file_t *file, uint64_t *size);
+
+/* =============================================================================
+ * ISO Management
+ * ===========================================================================*/
+
+/**
+ * Get the number of ISOs that were found so far and are available.
+ *
+ * ISOs are found by listing their directory or by using a path in them. They are not
+ * kept open; an ISO is only open while audio of it is being read.
+ *
+ * @param ctx Overlay context
+ * @return Number of ISOs
+ */
+int SACDVFS_API sacd_overlay_get_mounted_iso_count(sacd_overlay_ctx_t *ctx);
 
 /* =============================================================================
  * Utility Functions

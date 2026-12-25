@@ -212,6 +212,11 @@ void sacd_overlay_destroy(sacd_overlay_ctx_t *ctx)
     sa_free(ctx);
 }
 
+const char *sacd_overlay_get_source_dir(sacd_overlay_ctx_t *ctx)
+{
+    return ctx ? ctx->source_dir : NULL;
+}
+
 /**
  * Return the pool for decoding. It is made for the first file that needs it, because
  * threads made before a program becomes a daemon would not survive that.
@@ -684,6 +689,58 @@ int sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path, sacd_overlay_en
     return result;
 }
 
+int sacd_overlay_get_source_path(sacd_overlay_ctx_t *ctx, const char *path, char *source_path,
+                                 size_t size)
+{
+    location_t location;
+    int result;
+
+    if (!ctx || !path || !source_path || size == 0) {
+        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
+    }
+    result = locate(ctx, path, &location);
+    if (location.source) {
+        /* A path that leads nowhere can still be of a file to create */
+        const bool fits = !location.mount && strlen(location.source) < size;
+
+        result = fits ? SACD_OVERLAY_OK : SACD_OVERLAY_ERROR_INVALID_PARAMETER;
+        if (fits) {
+            sa_strlcpy(source_path, location.source, size);
+        }
+    }
+    free_location(&location);
+    return result;
+}
+
+bool sacd_overlay_is_virtual_path(sacd_overlay_ctx_t *ctx, const char *path)
+{
+    location_t location;
+    bool is_virtual;
+
+    if (!ctx || !path) {
+        return false;
+    }
+    locate(ctx, path, &location);
+    is_virtual = location.mount != NULL;
+    free_location(&location);
+    return is_virtual;
+}
+
+int sacd_overlay_get_mounted_iso_count(sacd_overlay_ctx_t *ctx)
+{
+    int count = 0;
+
+    if (!ctx) {
+        return 0;
+    }
+    mtx_lock(&ctx->lock);
+    for (size_t i = 0; i < ctx->slot_count; i++) {
+        count += sacd_vfs_refresh(ctx->slots[i].mount->vfs) == SACD_VFS_OK;
+    }
+    mtx_unlock(&ctx->lock);
+    return count;
+}
+
 typedef struct {
     sacd_overlay_readdir_cb callback;
     void *userdata;
@@ -957,6 +1014,21 @@ int sacd_overlay_fstat(sacd_overlay_file_t *file, sacd_overlay_entry_t *entry)
         /* A tag that is being changed has its new size only in this handle */
         result = from_vfs(sacd_vfs_file_get_info(file->vfs_file, &info));
         entry->size = info.total_size;
+    }
+    return result;
+}
+
+int sacd_overlay_file_size(sacd_overlay_file_t *file, uint64_t *size)
+{
+    sacd_overlay_entry_t entry;
+    int result;
+
+    if (!size) {
+        return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
+    }
+    result = sacd_overlay_fstat(file, &entry);
+    if (result == SACD_OVERLAY_OK) {
+        *size = entry.size;
     }
     return result;
 }

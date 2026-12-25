@@ -303,6 +303,10 @@ static void test_hidden_area(void **state)
     make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 6);
     assert_int_equal(sacd_vfs_set_area_visibility(f->ctx, SACD_VFS_AREA_MULTICHANNEL, false),
                      SACD_VFS_OK);
+    assert_false(sacd_vfs_get_area_visibility(f->ctx, SACD_VFS_AREA_MULTICHANNEL));
+    assert_true(sacd_vfs_get_area_visibility(f->ctx, SACD_VFS_AREA_STEREO));
+    assert_false(sacd_vfs_should_show_area(f->ctx, SACD_VFS_AREA_MULTICHANNEL));
+    assert_true(sacd_vfs_should_show_area(f->ctx, SACD_VFS_AREA_STEREO));
     list(f, "/Test album", &names);
     assert_int_equal(names.count, 1);
     assert_int_equal(sacd_vfs_stat(f->ctx, "/Test album/Multi-channel", &entry),
@@ -317,6 +321,8 @@ static void test_hidden_area(void **state)
     list(f, "/Test album", &names);
     assert_int_equal(names.count, 1);
     assert_string_equal(names.names[0], "Stereo");
+    assert_false(sacd_vfs_get_area_visibility(f->ctx, SACD_VFS_AREA_STEREO));
+    assert_true(sacd_vfs_should_show_area(f->ctx, SACD_VFS_AREA_STEREO));
 }
 
 static void test_long_title_keeps_extension(void **state)
