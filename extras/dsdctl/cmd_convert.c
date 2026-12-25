@@ -263,9 +263,9 @@ static void print_track_list(dsdpipe_t *pipe)
     printf("Track List:\n");
     printf("-----------\n");
 
-    for (uint8_t i = 1; i <= track_count; i++) {
+    for (int i = 1; i <= track_count; i++) {
         dsdpipe_metadata_init(&meta);
-        if (dsdpipe_get_track_metadata(pipe, i, &meta) == DSDPIPE_OK) {
+        if (dsdpipe_get_track_metadata(pipe, (uint8_t)i, &meta) == DSDPIPE_OK) {
             int minutes = (int)(meta.duration_seconds / 60);
             int seconds = (int)(meta.duration_seconds) % 60;
             printf("  %2d. %-40s %d:%02d\n",
@@ -281,6 +281,13 @@ static void print_track_list(dsdpipe_t *pipe)
 /* ==========================================================================
  * Convert implementation
  * ========================================================================== */
+
+/* The signal handler must not see a pipeline that no longer exists */
+static void destroy_pipe(dsdpipe_t *pipe)
+{
+    cli_set_pipe_for_cancel(NULL);
+    dsdpipe_destroy(pipe);
+}
 
 static int do_convert(const convert_opts_t *opts)
 {
@@ -339,6 +346,7 @@ static int do_convert(const convert_opts_t *opts)
 
     switch (in_type) {
     case CLI_INPUT_SACD:
+    case CLI_INPUT_PS3_DEVICE:
         printf("Area:    %s\n", opts->area);
         result = dsdpipe_set_source_sacd(pipe, opts->input_path, channel_type);
         break;
@@ -351,19 +359,18 @@ static int do_convert(const convert_opts_t *opts)
     default:
         cli_error("Unsupported input type for convert: %s",
                   cli_input_type_name(in_type));
-        dsdpipe_destroy(pipe);
-        cli_set_pipe_for_cancel(NULL);
+        destroy_pipe(pipe);
         return 1;
     }
 
     if (result != DSDPIPE_OK) {
         cli_error("Failed to open source: %s", dsdpipe_get_error_message(pipe));
-        dsdpipe_destroy(pipe);
-        cli_set_pipe_for_cancel(NULL);
+        destroy_pipe(pipe);
         return 1;
     }
 
-    if (in_type != CLI_INPUT_SACD && sa_strcasecmp(opts->area, "stereo") != 0) {
+    if (in_type != CLI_INPUT_SACD && in_type != CLI_INPUT_PS3_DEVICE &&
+        sa_strcasecmp(opts->area, "stereo") != 0) {
         printf("Note:    Area option ignored for %s input\n",
                cli_input_type_name(in_type));
     }
@@ -374,8 +381,7 @@ static int do_convert(const convert_opts_t *opts)
     /* List-only mode */
     if (opts->list_only) {
         print_track_list(pipe);
-        dsdpipe_destroy(pipe);
-        cli_set_pipe_for_cancel(NULL);
+        destroy_pipe(pipe);
         return 0;
     }
 
@@ -388,8 +394,7 @@ static int do_convert(const convert_opts_t *opts)
     if (result != DSDPIPE_OK) {
         cli_error("Invalid track selection: %s (%s)",
                   opts->track_spec, dsdpipe_get_error_message(pipe));
-        dsdpipe_destroy(pipe);
-        cli_set_pipe_for_cancel(NULL);
+        destroy_pipe(pipe);
         return 1;
     }
 
@@ -602,8 +607,7 @@ static int do_convert(const convert_opts_t *opts)
 
     if (result != DSDPIPE_OK) {
         sa_free(album_output_path);
-        dsdpipe_destroy(pipe);
-        cli_set_pipe_for_cancel(NULL);
+        destroy_pipe(pipe);
         return 1;
     }
 
@@ -702,7 +706,7 @@ static int do_convert(const convert_opts_t *opts)
 
     /* Run pipeline */
     uint64_t run_start_ms = (uint64_t)(sa_gettime_relative() / 1000);
-    result = dsdpipe_run(pipe);
+    result = cli_is_interrupted() ? DSDPIPE_ERROR_CANCELLED : dsdpipe_run(pipe);
     uint64_t run_end_ms = (uint64_t)(sa_gettime_relative() / 1000);
 
     if (opts->show_progress)
@@ -718,8 +722,7 @@ static int do_convert(const convert_opts_t *opts)
     } else if (result != DSDPIPE_OK) {
         cli_error("Conversion failed: %s", dsdpipe_get_error_message(pipe));
         sa_free(album_output_path);
-        dsdpipe_destroy(pipe);
-        cli_set_pipe_for_cancel(NULL);
+        destroy_pipe(pipe);
         return 1;
     } else {
         printf("Done!\n");
@@ -727,8 +730,7 @@ static int do_convert(const convert_opts_t *opts)
 
     /* Cleanup */
     sa_free(album_output_path);
-    dsdpipe_destroy(pipe);
-    cli_set_pipe_for_cancel(NULL);
+    destroy_pipe(pipe);
 
     return (result == DSDPIPE_OK) ? 0 : 1;
 }

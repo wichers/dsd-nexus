@@ -167,6 +167,12 @@ static uint8_t *read_file(const char *path, size_t *out_len)
         return NULL;
     }
 
+    if (file_size == 0) {
+        fprintf(stderr, "Error: File is empty: %s\n", path);
+        fclose(fp);
+        return NULL;
+    }
+
     if (sa_fseek64(fp, 0, SEEK_SET) != 0) {
         fprintf(stderr, "Error: Cannot seek in file: %s\n", path);
         fclose(fp);

@@ -90,6 +90,13 @@ add_unit_test(test_dst_decoder dst_encoder.c)
 add_unit_test(test_dsf_file)
 add_unit_test(test_sacd_vfs)
 add_unit_test(test_sacd_vfs_id3)
+add_unit_test(test_sautil)
+
+# The simulated drive replaces the POSIX pass-through functions only
+if(BUILD_PS3DRIVE AND NOT WIN32)
+    add_unit_test(test_ps3drive)
+    target_include_directories(test_ps3drive PRIVATE ${CMAKE_SOURCE_DIR}/libs/libps3drive/src)
+endif()
 
 add_test_tool(verify_vfs_dsd)
 add_test_tool(test_dst_reader)

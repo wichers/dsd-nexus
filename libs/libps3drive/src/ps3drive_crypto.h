@@ -31,28 +31,6 @@ extern "C" {
 #endif
 
 /* ============================================================================
- * Initialization / Cleanup
- * ============================================================================ */
-
-/**
- * @brief Initialize the cryptographic subsystem.
- *
- * Initializes the random number generator and other crypto state.
- * Called automatically by other crypto functions if needed.
- *
- * @return 0 on success, non-zero on error
- */
-int ps3drive_crypto_init(void);
-
-/**
- * @brief Clean up the cryptographic subsystem.
- *
- * Frees any resources allocated by ps3drive_crypto_init().
- * Should be called when the library is no longer needed.
- */
-void ps3drive_crypto_cleanup(void);
-
-/* ============================================================================
  * AES Operations
  * ============================================================================ */
 

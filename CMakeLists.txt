@@ -438,7 +438,6 @@ install(FILES
     libs/libsautil/sa_tpool_internal.h
     libs/libsautil/sxmlc.h
     libs/libsautil/time.h
-    libs/libsautil/timer.h
     libs/libsautil/time_internal.h
     libs/libsautil/tree.h
     libs/libsautil/va_copy.h
