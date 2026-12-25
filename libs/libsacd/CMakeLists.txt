@@ -6,6 +6,7 @@
 set(LIBSACD_BASE_SOURCES
     src/sacd_charset.c
     src/sacd_genre_tables.c
+    src/sacd_names.c
     src/sacd_dst_reader.c
     src/sacd.c
     src/sacd_frame_reader.c

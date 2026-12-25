@@ -1046,3 +1046,72 @@ const char* dsf_error_string(int error_code) {
             return "Unknown error";
     }
 }
+
+/* =============================================================================
+ * Format Conversion Functions
+ * ===========================================================================*/
+
+int dsf_convert_dsd_to_block_interleaved(const uint8_t *dsdiff_data,
+                                         uint8_t *dsf_data,
+                                         size_t dsdiff_size,
+                                         uint32_t channel_count,
+                                         size_t *dsf_size) {
+    size_t bytes_per_channel, blocks, block, ch, i;
+
+    if (!dsdiff_data || !dsf_data || !dsf_size || channel_count == 0 ||
+        dsdiff_size % channel_count != 0) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+    bytes_per_channel = dsdiff_size / channel_count;
+    blocks = bytes_per_channel / DSF_BLOCK_SIZE_PER_CHANNEL +
+             (bytes_per_channel % DSF_BLOCK_SIZE_PER_CHANNEL != 0);
+    if (blocks > SIZE_MAX / DSF_BLOCK_SIZE_PER_CHANNEL / channel_count) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+
+    for (block = 0; block < blocks; block++) {
+        const size_t first = block * DSF_BLOCK_SIZE_PER_CHANNEL;
+        const size_t left = bytes_per_channel - first;
+        const size_t count = left < DSF_BLOCK_SIZE_PER_CHANNEL ? left : DSF_BLOCK_SIZE_PER_CHANNEL;
+
+        for (ch = 0; ch < channel_count; ch++) {
+            const uint8_t *in = dsdiff_data + first * channel_count + ch;
+            uint8_t *out = dsf_data + first * channel_count + ch * DSF_BLOCK_SIZE_PER_CHANNEL;
+
+            for (i = 0; i < count; i++) {
+                out[i] = ff_reverse[in[i * channel_count]];
+            }
+            memset(out + count, 0, DSF_BLOCK_SIZE_PER_CHANNEL - count);
+        }
+    }
+    *dsf_size = blocks * DSF_BLOCK_SIZE_PER_CHANNEL * channel_count;
+    return DSF_SUCCESS;
+}
+
+int dsf_convert_dsd_to_byte_interleaved(const uint8_t *dsf_data,
+                                        uint8_t *dsdiff_data,
+                                        size_t dsf_size,
+                                        uint32_t channel_count,
+                                        size_t *dsdiff_size) {
+    size_t group_size, group, ch, i;
+
+    if (!dsf_data || !dsdiff_data || !dsdiff_size || channel_count == 0 ||
+        dsf_size % DSF_BLOCK_SIZE_PER_CHANNEL != 0 ||
+        dsf_size / DSF_BLOCK_SIZE_PER_CHANNEL % channel_count != 0) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+    group_size = (size_t)channel_count * DSF_BLOCK_SIZE_PER_CHANNEL;
+
+    for (group = 0; group < dsf_size; group += group_size) {
+        for (ch = 0; ch < channel_count; ch++) {
+            const uint8_t *in = dsf_data + group + ch * DSF_BLOCK_SIZE_PER_CHANNEL;
+            uint8_t *out = dsdiff_data + group + ch;
+
+            for (i = 0; i < DSF_BLOCK_SIZE_PER_CHANNEL; i++) {
+                out[i * channel_count] = ff_reverse[in[i]];
+            }
+        }
+    }
+    *dsdiff_size = dsf_size;
+    return DSF_SUCCESS;
+}
