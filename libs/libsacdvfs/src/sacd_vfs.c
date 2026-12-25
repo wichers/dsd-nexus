@@ -1028,7 +1028,7 @@ int sacd_vfs_file_open_mt(sacd_vfs_ctx_t *ctx, const char *path,
     f->mt_errcode = 0;
 
     /* Create buffer pools for the MT pipeline */
-    f->compressed_pool = sa_buffer_pool_init(SACD_MAX_DSD_SIZE, NULL);
+    f->compressed_pool = sa_buffer_pool_init(SACD_MAX_DST_SIZE, NULL);
     if (!f->compressed_pool) {
         cnd_destroy(&f->command_cnd);
         mtx_destroy(&f->command_mtx);
@@ -1712,7 +1712,7 @@ restart:
         }
 
         /* Read next compressed frame from SACD */
-        uint8_t frame_buffer[SACD_MAX_DSD_SIZE];
+        uint8_t frame_buffer[SACD_MAX_DST_SIZE];
         uint32_t frames_to_read = 1;
         uint16_t frame_size = 0;
 
@@ -2448,7 +2448,7 @@ static int _read_audio_region(sacd_vfs_file_t *file, uint8_t *buffer, size_t siz
         }
 
         /* Read next frame from SACD (sized for max channel count) */
-        uint8_t frame_buffer[SACD_MAX_DSD_SIZE];
+        uint8_t frame_buffer[SACD_MAX_DST_SIZE];
         uint32_t frames_to_read = 1;
         uint16_t frame_size = 0;
 
