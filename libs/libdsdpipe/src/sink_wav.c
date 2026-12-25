@@ -64,11 +64,9 @@ typedef struct dsdpipe_sink_wav_ctx_s {
     /* Configuration */
     char *base_path;            /**< Base output path (without extension) */
     int bit_depth;              /**< Requested output bit depth (16, 24, 32) */
-    int sample_rate;            /**< Output sample rate (0 = auto from source) */
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
 
-    /* Source format */
-    dsdpipe_format_t format;   /**< Source audio format */
+    dsdpipe_format_t format;   /**< Format of the PCM frames to write */
 
     /* Track state */
     uint8_t current_track;      /**< Current track number */
@@ -377,20 +375,19 @@ static drwav_uint32 build_metadata(dsdpipe_sink_wav_ctx_t *ctx,
  * Helper: Close current track safely
  *============================================================================*/
 
-static void close_current_track(dsdpipe_sink_wav_ctx_t *ctx)
+static int close_current_track(dsdpipe_sink_wav_ctx_t *ctx)
 {
     if (!ctx->track_file_open) {
-        return;
+        return DSDPIPE_OK;
     }
 
-    drwav_uninit(&ctx->wav);
+    drwav_result uninit_result = drwav_uninit(&ctx->wav);
+    int result = dsdpipe_close_written_file(ctx->wav_file);
 
-    if (ctx->wav_file) {
-        fclose(ctx->wav_file);
-        ctx->wav_file = NULL;
-    }
-
+    ctx->wav_file = NULL;
     ctx->track_file_open = false;
+
+    return (uninit_result == DRWAV_SUCCESS) ? result : DSDPIPE_ERROR_FILE_WRITE;
 }
 
 /*============================================================================
@@ -426,15 +423,6 @@ static int wav_sink_open(void *ctx, const char *path,
     wav_ctx->tracks_written = 0;
     wav_ctx->track_file_open = false;
     wav_ctx->wav_file = NULL;
-
-    /* Determine output sample rate if not specified */
-    if (wav_ctx->sample_rate == 0) {
-        if (format->sample_rate > 100000) {
-            wav_ctx->sample_rate = (int)(format->sample_rate / 32);
-        } else {
-            wav_ctx->sample_rate = (int)format->sample_rate;
-        }
-    }
 
     /* Validate bit depth, default to 24 if not specified or invalid */
     if (wav_ctx->bit_depth != 16 && wav_ctx->bit_depth != 24 &&
@@ -529,7 +517,7 @@ static int wav_sink_track_start(void *ctx, uint8_t track_number,
     drwav_data_format wav_format;
     wav_format.container = drwav_container_riff;
     wav_format.channels = wav_ctx->format.channel_count;
-    wav_format.sampleRate = (drwav_uint32)wav_ctx->sample_rate;
+    wav_format.sampleRate = wav_ctx->format.sample_rate;
 
     if (wav_ctx->bit_depth == 32) {
         wav_format.format = DR_WAVE_FORMAT_IEEE_FLOAT;
@@ -583,12 +571,12 @@ static int wav_sink_track_end(void *ctx, uint8_t track_number)
 
     (void)track_number;
 
-    if (wav_ctx->track_file_open) {
-        close_current_track(wav_ctx);
+    int result = close_current_track(wav_ctx);
+    if (result == DSDPIPE_OK) {
         wav_ctx->tracks_written++;
     }
 
-    return DSDPIPE_OK;
+    return result;
 }
 
 static int wav_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
@@ -754,8 +742,7 @@ static int wav_sink_finalize(void *ctx)
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    close_current_track(wav_ctx);
-    return DSDPIPE_OK;
+    return close_current_track(wav_ctx);
 }
 
 static uint32_t wav_sink_get_capabilities(void *ctx)
@@ -815,7 +802,6 @@ int dsdpipe_sink_wav_create(dsdpipe_sink_t **sink,
     }
 
     ctx->bit_depth = config->opts.wav.bit_depth;
-    ctx->sample_rate = config->opts.wav.sample_rate;
     ctx->track_filename_format = config->track_filename_format;
 
     new_sink->type = DSDPIPE_SINK_WAV;
@@ -824,6 +810,11 @@ int dsdpipe_sink_wav_create(dsdpipe_sink_t **sink,
     new_sink->config = *config;
     new_sink->config.path = dsdpipe_strdup(config->path);
     new_sink->is_open = false;
+    if (!new_sink->config.path) {
+        sa_free(ctx);
+        sa_free(new_sink);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
 
     *sink = new_sink;
     return DSDPIPE_OK;

@@ -38,9 +38,6 @@
 /** Maximum filename length */
 #define MAX_FILENAME_SIZE   1024
 
-/** DSD frame size in samples per channel */
-#define DSD_SAMPLES_PER_FRAME   (4704 * 8)
-
 /*============================================================================
  * DSDIFF Sink Context
  *============================================================================*/
@@ -55,11 +52,10 @@ typedef struct dsdpipe_sink_dsdiff_ctx_s {
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
 
     /* Current state */
-    dsdiff_t *dsdiff_handle;            /**< Current DSDIFF file handle */
+    dsdiff_t *dsdiff_handle;            /**< File being written, NULL if none */
     dsdpipe_format_t format;           /**< Audio format */
     uint8_t current_track;              /**< Current track number (1-based) */
-    bool track_is_open;                 /**< Whether a track file is open */
-    bool file_is_open;                  /**< Whether main file is open (edit master mode) */
+    bool track_is_open;                 /**< Between track start and end */
 
     /* Sample position tracking (for edit master markers) */
     uint64_t current_sample;            /**< Current sample position */
@@ -235,15 +231,10 @@ static void add_standard_comments(dsdiff_t *handle, const dsdpipe_metadata_t *me
     comment.comment_type = DSDIFF_COMMENT_TYPE_GENERAL;
     comment.comment_ref = 0;
 
-#ifdef _MSC_VER
-    sprintf_s(comment_text, sizeof(comment_text),
-              "Source: %s",
-              (metadata && metadata->album_title) ? metadata->album_title : "Unknown");
-#else
+    /* Titles can exceed the buffer: snprintf truncates, sprintf_s would abort */
     snprintf(comment_text, sizeof(comment_text),
              "Source: %s",
              (metadata && metadata->album_title) ? metadata->album_title : "Unknown");
-#endif
     comment.text_length = (uint32_t)strlen(comment_text);
     comment.text = comment_text;
     dsdiff_add_comment(handle, &comment);
@@ -252,28 +243,24 @@ static void add_standard_comments(dsdiff_t *handle, const dsdpipe_metadata_t *me
     comment.comment_type = DSDIFF_COMMENT_TYPE_FILE_HISTORY;
     comment.comment_ref = DSDIFF_HISTORY_CREATE_MACHINE;
 
-#ifdef _MSC_VER
-    sprintf_s(comment_text, sizeof(comment_text),
-              "Created by libdsdpipe");
-#else
-    snprintf(comment_text, sizeof(comment_text),
-             "Created by libdsdpipe");
-#endif
+    snprintf(comment_text, sizeof(comment_text), "Created by libdsdpipe");
     comment.text_length = (uint32_t)strlen(comment_text);
     comment.text = comment_text;
     dsdiff_add_comment(handle, &comment);
 }
 
+static int add_marker(dsdiff_t *handle, const dsdiff_marker_t *marker)
+{
+    return (dsdiff_add_dsd_marker(handle, marker) == DSDIFF_SUCCESS)
+           ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
+}
+
 /**
  * @brief Add PROGRAM_START marker at position 0 (edit master mode)
  */
-static void add_program_start_marker(dsdiff_t *handle)
+static int add_program_start_marker(dsdiff_t *handle)
 {
     dsdiff_marker_t marker = {0};
-
-    if (!handle) {
-        return;
-    }
 
     marker.time.hours = 0;
     marker.time.minutes = 0;
@@ -286,20 +273,16 @@ static void add_program_start_marker(dsdiff_t *handle)
     marker.text_length = 0;
     marker.marker_text = NULL;
 
-    dsdiff_add_dsd_marker(handle, &marker);
+    return add_marker(handle, &marker);
 }
 
 /**
  * @brief Add TRACK_START marker (edit master mode)
  */
-static void add_track_start_marker(dsdiff_t *handle, uint64_t sample_pos,
+static int add_track_start_marker(dsdiff_t *handle, uint64_t sample_pos,
                                    uint32_t sample_rate, const char *track_title)
 {
     dsdiff_marker_t marker = {0};
-
-    if (!handle) {
-        return;
-    }
 
     samples_to_timecode(sample_pos, sample_rate, &marker.time);
     marker.mark_type = DSDIFF_MARK_TRACK_START;
@@ -315,20 +298,16 @@ static void add_track_start_marker(dsdiff_t *handle, uint64_t sample_pos,
         marker.marker_text = NULL;
     }
 
-    dsdiff_add_dsd_marker(handle, &marker);
+    return add_marker(handle, &marker);
 }
 
 /**
  * @brief Add TRACK_STOP marker (edit master mode)
  */
-static void add_track_stop_marker(dsdiff_t *handle, uint64_t sample_pos,
+static int add_track_stop_marker(dsdiff_t *handle, uint64_t sample_pos,
                                   uint32_t sample_rate)
 {
     dsdiff_marker_t marker = {0};
-
-    if (!handle) {
-        return;
-    }
 
     samples_to_timecode(sample_pos, sample_rate, &marker.time);
     marker.mark_type = DSDIFF_MARK_TRACK_STOP;
@@ -338,46 +317,28 @@ static void add_track_stop_marker(dsdiff_t *handle, uint64_t sample_pos,
     marker.text_length = 0;
     marker.marker_text = NULL;
 
-    dsdiff_add_dsd_marker(handle, &marker);
+    return add_marker(handle, &marker);
 }
 
 /**
- * @brief Close the current track file (per-track mode)
+ * @brief Finalize and close the file being written, if any
  */
-static void close_current_track(dsdpipe_sink_dsdiff_ctx_t *ctx)
+static int close_file(dsdpipe_sink_dsdiff_ctx_t *ctx)
 {
-    if (!ctx->track_is_open || !ctx->dsdiff_handle || ctx->edit_master) {
-        return;
+    if (!ctx->dsdiff_handle) {
+        return DSDPIPE_OK;
     }
 
-    /* Finalize and close DSDIFF file */
-    dsdiff_finalize(ctx->dsdiff_handle);
-    dsdiff_close(ctx->dsdiff_handle);
+    int finalize_result = dsdiff_finalize(ctx->dsdiff_handle);
+    int close_result = dsdiff_close(ctx->dsdiff_handle);
 
     ctx->dsdiff_handle = NULL;
     ctx->track_is_open = false;
 
-    /* Clear track metadata */
-    dsdpipe_metadata_free(&ctx->track_metadata);
-    dsdpipe_metadata_init(&ctx->track_metadata);
-}
-
-/**
- * @brief Close the edit master file
- */
-static void close_edit_master(dsdpipe_sink_dsdiff_ctx_t *ctx)
-{
-    if (!ctx->file_is_open || !ctx->dsdiff_handle || !ctx->edit_master) {
-        return;
+    if (finalize_result != DSDIFF_SUCCESS || close_result != DSDIFF_SUCCESS) {
+        return DSDPIPE_ERROR_FILE_WRITE;
     }
-
-    /* Finalize and close DSDIFF file */
-    dsdiff_finalize(ctx->dsdiff_handle);
-    dsdiff_close(ctx->dsdiff_handle);
-
-    ctx->dsdiff_handle = NULL;
-    ctx->file_is_open = false;
-    ctx->track_is_open = false;
+    return DSDPIPE_OK;
 }
 
 /**
@@ -512,11 +473,11 @@ static int dsdiff_sink_open(void *ctx, const char *path,
             return result;
         }
 
-        /* Add PROGRAM_START marker at position 0 */
-        add_program_start_marker(dsdiff_ctx->dsdiff_handle);
+        result = add_program_start_marker(dsdiff_ctx->dsdiff_handle);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
         dsdiff_ctx->markers_added++;
-
-        dsdiff_ctx->file_is_open = true;
     }
 
     dsdiff_ctx->is_open = true;
@@ -531,12 +492,8 @@ static void dsdiff_sink_close(void *ctx)
         return;
     }
 
-    /* Close any open track (per-track mode) */
-    if (!dsdiff_ctx->edit_master) {
-        close_current_track(dsdiff_ctx);
-    } else {
-        close_edit_master(dsdiff_ctx);
-    }
+    close_file(dsdiff_ctx);
+    dsdpipe_metadata_free(&dsdiff_ctx->track_metadata);
 
     /* Free album metadata */
     if (dsdiff_ctx->have_album_metadata) {
@@ -579,15 +536,18 @@ static int dsdiff_sink_track_start(void *ctx, uint8_t track_number,
         dsdiff_ctx->track_start_sample = dsdiff_ctx->current_sample;
 
         const char *title = metadata ? metadata->track_title : NULL;
-        add_track_start_marker(dsdiff_ctx->dsdiff_handle,
-                               dsdiff_ctx->track_start_sample,
-                               dsdiff_ctx->format.sample_rate,
-                               title);
+        result = add_track_start_marker(dsdiff_ctx->dsdiff_handle,
+                                        dsdiff_ctx->track_start_sample,
+                                        dsdiff_ctx->format.sample_rate,
+                                        title);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
         dsdiff_ctx->markers_added++;
         dsdiff_ctx->track_is_open = true;
     } else {
         /* Per-track mode: create new file */
-        close_current_track(dsdiff_ctx);
+        close_file(dsdiff_ctx);
 
         char *filename = generate_track_filename(dsdiff_ctx->base_path, metadata,
                                                  dsdiff_ctx->track_filename_format);
@@ -622,11 +582,12 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
 
     (void)track_number;  /* Unused, we track current_track internally */
 
+    int result;
     if (dsdiff_ctx->edit_master) {
         /* Edit master mode: add TRACK_STOP marker */
-        add_track_stop_marker(dsdiff_ctx->dsdiff_handle,
-                              dsdiff_ctx->current_sample,
-                              dsdiff_ctx->format.sample_rate);
+        result = add_track_stop_marker(dsdiff_ctx->dsdiff_handle,
+                                       dsdiff_ctx->current_sample,
+                                       dsdiff_ctx->format.sample_rate);
         dsdiff_ctx->markers_added++;
         dsdiff_ctx->track_is_open = false;
 
@@ -658,16 +619,13 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
         }
     } else {
         /* Per-track mode: finalize and close file */
-        close_current_track(dsdiff_ctx);
+        result = close_file(dsdiff_ctx);
     }
 
-    dsdiff_ctx->tracks_written++;
-
-    /* Clear track metadata */
-    dsdpipe_metadata_free(&dsdiff_ctx->track_metadata);
-    dsdpipe_metadata_init(&dsdiff_ctx->track_metadata);
-
-    return DSDPIPE_OK;
+    if (result == DSDPIPE_OK) {
+        dsdiff_ctx->tracks_written++;
+    }
+    return result;
 }
 
 static int dsdiff_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
@@ -697,8 +655,8 @@ static int dsdiff_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
             return DSDPIPE_ERROR_WRITE;
         }
 
-        /* Update sample counter: DST frame = DSD_SAMPLES_PER_FRAME samples per channel */
-        dsdiff_ctx->current_sample += DSD_SAMPLES_PER_FRAME;
+        dsdiff_ctx->current_sample += dsdiff_ctx->format.sample_rate /
+                                      dsdiff_ctx->format.frame_rate;
     } else {
         /* Write DSD data */
         uint32_t written = 0;
@@ -728,14 +686,7 @@ static int dsdiff_sink_finalize(void *ctx)
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    /* Close any open file */
-    if (dsdiff_ctx->edit_master) {
-        close_edit_master(dsdiff_ctx);
-    } else {
-        close_current_track(dsdiff_ctx);
-    }
-
-    return DSDPIPE_OK;
+    return close_file(dsdiff_ctx);
 }
 
 static uint32_t dsdiff_sink_get_capabilities(void *ctx)
@@ -822,6 +773,11 @@ int dsdpipe_sink_dsdiff_create(dsdpipe_sink_t **sink,
     new_sink->config = *config;
     new_sink->config.path = dsdpipe_strdup(config->path);
     new_sink->is_open = false;
+    if (!new_sink->config.path) {
+        sa_free(ctx);
+        sa_free(new_sink);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
 
     *sink = new_sink;
     return DSDPIPE_OK;

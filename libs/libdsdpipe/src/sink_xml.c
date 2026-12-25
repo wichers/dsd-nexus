@@ -662,7 +662,7 @@ static int xml_sink_finalize(void *ctx)
 
 cleanup:
     if (fd) {
-        fclose(fd);
+        result = dsdpipe_close_written_file(fd);
     }
     XMLDoc_free(&doc);
 
