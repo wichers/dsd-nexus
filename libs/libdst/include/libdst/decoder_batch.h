@@ -31,7 +31,7 @@ typedef struct dst_batch_decoder_s dst_batch_decoder_t;
 /**
  * @brief Create a batch decoder with its own thread pool
  *
- * @param channel_count  Audio channels (2 for stereo, 6 for multichannel)
+ * @param channel_count  Audio channels (1 to 6)
  * @param thread_count   Number of worker threads (0 = auto-detect CPU cores)
  * @return Decoder handle, or NULL on failure
  */
@@ -43,7 +43,7 @@ DST_API dst_batch_decoder_t *dst_batch_decoder_create(int channel_count, int thr
  * Allows sharing a thread pool across multiple decoders/converters.
  * The caller retains ownership of the pool.
  *
- * @param channel_count  Audio channels (2 for stereo, 6 for multichannel)
+ * @param channel_count  Audio channels (1 to 6)
  * @param pool           Existing thread pool to use
  * @return Decoder handle, or NULL on failure
  */
@@ -63,14 +63,17 @@ void DST_API dst_batch_decoder_destroy(dst_batch_decoder_t *decoder);
 /**
  * @brief Decode multiple DST frames in parallel
  *
- * Decodes up to 'count' DST frames in parallel using the thread pool.
- * Results are guaranteed to be in the same order as inputs.
+ * Results are in the same order as inputs. Frames are independent: a damaged
+ * frame does not stop the others, and its output size is set to 0. No worker
+ * touches the buffers after this function returns.
+ *
+ * Calls on the same decoder must not overlap.
  *
  * @param decoder       Batch decoder instance
  * @param inputs        Array of pointers to input DST frame data
  * @param input_sizes   Array of input frame sizes in bytes
  * @param outputs       Array of pointers to output DSD buffers (pre-allocated)
- * @param output_sizes  Array to receive output sizes (in bytes)
+ * @param output_sizes  Array to receive output sizes in bytes, 0 for a failed frame
  * @param count         Number of frames to decode
  * @return 0 on success, first error code on failure
  *
