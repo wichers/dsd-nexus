@@ -191,43 +191,17 @@ int dsdiff_io_get_file_size(dsdiff_io_t *io, uint64_t *size) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
+    /* fstat() does not see bytes that are still in the stdio buffer */
+    if (io->mode != DSDIFF_FILE_MODE_READ && fflush(io->file) != 0) {
+        return DSDIFF_ERROR_WRITE_FAILED;
+    }
+
     struct sa_stat_s buf;
     if (sa_fstat(sa_fileno(io->file), &buf) != 0) {
         return DSDIFF_ERROR_READ_FAILED;
     }
     *size = (uint64_t)buf.st_size;
 
-    return DSDIFF_SUCCESS;
-}
-
-int dsdiff_io_preallocate(dsdiff_io_t *io, uint64_t extra_bytes) {
-    uint64_t current_size;
-    int64_t position;
-    int ret;
-
-    if (!io || !io->file) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    struct sa_stat_s st;
-    if (sa_fstat(sa_fileno(io->file), &st) != 0) {
-        return DSDIFF_ERROR_READ_FAILED;
-    }
-    current_size = (uint64_t)st.st_size;
-
-    position = sa_ftell64(io->file);
-    if (position < 0) {
-        return DSDIFF_ERROR_SEEK_FAILED;
-    }
-
-    ret = sa_chsize(sa_fileno(io->file), (int64_t)(current_size + extra_bytes));
-    if (ret != 0) {
-        return DSDIFF_ERROR_WRITE_FAILED;
-    }
-
-    if (sa_fseek64(io->file, position, SEEK_SET) != 0) {
-        return DSDIFF_ERROR_SEEK_FAILED;
-    }
     return DSDIFF_SUCCESS;
 }
 
@@ -475,10 +449,6 @@ int dsdiff_io_read_pstring(dsdiff_io_t *io, uint16_t *length,
     }
 
     str_len = len;
-
-    if (str_len > *length) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
 
     if (str_len >= buffer_size) {
         return DSDIFF_ERROR_INVALID_ARG;
