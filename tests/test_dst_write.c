@@ -3,7 +3,6 @@
  * Copyright (c) 2026 Alexander Wichers
  *
  * @brief Unit tests for DST file writing operations using CMocka
- * Converted from: DSTWriteTest.cpp
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -56,6 +55,34 @@ static int group_teardown(void **state)
     remove("test_dst_markers.dff");
     remove("test_dst_framerate.dff");
     return 0;
+}
+
+static dsdiff_t *open_file(const char *filename)
+{
+    dsdiff_t *file = NULL;
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, filename), DSDIFF_SUCCESS);
+    return file;
+}
+
+/* Reads the next frame, whose bytes must all have the same value */
+static void assert_next_frame(dsdiff_t *file, uint32_t expected_size, uint8_t value)
+{
+    uint8_t data[1024];
+    uint32_t size;
+
+    assert_int_equal(dsdiff_read_dst_frame(file, data, sizeof(data), &size), DSDIFF_SUCCESS);
+    assert_int_equal(size, expected_size);
+    for (uint32_t i = 0; i < size; i++) {
+        assert_int_equal(data[i], value);
+    }
+}
+
+static void assert_no_more_frames(dsdiff_t *file)
+{
+    uint8_t data[1024];
+    uint32_t size;
+    assert_int_equal(dsdiff_read_dst_frame(file, data, sizeof(data), &size), DSDIFF_ERROR_END_OF_DATA);
 }
 
 /* =============================================================================
@@ -112,7 +139,13 @@ static void test_dst_write_basic(void **state)
     sa_free(data_1);
     sa_free(data_2);
 
-    dsdiff_finalize(file);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    file = open_file("test_dst_basic.dff");
+    assert_next_frame(file, 200, 1);
+    assert_next_frame(file, 100, 2);
+    assert_no_more_frames(file);
     dsdiff_close(file);
 }
 
@@ -209,7 +242,18 @@ static void test_dst_write_stereo(void **state)
     ret = dsdiff_set_emid(file, emid);
     assert_int_equal(ret, DSDIFF_SUCCESS);
 
-    dsdiff_finalize(file);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    file = open_file("test_dst_stereo.dff");
+    dsdiff_loudspeaker_config_t config;
+    dsdiff_comment_t comment_out;
+    assert_int_equal(dsdiff_get_loudspeaker_config(file, &config), DSDIFF_SUCCESS);
+    assert_int_equal(config, DSDIFF_LS_CONFIG_STEREO);
+    assert_int_equal(dsdiff_get_comment(file, 1, &comment_out), DSDIFF_SUCCESS);
+    assert_int_equal(comment_out.comment_ref, 66);
+    assert_string_equal(comment_out.text, text1);
+    assert_next_frame(file, 100, 1);
     dsdiff_close(file);
 }
 
@@ -258,7 +302,23 @@ static void test_dst_write_with_crc(void **state)
     sa_free(data_2);
     sa_free(crc_1);
 
-    dsdiff_finalize(file);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    file = open_file("test_dst_crc.dff");
+    uint8_t frame[256], crc[10], expected_crc[10];
+    uint32_t frame_size, crc_size;
+    int has_crc;
+    memset(expected_crc, 1, sizeof(expected_crc));
+    assert_int_equal(dsdiff_has_dst_crc(file, &has_crc), DSDIFF_SUCCESS);
+    assert_int_equal(has_crc, 1);
+    for (int i = 0; i < 2; i++) {
+        assert_int_equal(dsdiff_read_dst_frame_with_crc(file, frame, sizeof(frame), &frame_size,
+                                                        crc, sizeof(crc), &crc_size), DSDIFF_SUCCESS);
+        assert_int_equal(frame_size, i == 0 ? 200 : 100);
+        assert_int_equal(crc_size, sizeof(expected_crc));
+        assert_memory_equal(crc, expected_crc, sizeof(expected_crc));
+    }
     dsdiff_close(file);
 }
 
@@ -304,7 +364,18 @@ static void test_dst_write_different_sizes(void **state)
 
     sa_free(data);
 
-    dsdiff_finalize(file);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    file = open_file("test_dst_sizes.dff");
+    for (int j = 0; j < 10; j++) {
+        for (int i = 0; i < 10; i++) {
+            uint32_t expected = ((datasize / 11) * i) + i;
+            if (expected < 5) expected = 5 + i + j;
+            assert_next_frame(file, expected, (uint8_t)i);
+        }
+    }
+    assert_no_more_frames(file);
     dsdiff_close(file);
 }
 
@@ -418,8 +489,8 @@ static void test_dst_write_all_comments(void **state)
     ret = dsdiff_add_comment(file, &comment);
     assert_int_equal(ret, DSDIFF_SUCCESS);
 
-    dsdiff_finalize(file);
-    dsdiff_close(file);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
 }
 
 /* =============================================================================
@@ -482,8 +553,8 @@ static void test_dst_write_all_markers(void **state)
     ret = dsdiff_add_dsd_marker(file, &marker);
     assert_int_equal(ret, DSDIFF_SUCCESS);
 
-    dsdiff_finalize(file);
-    dsdiff_close(file);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
 }
 
 /* =============================================================================
@@ -537,7 +608,16 @@ static void test_dst_write_with_framerate(void **state)
     ret = dsdiff_set_dst_frame_rate(file, 80);
     assert_int_equal(ret, DSDIFF_SUCCESS);
 
-    dsdiff_finalize(file);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    file = open_file("test_dst_framerate.dff");
+    uint16_t frame_rate;
+    uint32_t frame_count;
+    assert_int_equal(dsdiff_get_dst_frame_rate(file, &frame_rate), DSDIFF_SUCCESS);
+    assert_int_equal(frame_rate, 80);
+    assert_int_equal(dsdiff_get_dst_frame_count(file, &frame_count), DSDIFF_SUCCESS);
+    assert_int_equal(frame_count, 100);
     dsdiff_close(file);
 }
 
