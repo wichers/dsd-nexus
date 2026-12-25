@@ -591,11 +591,6 @@ int dsdpipe_sink_xml_create(dsdpipe_sink_t *sink);
 int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename);
 
 /**
- * @brief Create ID3 tag file sink
- */
-int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track);
-
-/**
  * @brief Destroy sink
  */
 void dsdpipe_sink_destroy(dsdpipe_sink_t *sink);
