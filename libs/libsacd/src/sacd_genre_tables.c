@@ -22,7 +22,12 @@
 
 #define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
 
-static const char *const genre_general[] =
+const char *const album_category[] =
+{
+    "Not used", "General", "Japanese"
+};
+
+const char *const album_genre_general[] =
 {
     "Reserved",
     "Not defined",
@@ -56,7 +61,7 @@ static const char *const genre_general[] =
     "Blues"
 };
 
-static const char *const genre_japanese[] =
+const char *const album_genre_japanese[] =
 {
     "音楽：演歌",
     "音楽：ポップス歌謡曲",
@@ -89,9 +94,9 @@ const char *sacd_genre_string(uint8_t genre_table, uint16_t genre_index)
 {
     switch (genre_table) {
     case CATEGORY_GENERAL:
-        return genre_index < COUNT_OF(genre_general) ? genre_general[genre_index] : NULL;
+        return genre_index < COUNT_OF(album_genre_general) ? album_genre_general[genre_index] : NULL;
     case CATEGORY_JAPANESE:
-        return genre_index < COUNT_OF(genre_japanese) ? genre_japanese[genre_index] : NULL;
+        return genre_index < COUNT_OF(album_genre_japanese) ? album_genre_japanese[genre_index] : NULL;
     default:
         return NULL;
     }

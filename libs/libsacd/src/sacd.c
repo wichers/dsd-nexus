@@ -51,6 +51,7 @@ struct sacd_s {
     area_toc_t *st_area_toc;            /* NULL without a (readable) stereo area */
     area_toc_t *mc_area_toc;            /* NULL without a (readable) multi-channel area */
     channel_t current_channel_type;
+    uint32_t current_frame[2];          /* Of each channel_t */
 };
 
 area_toc_t *sacd_get_selected_area_toc(sacd_t *ctx)
@@ -1288,18 +1289,71 @@ int sacd_read_raw_sectors(sacd_t *ctx, uint32_t sector_pos,
     return SACD_OK;
 }
 
+int sacd_get_current_frame_num(sacd_t *ctx, uint32_t *frame_num)
+{
+    if (!ctx || !frame_num)
+        return (SACD_INVALID_ARGUMENT);
+
+    if (!ctx->initialized)
+        return (SACD_UNINITIALIZED);
+
+    *frame_num = ctx->current_frame[ctx->current_channel_type];
+    return SACD_OK;
+}
+
+int sacd_set_current_frame_num(sacd_t *ctx, uint32_t frame_num)
+{
+    if (!ctx)
+        return (SACD_INVALID_ARGUMENT);
+
+    if (!ctx->initialized)
+        return (SACD_UNINITIALIZED);
+
+    if (frame_num > sacd_area_toc_get_total_play_time(sacd_get_selected_area_toc(ctx)))
+        return (SACD_INVALID_ARGUMENT);
+
+    ctx->current_frame[ctx->current_channel_type] = frame_num;
+    return SACD_OK;
+}
+
+int sacd_get_track_area_sector_range(sacd_t *ctx, channel_t area_type, uint32_t *track_area_start,
+                                     uint16_t *track_area_length)
+{
+    if (!ctx || !track_area_start || !track_area_length ||
+        (area_type != TWO_CHANNEL && area_type != MULTI_CHANNEL))
+        return (SACD_INVALID_ARGUMENT);
+
+    if (!ctx->initialized)
+        return (SACD_UNINITIALIZED);
+
+    if (area_type == MULTI_CHANNEL) {
+        *track_area_start = ctx->master_toc->mc_toc_area1_start;
+        *track_area_length = ctx->master_toc->mc_toc_area_length;
+    } else {
+        *track_area_start = ctx->master_toc->st_toc_area1_start;
+        *track_area_length = ctx->master_toc->st_toc_area_length;
+    }
+    return SACD_OK;
+}
+
 static int read_frames(sacd_t *ctx, audio_packet_data_type_t data_type, uint32_t max_frame_size,
                        uint8_t *data, uint32_t frame_nr_start, uint32_t *frame_count,
                        uint16_t *frame_size)
 {
-    const uint32_t requested = *frame_count;
+    const bool use_current = frame_nr_start == FRAME_START_USE_CURRENT;
+    uint32_t *current = &ctx->current_frame[ctx->current_channel_type];
     area_toc_t *area_toc = sacd_get_selected_area_toc(ctx);
+    uint32_t requested = *frame_count;
     uint32_t total;
 
     if (!area_toc)
         return (SACD_NOT_AVAILABLE);
 
     total = sacd_area_toc_get_total_play_time(area_toc);
+    if (use_current) {
+        frame_nr_start = *current;
+        requested = SAMIN(requested, total - frame_nr_start);
+    }
     if (frame_nr_start > total || requested > total - frame_nr_start)
         return (SACD_INVALID_ARGUMENT);
 
@@ -1315,6 +1369,8 @@ static int read_frames(sacd_t *ctx, audio_packet_data_type_t data_type, uint32_t
         if (frame_size)
             frame_size[i] = (uint16_t)length;
         *frame_count = i + 1;
+        if (use_current)
+            *current = frame_nr_start + i + 1;
     }
 
     return SACD_OK;

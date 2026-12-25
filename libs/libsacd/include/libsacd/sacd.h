@@ -65,6 +65,9 @@ extern "C" {
 #define SACD_MAX_DST_SIZE (SACD_MAX_DSD_SIZE + 1)
 #define SACD_MAX_SUPPLEMENTARY_SIZE (SACD_FRAME_SIZE_64 * 8)
 
+/** Frame number for reading at the current position, see sacd_set_current_frame_num() */
+#define FRAME_START_USE_CURRENT 0xFFFFFFFF
+
 typedef enum {
 
 	SACD_OK = 0,
@@ -93,6 +96,9 @@ typedef enum {
 
     SACD_INVALID_FORMAT,
     /**< The file or disc was read, but does not hold a usable SACD. */
+
+    SACD_SECTOR_READER_INIT_FAILED = SACD_INVALID_FORMAT,
+    /**< Other name of SACD_INVALID_FORMAT. */
 
     SACD_ITEM_NOT_AVAILABLE
     /**< Requested metadata item is not present (e.g., text field not populated
@@ -256,6 +262,32 @@ typedef struct
 typedef struct sacd_s sacd_t;
 typedef struct sacd_input_s sacd_input_t;
 typedef struct area_toc_s area_toc_t;
+
+/**
+ * @brief Options for album directory/path generation.
+ */
+typedef enum {
+    SACD_PATH_TITLE_ONLY = 0,        /**< "Album Title" format */
+    SACD_PATH_ARTIST_TITLE = 1,      /**< "Artist - Album Title" format */
+    SACD_PATH_YEAR_ARTIST_TITLE = 2  /**< "Year - Artist - Album Title" format */
+} sacd_path_format_t;
+
+/**
+ * @brief Options for track filename generation.
+ */
+typedef enum {
+    SACD_TRACK_NUM_TITLE = 0,        /**< "NN - Title" format */
+    SACD_TRACK_NUM_ARTIST_TITLE = 1, /**< "NN - Artist - Title" format */
+    SACD_TRACK_NUM_ONLY = 2          /**< "NN" format (track number only) */
+} sacd_track_format_t;
+
+/** Names of the values of category_t */
+SACD_API extern const char *const album_category[3];
+
+/** All genres of CATEGORY_GENERAL and CATEGORY_JAPANESE, in UTF-8, for example to offer a
+ *  choice. sacd_genre_string() is the safe way to look up a genre of a disc. */
+SACD_API extern const char *const album_genre_general[30];
+SACD_API extern const char *const album_genre_japanese[25];
 
 /**
  * @brief Names a genre returned by the genre getters, in UTF-8.
@@ -958,6 +990,165 @@ SACD_API int sacd_get_track_pause(sacd_t* ctx, uint8_t track_num,
  * Audio Data Retrieval
  * ======================================================================== */
 
+/* ========================================================================
+ * Frame Position Management
+ * ======================================================================== */
+
+/**
+ * @brief Gets the current frame number, the next one that a read with
+ *        FRAME_START_USE_CURRENT returns.
+ *
+ * Each area has its own position. It is 0 after sacd_init().
+ *
+ * @param[in]  ctx       Pointer to the sacd_t context
+ * @param[out] frame_num Pointer to receive the frame number (75 frames per second); equal to
+ *                       the total play time after the last frame
+ *
+ * @return SACD_OK on success, SACD_UNINITIALIZED if reader not initialized
+ *
+ * @see sacd_set_current_frame_num
+ */
+SACD_API int sacd_get_current_frame_num(sacd_t* ctx, uint32_t* frame_num);
+
+/**
+ * @brief Sets the current frame number for seeking.
+ *
+ * @param[in,out] ctx       Pointer to the sacd_t context
+ * @param[in]     frame_num Frame number in the selected area (75 frames per second), at most
+ *                          its total play time
+ *
+ * @return SACD_OK on success, SACD_UNINITIALIZED if reader not initialized,
+ *         SACD_INVALID_ARGUMENT if the area is shorter
+ *
+ * @see sacd_get_current_frame_num
+ * @see sacd_get_track_index_start for the first frame of a track
+ */
+SACD_API int sacd_set_current_frame_num(sacd_t* ctx, uint32_t frame_num);
+
+/**
+ * @brief Gets the sectors of an area's table of contents (Area TOC).
+ *
+ * @param[in]  ctx               Pointer to the sacd_t context
+ * @param[in]  area_type         Area type (TWO_CHANNEL or MULTI_CHANNEL)
+ * @param[out] track_area_start  Pointer to receive the first sector LSN of its first copy, 0
+ *                               if the disc does not have the area
+ * @param[out] track_area_length Pointer to receive the length of one copy in sectors
+ *
+ * @return SACD_OK on success, SACD_UNINITIALIZED if reader not initialized
+ *
+ * @see sacd_get_frame_sector_range for the sectors of the audio
+ */
+SACD_API int sacd_get_track_area_sector_range(sacd_t* ctx, channel_t area_type,
+                                         uint32_t* track_area_start,
+                                         uint16_t* track_area_length);
+
+/* ========================================================================
+ * Helper Functions (Filename and Path Generation)
+ * ======================================================================== */
+
+/**
+ * @brief Gets a human-readable speaker configuration string for the current area.
+ *
+ * Returns strings like "2.0 Stereo", "5.0 Surround", "5.1 Surround", or "Unknown".
+ *
+ * @param[in] ctx Pointer to the sacd_t context
+ *
+ * @return Static string describing the speaker configuration.
+ *         Returns "Unknown" if ctx is NULL or area not selected.
+ *
+ * @note The returned pointer is to static string data; do not free.
+ */
+SACD_API const char *sacd_get_speaker_config_string(sacd_t *ctx);
+
+/**
+ * @brief Gets a human-readable frame format string for the current area.
+ *
+ * Returns strings like "DST", "DSD (3-in-14)", "DSD (3-in-16)", or "Unknown".
+ *
+ * @param[in] ctx Pointer to the sacd_t context
+ *
+ * @return Static string describing the frame format.
+ *         Returns "Unknown" if ctx is NULL or area not selected.
+ *
+ * @note The returned pointer is to static string data; do not free.
+ */
+SACD_API const char *sacd_get_frame_format_string(sacd_t *ctx);
+
+/**
+ * @brief Generates a sanitized album directory name from disc metadata.
+ *
+ * Creates a directory name suitable for filesystem use based on album metadata.
+ * Does not include any path prefix or disc subdirectory; the name of a disc from a set
+ * ends in its number, like "Album Title (Disc 2 of 3)".
+ *
+ * @param[in] ctx          Pointer to the sacd_t context
+ * @param[in] format       Path format option (title only, artist-title, or year-artist-title)
+ * @param[in] text_channel Text channel number (1-based) for metadata lookup
+ *
+ * @return Newly allocated string with the album directory name, or NULL on error.
+ *         Caller must free with sa_free().
+ *
+ * Example outputs:
+ * - SACD_PATH_TITLE_ONLY: "Album Title"
+ * - SACD_PATH_ARTIST_TITLE: "Artist Name - Album Title"
+ * - SACD_PATH_YEAR_ARTIST_TITLE: "2023 - Artist Name - Album Title"
+ */
+SACD_API char *sacd_get_album_dir(sacd_t *ctx,
+                                         sacd_path_format_t format,
+                                         uint8_t text_channel);
+
+/**
+ * @brief Generates a full album path including disc subdirectory if needed.
+ *
+ * For multi-disc albums, appends a disc subdirectory (e.g., "Album/Disc 1").
+ * For single-disc albums, returns just the album directory.
+ *
+ * @param[in] ctx          Pointer to the sacd_t context
+ * @param[in] format       Path format option (title only, artist-title, or year-artist-title)
+ * @param[in] text_channel Text channel number (1-based) for metadata lookup
+ *
+ * @return Newly allocated string with the full album path, or NULL on error.
+ *         Caller must free with sa_free().
+ *
+ * Example outputs:
+ * - Single disc: "Artist Name - Album Title"
+ * - Multi-disc: "Artist Name - Album Title/Disc 2"
+ */
+SACD_API char *sacd_get_album_path(sacd_t *ctx,
+                                          sacd_path_format_t format,
+                                          uint8_t text_channel);
+
+/**
+ * @brief Generates a sanitized track filename from track metadata.
+ *
+ * Creates a filename suitable for filesystem use. Does not include file extension.
+ *
+ * This function uses:
+ * - Track text from the Area TOC (title, performer)
+ * - Disc/album artist from the Master TOC as fallback if no track performer
+ *
+ * @param[in] ctx          Pointer to the sacd_t context
+ * @param[in] track_num    Track number (1-based)
+ * @param[in] format       Track filename format option
+ * @param[in] text_channel Text channel number (1-based) for metadata lookup
+ *
+ * @return Newly allocated string with the track filename, or NULL on error.
+ *         Caller must free with sa_free().
+ *
+ * Example outputs:
+ * - SACD_TRACK_NUM_TITLE: "01 - Track Title"
+ * - SACD_TRACK_NUM_ARTIST_TITLE: "01 - Artist Name - Track Title"
+ * - SACD_TRACK_NUM_ONLY: "01"
+ *
+ * @note Track numbers are zero-padded to 2 digits.
+ * @note Characters invalid for filenames are replaced with underscores.
+ * @note Of a list of performers, only the first one is used.
+ */
+SACD_API char *sacd_get_track_filename(sacd_t *ctx,
+                                              uint8_t track_num,
+                                              sacd_track_format_t format,
+                                              uint8_t text_channel);
+
 /**
  * @brief Retrieves main audio data for one or more frames.
  *
@@ -967,7 +1158,9 @@ SACD_API int sacd_get_track_pause(sacd_t* ctx, uint8_t track_num,
  *
  * @param[in]     ctx            Pointer to the sacd_t context
  * @param[out]    data         Buffer to receive the audio data, SACD_MAX_DST_SIZE bytes per frame
- * @param[in]     frame_nr_start Starting frame number
+ * @param[in]     frame_nr_start Starting frame number, or FRAME_START_USE_CURRENT to read at the
+ *                             current position and move it behind the frames that were read. At
+ *                             the end of the area fewer frames are read, finally 0.
  * @param[in,out] frame_count   Input: number of frames to read
  *                               Output: number of frames successfully read
  * @param[out]    frame_size     Array to receive size of each frame (required for DST, optional for DSD)
@@ -991,7 +1184,9 @@ SACD_API int sacd_get_sound_data(sacd_t* ctx, uint8_t* data,
  * @param[in]     ctx            Pointer to the sacd_t context
  * @param[out]    data         Buffer to receive the supplementary data,
  *                             SACD_MAX_SUPPLEMENTARY_SIZE bytes per frame
- * @param[in]     frame_nr_start Starting frame number
+ * @param[in]     frame_nr_start Starting frame number, or FRAME_START_USE_CURRENT to read at the
+ *                             current position and move it behind the frames that were read. At
+ *                             the end of the area fewer frames are read, finally 0.
  * @param[in,out] frame_count   Input: number of frames to read
  *                               Output: number of frames successfully read
  * @param[out]    frame_size     Array to receive size of each frame's supplementary data

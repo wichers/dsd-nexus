@@ -36,6 +36,7 @@
 #endif
 
 #include <libsacd/sacd.h>
+#include <libsautil/mem.h>
 
 #include "iso_builder.h"
 #include "sacd_specification.h"
@@ -452,6 +453,142 @@ static void test_two_areas(void **state)
     iso_free(&image);
 }
 
+static void check_read_at_position(sacd_t *ctx, const iso_area_t *area, uint32_t requested,
+                                   uint32_t expected_frame, uint32_t expected_count)
+{
+    uint8_t *data = malloc((size_t)requested * SACD_MAX_DST_SIZE);
+    uint16_t *sizes = calloc(requested, sizeof(*sizes));
+    uint32_t count = requested, position;
+    size_t offset = 0;
+
+    assert_non_null(data);
+    assert_non_null(sizes);
+    assert_int_equal(sacd_get_current_frame_num(ctx, &position), SACD_OK);
+    assert_int_equal(position, expected_frame);
+    assert_int_equal(sacd_get_sound_data(ctx, data, FRAME_START_USE_CURRENT, &count, sizes),
+                     SACD_OK);
+    assert_int_equal(count, expected_count);
+    for (uint32_t i = 0; i < count; i++) {
+        const size_t size = iso_pattern_frame((void *)area, expected_frame + i, s_expected);
+
+        assert_int_equal(sizes[i], size);
+        assert_memory_equal(data + offset, s_expected, size);
+        offset += size;
+    }
+    assert_int_equal(sacd_get_current_frame_num(ctx, &position), SACD_OK);
+    assert_int_equal(position, expected_frame + expected_count);
+    free(sizes);
+    free(data);
+}
+
+/* The way a player reads: seek once, then always the next frames */
+static void test_playback_position(void **state)
+{
+    iso_disc_t disc;
+    iso_image_t image;
+    sacd_t *ctx = sacd_create();
+    uint32_t total, position, start;
+
+    (void)state;
+    iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
+    disc.multichannel = disc.stereo;
+    disc.multichannel.channels = 6;
+    disc.multichannel.format = FRAME_FORMAT_DST;
+    disc.multichannel.opaque = &disc.multichannel;
+    iso_build(&disc, &image);
+    assert_int_equal(sacd_get_current_frame_num(ctx, &position), SACD_UNINITIALIZED);
+    assert_int_equal(open_image(ctx, &image), SACD_OK);
+    total = image.stereo.total_frames;
+
+    assert_int_equal(sacd_select_channel_type(ctx, TWO_CHANNEL), SACD_OK);
+    check_read_at_position(ctx, &disc.stereo, 3, 0, 3);
+    check_read_at_position(ctx, &disc.stereo, 2, 3, 2);
+
+    assert_int_equal(sacd_select_channel_type(ctx, MULTI_CHANNEL), SACD_OK);
+    assert_int_equal(sacd_get_track_index_start(ctx, 2, 1, &start), SACD_OK);
+    assert_int_equal(sacd_set_current_frame_num(ctx, start), SACD_OK);
+    check_read_at_position(ctx, &disc.multichannel, 1, start, 1);
+
+    /* Reading elsewhere does not move the position */
+    assert_true(frame_matches(ctx, &disc.multichannel, 0));
+    assert_int_equal(sacd_select_channel_type(ctx, TWO_CHANNEL), SACD_OK);
+    check_read_at_position(ctx, &disc.stereo, 1, 5, 1);
+
+    assert_int_equal(sacd_set_current_frame_num(ctx, total - 2), SACD_OK);
+    check_read_at_position(ctx, &disc.stereo, 5, total - 2, 2);
+    check_read_at_position(ctx, &disc.stereo, 5, total, 0);
+    assert_int_equal(sacd_set_current_frame_num(ctx, total + 1), SACD_INVALID_ARGUMENT);
+    sacd_destroy(ctx);
+    iso_free(&image);
+}
+
+static void assert_name(char *name, const char *expected)
+{
+    assert_non_null(name);
+    assert_string_equal(name, expected);
+    sa_free(name);
+}
+
+static void test_names(void **state)
+{
+    static const iso_track_t tracks[4] = {
+        {.frames = 5, .title = "One/Two", .performer = "Anna; Bert"},
+        {.frames = 5, .title = "Second"},
+        {.frames = 5, .performer = "Anna"},
+        {.frames = 5},
+    };
+    iso_disc_t disc;
+    iso_image_t image;
+    sacd_t *ctx = sacd_create();
+    uint32_t start;
+    uint16_t length;
+
+    (void)state;
+    assert_null(sacd_get_album_dir(ctx, SACD_PATH_TITLE_ONLY, 1));
+    assert_null(sacd_get_track_filename(ctx, 1, SACD_TRACK_NUM_ONLY, 1));
+    assert_string_equal(sacd_get_speaker_config_string(ctx), "Unknown");
+    assert_string_equal(sacd_get_frame_format_string(NULL), "Unknown");
+
+    iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
+    disc.stereo.tracks = tracks;
+    disc.stereo.track_count = 4;
+    iso_build(&disc, &image);
+    assert_int_equal(open_image(ctx, &image), SACD_OK);
+    assert_name(sacd_get_album_dir(ctx, SACD_PATH_TITLE_ONLY, 1), "Test album");
+    assert_name(sacd_get_album_dir(ctx, SACD_PATH_ARTIST_TITLE, 1), "Test artist - Test album");
+    assert_name(sacd_get_album_path(ctx, SACD_PATH_YEAR_ARTIST_TITLE, 1),
+                "2004 - Test artist - Test album");
+    assert_name(sacd_get_track_filename(ctx, 1, SACD_TRACK_NUM_ONLY, 1), "01");
+    assert_name(sacd_get_track_filename(ctx, 1, SACD_TRACK_NUM_TITLE, 1), "01 - One_Two");
+    assert_name(sacd_get_track_filename(ctx, 1, SACD_TRACK_NUM_ARTIST_TITLE, 1),
+                "01 - Anna - One_Two");
+    assert_name(sacd_get_track_filename(ctx, 2, SACD_TRACK_NUM_ARTIST_TITLE, 1),
+                "02 - Test artist - Second");
+    assert_name(sacd_get_track_filename(ctx, 3, SACD_TRACK_NUM_TITLE, 1), "03 - Track 3");
+    assert_name(sacd_get_track_filename(ctx, 3, SACD_TRACK_NUM_ARTIST_TITLE, 1), "03 - Anna");
+    assert_null(sacd_get_track_filename(ctx, 0, SACD_TRACK_NUM_TITLE, 1));
+    assert_null(sacd_get_track_filename(ctx, 5, SACD_TRACK_NUM_TITLE, 1));
+    assert_string_equal(sacd_get_speaker_config_string(ctx), "2.0 Stereo");
+    assert_string_equal(sacd_get_frame_format_string(ctx), "DSD (3-in-14)");
+    assert_int_equal(sacd_get_track_area_sector_range(ctx, TWO_CHANNEL, &start, &length),
+                     SACD_OK);
+    assert_int_equal(start, image.stereo.toc[0]);
+    assert_int_equal(length, ISO_AREA_SECTORS);
+    assert_int_equal(sacd_get_track_area_sector_range(ctx, MULTI_CHANNEL, &start, &length),
+                     SACD_OK);
+    assert_int_equal(start, 0);
+    iso_free(&image);
+
+    disc.disc_number = 2;
+    disc.disc_count = 3;
+    iso_build(&disc, &image);
+    assert_int_equal(open_image(ctx, &image), SACD_OK);
+    assert_name(sacd_get_album_dir(ctx, SACD_PATH_TITLE_ONLY, 1), "Test album (Disc 2 of 3)");
+    assert_name(sacd_get_album_path(ctx, SACD_PATH_TITLE_ONLY, 1), "Test album/Disc 2");
+    sacd_destroy(ctx);
+    iso_free(&image);
+}
+
 static void test_raw_sectors(void **state)
 {
     iso_disc_t disc;
@@ -497,7 +634,7 @@ static void test_arguments_are_checked(void **state)
     iso_build(&disc, &image);
     assert_int_equal(open_image(ctx, &image), SACD_OK);
     assert_int_equal(sacd_get_sound_data(ctx, data, 80, &count, &size), SACD_INVALID_ARGUMENT);
-    assert_int_equal(sacd_get_sound_data(ctx, data, UINT32_MAX, &count, &size),
+    assert_int_equal(sacd_get_sound_data(ctx, data, UINT32_MAX - 1, &count, &size),
                      SACD_INVALID_ARGUMENT);
     count = UINT32_MAX;
     assert_int_equal(sacd_get_sound_data(ctx, data, 2, &count, &size), SACD_INVALID_ARGUMENT);
@@ -781,6 +918,8 @@ int main(void)
         cmocka_unit_test(test_japanese_text),
         cmocka_unit_test(test_most_tracks_possible),
         cmocka_unit_test(test_two_areas),
+        cmocka_unit_test(test_playback_position),
+        cmocka_unit_test(test_names),
         cmocka_unit_test(test_raw_sectors),
         cmocka_unit_test(test_arguments_are_checked),
         cmocka_unit_test(test_backup_copies),
