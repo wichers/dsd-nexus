@@ -89,6 +89,15 @@ SACD_API int sa_dir_exists(const char *path);
 SACD_API int sa_file_exists(const char *path);
 
 /**
+ * Check if two paths lead to the same existing file, also through links.
+ *
+ * @param a UTF-8 encoded path
+ * @param b UTF-8 encoded path
+ * @return 1 if both exist and are the same file, 0 otherwise
+ */
+SACD_API int sa_same_file(const char *a, const char *b);
+
+/**
  * Construct a file path from components.
  *
  * Builds a path by joining the provided components with the appropriate
