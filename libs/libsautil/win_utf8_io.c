@@ -35,6 +35,7 @@
 #  include <config.h>
 #endif
 
+#include <errno.h>
 #include <io.h>
 #include <windows.h>
 
@@ -392,7 +393,10 @@ int rename_utf8(const char *oldname, const char *newname)
 	do {
 		if (!(wold = wchar_from_utf8(oldname))) break;
 		if (!(wnew = wchar_from_utf8(newname))) break;
-		ret = _wrename(wold, wnew);
+		if (MoveFileExW(wold, wnew, MOVEFILE_REPLACE_EXISTING))
+			ret = 0;
+		else
+			errno = EACCES;
 	} while(0);
 
 	sa_free(wold);

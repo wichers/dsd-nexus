@@ -17,8 +17,10 @@ extern "C" {
 #include <libsautil/mem.h>
 }
 
-#include <QDebug>
 #include <QDir>
+#include <QMutexLocker>
+
+#include <exception>
 
 DsdWorker::DsdWorker(QObject *parent)
     : QObject(parent)
@@ -29,6 +31,12 @@ DsdWorker::DsdWorker(QObject *parent)
 
 DsdWorker::~DsdWorker()
 {
+    destroyPipeline();
+}
+
+void DsdWorker::destroyPipeline()
+{
+    QMutexLocker locker(&m_pipeMutex);
     if (m_pipe) {
         dsdpipe_destroy(m_pipe);
         m_pipe = nullptr;
@@ -38,6 +46,8 @@ DsdWorker::~DsdWorker()
 void DsdWorker::cancel()
 {
     m_cancelled = true;
+
+    QMutexLocker locker(&m_pipeMutex);
     if (m_pipe) {
         dsdpipe_cancel(m_pipe);
     }
@@ -45,38 +55,42 @@ void DsdWorker::cancel()
 
 void DsdWorker::run(DsdPipeParameters param)
 {
-    m_cancelled = false;
-
-    int rc = configurePipeline(param);
-    if (rc != DSDPIPE_OK) {
-        QString errMsg = m_pipe
-            ? QString::fromUtf8(dsdpipe_get_error_message(m_pipe))
-            : QStringLiteral("Failed to create pipeline");
-        if (m_pipe) {
-            dsdpipe_destroy(m_pipe);
-            m_pipe = nullptr;
-        }
-        emit finished(rc, errMsg);
-        return;
-    }
-
-    /* Run the pipeline (blocks until done) */
-    rc = dsdpipe_run(m_pipe);
-
     QString errMsg;
-    if (rc != DSDPIPE_OK && rc != DSDPIPE_ERROR_CANCELLED) {
-        errMsg = QString::fromUtf8(dsdpipe_get_error_message(m_pipe));
+    int rc = DSDPIPE_ERROR_INTERNAL;
+
+    /* An exception must not leave a slot, Qt would end the application */
+    try {
+        rc = convert(param, errMsg);
+    } catch (const std::exception &e) {
+        errMsg = tr("Conversion failed: %1").arg(QString::fromUtf8(e.what()));
+    } catch (...) {
+        errMsg = tr("Conversion failed: unknown error.");
     }
 
-    dsdpipe_destroy(m_pipe);
-    m_pipe = nullptr;
-
+    destroyPipeline();
     emit finished(rc, errMsg);
+}
+
+int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)
+{
+    int rc = configurePipeline(param);
+    if (rc == DSDPIPE_OK)
+        rc = m_cancelled ? DSDPIPE_ERROR_CANCELLED : dsdpipe_run(m_pipe);
+
+    if (!m_pipe) {
+        errorMessage = tr("Failed to create pipeline");
+    } else if (rc != DSDPIPE_OK && rc != DSDPIPE_ERROR_CANCELLED) {
+        errorMessage = QString::fromUtf8(dsdpipe_get_error_message(m_pipe));
+    }
+    return rc;
 }
 
 int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 {
-    m_pipe = dsdpipe_create();
+    {
+        QMutexLocker locker(&m_pipeMutex);
+        m_pipe = dsdpipe_create();
+    }
     if (!m_pipe) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
@@ -118,6 +132,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
     /* === Generate album output directory from metadata === */
     QString finalOutputDir = param.outputDir;
+    QByteArray albumName = "album"; /* base name of the XML and CUE files */
     {
         dsdpipe_metadata_t album_meta;
         dsdpipe_metadata_init(&album_meta);
@@ -130,6 +145,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
             char *album_dir = dsdpipe_get_album_dir(&album_meta, dir_format);
             if (album_dir) {
+                albumName = album_dir;
                 QByteArray baseDir = param.outputDir.toUtf8();
                 char *album_path = sa_unique_path(baseDir.constData(),
                                                   album_dir, nullptr);
@@ -191,13 +207,31 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     }
 
     if (param.outputFormats & DSD_FORMAT_XML) {
-        rc = dsdpipe_add_sink_xml(m_pipe, outDir.constData());
+        char *xmlPath = sa_make_path(outDir.constData(), nullptr,
+                                     albumName.constData(), "xml");
+        if (!xmlPath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        rc = dsdpipe_add_sink_xml(m_pipe, xmlPath);
+        sa_free(xmlPath);
         if (rc != DSDPIPE_OK) return rc;
     }
 
     if (param.outputFormats & DSD_FORMAT_CUE) {
-        /* CUE needs a reference audio filename; use the output dir basename */
-        rc = dsdpipe_add_sink_cue(m_pipe, outDir.constData(), nullptr);
+        const char *audioExt = ".dff";
+        if (!(param.outputFormats & (DSD_FORMAT_EDIT_MASTER | DSD_FORMAT_DSDIFF))) {
+            if (param.outputFormats & DSD_FORMAT_DSF)
+                audioExt = ".dsf";
+            else if (param.outputFormats & DSD_FORMAT_WAV)
+                audioExt = ".wav";
+            else if (param.outputFormats & DSD_FORMAT_FLAC)
+                audioExt = ".flac";
+        }
+        const QByteArray audioRef = albumName + audioExt;
+
+        char *cuePath = sa_make_path(outDir.constData(), nullptr,
+                                     albumName.constData(), "cue");
+        if (!cuePath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        rc = dsdpipe_add_sink_cue(m_pipe, cuePath, audioRef.constData());
+        sa_free(cuePath);
         if (rc != DSDPIPE_OK) return rc;
     }
 
