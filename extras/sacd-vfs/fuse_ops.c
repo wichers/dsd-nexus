@@ -100,10 +100,9 @@ static int fuse_sacd_getattr(const char *path, fuse_compat_stat_t *stbuf,
     stbuf->st_uid = fuse_compat_getuid();
     stbuf->st_gid = fuse_compat_getgid();
 
-    time_t now = time(NULL);
-    FUSE_SET_STAT_ATIME(stbuf, entry.atime ? entry.atime : now);
-    FUSE_SET_STAT_MTIME(stbuf, entry.mtime ? entry.mtime : now);
-    FUSE_SET_STAT_CTIME(stbuf, entry.ctime ? entry.ctime : now);
+    FUSE_SET_STAT_ATIME(stbuf, (time_t)entry.atime);
+    FUSE_SET_STAT_MTIME(stbuf, (time_t)entry.mtime);
+    FUSE_SET_STAT_CTIME(stbuf, (time_t)entry.ctime);
 
     return 0;
 }
