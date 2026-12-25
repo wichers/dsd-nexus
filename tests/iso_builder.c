@@ -432,8 +432,8 @@ static void write_master_toc(iso_image_t *image, const iso_disc_t *disc)
     memcpy(toc, "SACDMTOC", 8);
     data->version.major = 1;
     data->version.minor = 20;
-    put_field16(&data->album.album_set_size, 1);
-    put_field16(&data->album.album_sequence_number, 1);
+    put_field16(&data->album.album_set_size, disc->disc_count);
+    put_field16(&data->album.album_sequence_number, disc->disc_number);
     memcpy(data->album.album_catalog_number, "TEST-0001", 9);
     memcpy(data->disc.disc_catalog_number, "TEST-0001", 9);
     data->album.album_genre[0].genre_table = CATEGORY_GENERAL;
@@ -529,6 +529,8 @@ void iso_default_disc(iso_disc_t *disc, frame_format_t stereo_format)
     disc->album_artist = "Test artist";
     disc->charset = CHAR_SET_ISO8859_1;
     disc->text_channels = 1;
+    disc->disc_number = 1;
+    disc->disc_count = 1;
     disc->stereo.channels = 2;
     disc->stereo.format = stereo_format;
     disc->stereo.tracks = iso_default_tracks;

@@ -609,6 +609,61 @@ int DSF_API dsf_validate(dsf_t *handle);
 DSF_API const char *dsf_error_string(int error_code);
 
 /* =============================================================================
+ * Format Conversion Functions
+ * ===========================================================================*/
+
+/**
+ * @brief Convert DSDIFF interleaved data to DSF block-interleaved format
+ *
+ * DSDIFF uses byte-interleaved format: [L0][R0][L1][R1]...
+ * DSF uses block-interleaved format: [L0..L4095][R0..R4095]...
+ *
+ * Additionally, DSDIFF uses MSB-first bit ordering while DSF uses LSB-first,
+ * so each byte is bit-reversed during conversion.
+ *
+ * @param dsdiff_data Source DSDIFF data (byte-interleaved, MSB-first)
+ * @param dsf_data Destination DSF data buffer (block-interleaved, LSB-first), with room for
+ *                 dsdiff_size rounded up to a multiple of
+ *                 DSF_BLOCK_SIZE_PER_CHANNEL * channel_count; must not overlap the source
+ * @param dsdiff_size Size of source data in bytes (must be a multiple of channel_count)
+ * @param channel_count Number of audio channels
+ * @param dsf_size Pointer to receive actual DSF output size (padded to block boundary)
+ * @return 0 on success, negative error code on failure
+ */
+int DSF_API dsf_convert_dsd_to_block_interleaved(const uint8_t *dsdiff_data,
+                            uint8_t *dsf_data,
+                            size_t dsdiff_size,
+                            uint32_t channel_count,
+                            size_t *dsf_size);
+
+/**
+ * @brief Convert DSF block-interleaved data to DSDIFF byte-interleaved format
+ *
+ * DSF uses block-interleaved format: [L0..L4095][R0..R4095]...
+ * DSDIFF uses byte-interleaved format: [L0][R0][L1][R1]...
+ *
+ * Additionally, DSF uses LSB-first bit ordering while DSDIFF uses MSB-first,
+ * so each byte is bit-reversed during conversion.
+ *
+ * @param dsf_data Source DSF data (block-interleaved, LSB-first)
+ * The padding of the last block is converted like audio; the sample count of the file tells
+ * where the audio ends.
+ *
+ * @param dsdiff_data Destination DSDIFF data buffer (byte-interleaved, MSB-first), dsf_size
+ *                    bytes; must not overlap the source
+ * @param dsf_size Size of source data in bytes (must be a multiple of
+ *                 DSF_BLOCK_SIZE_PER_CHANNEL * channel_count)
+ * @param channel_count Number of audio channels
+ * @param dsdiff_size Pointer to receive actual DSDIFF output size
+ * @return 0 on success, negative error code on failure
+ */
+int DSF_API dsf_convert_dsd_to_byte_interleaved(const uint8_t *dsf_data,
+                          uint8_t *dsdiff_data,
+                          size_t dsf_size,
+                          uint32_t channel_count,
+                          size_t *dsdiff_size);
+
+/* =============================================================================
  * Inline Helpers
  * ===========================================================================*/
 
@@ -688,6 +743,18 @@ static inline int dsf_uint64_mul_overflow(uint64_t a, uint64_t b, uint64_t *resu
         return 1; /* Overflow */
     }
     *result = a * b;
+    return 0;
+}
+
+/**
+ * @brief Safe uint64_t subtraction with underflow detection
+ * @return 1 if underflow would occur, 0 if safe
+ */
+static inline int dsf_uint64_sub_underflow(uint64_t a, uint64_t b, uint64_t *result) {
+    if (b > a) {
+        return 1; /* Underflow */
+    }
+    *result = a - b;
     return 0;
 }
 
