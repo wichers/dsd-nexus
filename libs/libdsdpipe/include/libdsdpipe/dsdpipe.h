@@ -120,8 +120,7 @@ typedef enum dsdpipe_sink_type_e {
     DSDPIPE_SINK_FLAC,             /**< PCM FLAC format */
     DSDPIPE_SINK_PRINT,            /**< Human-readable text output */
     DSDPIPE_SINK_XML,              /**< XML metadata export */
-    DSDPIPE_SINK_CUE,              /**< CUE sheet generation */
-    DSDPIPE_SINK_ID3               /**< ID3v2.4 tag file */
+    DSDPIPE_SINK_CUE               /**< CUE sheet generation */
 } dsdpipe_sink_type_t;
 
 /**
@@ -498,21 +497,6 @@ int DSDPIPE_API dsdpipe_add_sink_xml(dsdpipe_t *pipe, const char *output_path);
 int DSDPIPE_API dsdpipe_add_sink_cue(dsdpipe_t *pipe,
                           const char *output_path,
                           const char *audio_filename);
-
-/**
- * @brief Add an ID3v2.4 tag sink
- *
- * Generates ID3v2.4 tag files that can be embedded in DSF/DSDIFF files.
- * In per_track mode, generates one .id3 file per track.
- *
- * @param pipe Pipeline handle
- * @param output_path Output path (file for single mode, directory for per-track)
- * @param per_track Generate per-track ID3 files
- * @return DSDPIPE_OK on success, error code otherwise
- */
-int DSDPIPE_API dsdpipe_add_sink_id3(dsdpipe_t *pipe,
-                          const char *output_path,
-                          bool per_track);
 
 /**
  * @brief Render ID3v2.4 tag to buffer
