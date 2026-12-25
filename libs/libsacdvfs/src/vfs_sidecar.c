@@ -17,8 +17,6 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "sacd_id3.h"
-
 #include "vfs_sidecar.h"
 
 #include <libsautil/base64.h>
@@ -58,7 +56,8 @@ static int read_text_file(const char *path, char **text)
     errno = 0;
     fp = sa_fopen(path, "rb");
     if (!fp) {
-        return errno == ENOENT ? SACD_VFS_OK : SACD_VFS_ERROR_IO;
+        /* The name of an image can be too long to add ".xml" */
+        return errno == ENOENT || errno == ENAMETOOLONG ? SACD_VFS_OK : SACD_VFS_ERROR_IO;
     }
     if (sa_fseek64(fp, 0, SEEK_END) == 0) {
         size = sa_ftell64(fp);

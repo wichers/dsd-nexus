@@ -17,8 +17,6 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "sacd_id3.h"
-
 #include <libsacdvfs/sacd_vfs.h>
 
 #include "dsf_layout.h"

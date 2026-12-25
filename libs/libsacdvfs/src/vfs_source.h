@@ -17,8 +17,6 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "sacd_id3.h"
-
 #ifndef LIBSACDVFS_VFS_SOURCE_H
 #define LIBSACDVFS_VFS_SOURCE_H
 

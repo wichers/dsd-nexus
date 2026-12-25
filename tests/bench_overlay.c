@@ -17,8 +17,6 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "sacd_id3.h"
-
 #include <libsacdvfs/sacd_overlay.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>

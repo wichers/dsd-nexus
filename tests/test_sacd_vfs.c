@@ -17,8 +17,6 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "sacd_id3.h"
-
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
