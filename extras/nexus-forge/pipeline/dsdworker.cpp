@@ -118,6 +118,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
     /* === Generate album output directory from metadata === */
     QString finalOutputDir = param.outputDir;
+    QByteArray albumName = "album"; /* base name of the XML and CUE files */
     {
         dsdpipe_metadata_t album_meta;
         dsdpipe_metadata_init(&album_meta);
@@ -130,6 +131,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
             char *album_dir = dsdpipe_get_album_dir(&album_meta, dir_format);
             if (album_dir) {
+                albumName = album_dir;
                 QByteArray baseDir = param.outputDir.toUtf8();
                 char *album_path = sa_unique_path(baseDir.constData(),
                                                   album_dir, nullptr);
@@ -191,13 +193,31 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     }
 
     if (param.outputFormats & DSD_FORMAT_XML) {
-        rc = dsdpipe_add_sink_xml(m_pipe, outDir.constData());
+        char *xmlPath = sa_make_path(outDir.constData(), nullptr,
+                                     albumName.constData(), "xml");
+        if (!xmlPath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        rc = dsdpipe_add_sink_xml(m_pipe, xmlPath);
+        sa_free(xmlPath);
         if (rc != DSDPIPE_OK) return rc;
     }
 
     if (param.outputFormats & DSD_FORMAT_CUE) {
-        /* CUE needs a reference audio filename; use the output dir basename */
-        rc = dsdpipe_add_sink_cue(m_pipe, outDir.constData(), nullptr);
+        const char *audioExt = ".dff";
+        if (!(param.outputFormats & (DSD_FORMAT_EDIT_MASTER | DSD_FORMAT_DSDIFF))) {
+            if (param.outputFormats & DSD_FORMAT_DSF)
+                audioExt = ".dsf";
+            else if (param.outputFormats & DSD_FORMAT_WAV)
+                audioExt = ".wav";
+            else if (param.outputFormats & DSD_FORMAT_FLAC)
+                audioExt = ".flac";
+        }
+        const QByteArray audioRef = albumName + audioExt;
+
+        char *cuePath = sa_make_path(outDir.constData(), nullptr,
+                                     albumName.constData(), "cue");
+        if (!cuePath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        rc = dsdpipe_add_sink_cue(m_pipe, cuePath, audioRef.constData());
+        sa_free(cuePath);
         if (rc != DSDPIPE_OK) return rc;
     }
 
