@@ -1,0 +1,548 @@
+/*
+ * This file is part of DSD-Nexus.
+ * Copyright (c) 2026 Alexander Wichers
+ *
+ * @brief Conversions of libdsdpipe: PCM length and rate, tracks, DST and DSD outputs
+ *
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include "dsdpipe_fixtures.h"
+
+#include <libdsdpipe/dsdpipe.h>
+#include <libdsdpcm/dsdpcm.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <setjmp.h>
+#include <cmocka.h>
+
+#define DSD_SILENCE 0x69
+
+static dsdpipe_t *create_pipe(void)
+{
+    dsdpipe_t *pipe = dsdpipe_create();
+    assert_non_null(pipe);
+    dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
+    return pipe;
+}
+
+static void run_and_destroy(dsdpipe_t *pipe)
+{
+    int result = dsdpipe_run(pipe);
+    if (result != DSDPIPE_OK) {
+        fail_msg("dsdpipe_run: %s", dsdpipe_get_error_message(pipe));
+    }
+    dsdpipe_destroy(pipe);
+}
+
+static void assert_audio(const uint8_t *actual, size_t actual_size,
+                         const uint8_t *expected, size_t expected_size)
+{
+    assert_int_equal(actual_size, expected_size);
+    assert_memory_equal(actual, expected, expected_size);
+}
+
+static void assert_dsf(const char *path, const uint8_t *expected, size_t expected_size)
+{
+    size_t size;
+    uint8_t *data = read_dsf(path, &size);
+    assert_audio(data, size, expected, expected_size);
+    free(data);
+}
+
+/* =============================================================================
+ * DSD to PCM
+ * ===========================================================================*/
+
+/** Convert whole frames with libdsdpcm directly */
+static float *convert_directly(const uint8_t *dsd, uint32_t frames, uint32_t rate,
+                               uint32_t pcm_rate, uint16_t channels)
+{
+    size_t frame_bytes = dsd_frame_bytes(rate, channels);
+    size_t frame_samples = pcm_rate / FRAME_RATE * channels;
+    float *pcm = malloc(frames * frame_samples * sizeof(*pcm));
+    dsdpcm_decoder_t *decoder = dsdpcm_create();
+    assert_non_null(pcm);
+    assert_non_null(decoder);
+    assert_int_equal(dsdpcm_init(decoder, channels, FRAME_RATE, rate, pcm_rate,
+                                 DSDPCM_CONV_MULTISTAGE, DSDPCM_PRECISION_FP32, NULL), DSDPCM_OK);
+    for (uint32_t i = 0; i < frames; i++) {
+        size_t samples = 0;
+        assert_int_equal(dsdpcm_convert_fp32(decoder, dsd + i * frame_bytes, frame_bytes,
+                                             pcm + i * frame_samples, &samples), DSDPCM_OK);
+    }
+    dsdpcm_destroy(decoder);
+    return pcm;
+}
+
+static void check_pcm(uint32_t rate, uint16_t channels, int wav_rate, uint32_t expected_rate)
+{
+    const uint32_t frames = rate > 2 * DSD64_RATE ? 1 : 3;
+    size_t size = frames * dsd_frame_bytes(rate, channels);
+    uint8_t *dsd = make_noise(size, rate + channels);
+    write_dsf("in.dsf", rate, channels, dsd, size, NULL, 0);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, wav_rate), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    wav_file_t wav = read_wav("out/01.wav");
+    assert_int_equal(wav.sample_rate, expected_rate);
+    assert_int_equal(wav.channels, channels);
+    assert_int_equal(wav.bits, 32);
+
+    float *expected = convert_directly(dsd, frames, rate, expected_rate, channels);
+    assert_audio(wav.data, wav.size, (const uint8_t *)expected,
+                 (size_t)frames * (expected_rate / FRAME_RATE) * channels * sizeof(float));
+    free(expected);
+    free_wav(&wav);
+    free(dsd);
+}
+
+static void test_pcm_length_and_rate(void **state)
+{
+    (void)state;
+    static const uint16_t channels[] = {2, 5, 6};
+
+    for (uint32_t multiple = 1; multiple <= 8; multiple *= 2) {
+        for (size_t i = 0; i < sizeof(channels) / sizeof(channels[0]); i++) {
+            check_pcm(DSD64_RATE * multiple, channels[i], 0, DSD64_RATE * multiple / 32);
+        }
+    }
+}
+
+static void test_pcm_rate_can_be_chosen(void **state)
+{
+    (void)state;
+    check_pcm(DSD64_RATE, 2, 176400, 176400);
+    check_pcm(DSD64_RATE * 2, 2, 88200, 88200);
+    check_pcm(DSD64_RATE, 6, 96000, 96000);
+}
+
+static void test_flac_length_and_rate(void **state)
+{
+    (void)state;
+    if (!dsdpipe_has_flac_support()) {
+        skip();
+    }
+
+    for (uint32_t multiple = 1; multiple <= 8; multiple *= 2) {
+        const uint32_t rate = DSD64_RATE * multiple;
+        const uint32_t frames = 3;
+        size_t size = frames * dsd_frame_bytes(rate, 2);
+        uint8_t *dsd = make_noise(size, multiple);
+        write_dsf("in.dsf", rate, 2, dsd, size, NULL, 0);
+        free(dsd);
+
+        dsdpipe_t *pipe = create_pipe();
+        assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_flac(pipe, "out", 24, 0), DSDPIPE_OK);
+
+        run_and_destroy(pipe);
+
+        /* STREAMINFO: 20 bits rate, 3 bits channels, 5 bits depth, 36 bits length */
+        uint8_t *flac = read_file("out/01.flac", &size);
+        assert_true(size > 42);
+        assert_memory_equal(flac, "fLaC", 4);
+        const uint8_t *info = flac + 8 + 10;
+        assert_int_equal(info[0] << 12 | info[1] << 4 | info[2] >> 4, rate / 32);
+        assert_int_equal((info[2] >> 1 & 7) + 1, 2);
+        assert_int_equal((uint32_t)info[4] << 24 | info[5] << 16 | info[6] << 8 | info[7],
+                         frames * (rate / 32 / FRAME_RATE));
+        free(flac);
+    }
+}
+
+static void test_48k_family_is_rejected_for_pcm(void **state)
+{
+    (void)state;
+    const uint32_t rate = 3072000;
+    size_t size = 2 * dsd_frame_bytes(rate, 2);
+    uint8_t *dsd = make_noise(size, 1);
+    write_dff_audio("in.dff", rate, 2, false, dsd, 2, NULL, 0);
+    free(dsd);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 24, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_run(pipe), DSDPIPE_ERROR_UNSUPPORTED);
+    assert_false(file_exists("out/01.wav"));
+    dsdpipe_destroy(pipe);
+}
+
+static void test_rate_without_whole_frames_is_rejected(void **state)
+{
+    (void)state;
+    static const uint32_t rates[] = {0, 50, 2822401};
+    uint8_t *dsd = make_noise(9408, 1);
+    const uint8_t *frame = dsd;
+    const uint32_t frame_size = 9408;
+
+    for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+        dff_spec_t spec = {
+            .sample_rate = rates[i], .channels = 2, .dst = false,
+            .frames = &frame, .frame_sizes = &frame_size, .frame_count = 1
+        };
+        write_dff("in.dff", &spec);
+        dsdpipe_t *pipe = create_pipe();
+        assert_int_not_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_get_source_type(pipe), DSDPIPE_SOURCE_NONE);
+        dsdpipe_destroy(pipe);
+    }
+    free(dsd);
+}
+
+/** The end of a track that does not fill a frame keeps its length, level and channel order */
+static void test_pcm_tail_of_dsf_track(void **state)
+{
+    (void)state;
+    const size_t bytes_per_channel = 2 * dsd_frame_bytes(DSD64_RATE, 1) + 1001;
+    const size_t samples = (bytes_per_channel * 8 + 31) / 32;
+    uint8_t *dsd = malloc(2 * bytes_per_channel);
+    assert_non_null(dsd);
+    for (size_t i = 0; i < bytes_per_channel; i++) {
+        dsd[2 * i] = 0xDB;      /* three quarters ones */
+        dsd[2 * i + 1] = 0x24;  /* one quarter ones */
+    }
+    write_dsf("in.dsf", DSD64_RATE, 2, dsd, 2 * bytes_per_channel, NULL, 0);
+    free(dsd);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, 0), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    wav_file_t wav = read_wav("out/01.wav");
+    assert_int_equal(wav.size, samples * 2 * sizeof(float));
+
+    float first[2], last[2];
+    memcpy(first, wav.data + samples / 2 * sizeof(first), sizeof(first));
+    memcpy(last, wav.data + wav.size - sizeof(last), sizeof(last));
+    assert_true(first[0] > 0.1f && first[1] < -0.1f);
+    assert_float_equal(last[0], first[0], 0.01f);
+    assert_float_equal(last[1], first[1], 0.01f);
+    free_wav(&wav);
+}
+
+/** Adjacent tracks converted in one run are one continuous conversion */
+static void test_pcm_tracks_join_without_gap(void **state)
+{
+    (void)state;
+    const uint32_t frames = 6;
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    size_t size = frames * dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(size, 5);
+    const marker_t markers[] = {
+        {MARK_TRACK_START, 0}, {MARK_TRACK_START, 4 * frame_samples}
+    };
+    write_dff_audio("in.dff", DSD64_RATE, 2, false, dsd, frames, markers, 2);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, 0), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    float *expected = convert_directly(dsd, frames, DSD64_RATE, DSD64_RATE / 32, 2);
+    const size_t frame_bytes = DSD64_RATE / 32 / FRAME_RATE * 2 * sizeof(float);
+    wav_file_t first = read_wav("out/01.wav");
+    wav_file_t second = read_wav("out/02.wav");
+    assert_audio(first.data, first.size, (const uint8_t *)expected, 4 * frame_bytes);
+    assert_audio(second.data, second.size, (const uint8_t *)expected + 4 * frame_bytes,
+                 2 * frame_bytes);
+    free_wav(&first);
+    free_wav(&second);
+    free(expected);
+    free(dsd);
+}
+
+/* =============================================================================
+ * Tracks
+ * ===========================================================================*/
+
+static void check_track_order(bool dst)
+{
+    const uint32_t frames = 7;
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(frames * frame_bytes, 2);
+    const marker_t markers[] = {
+        {MARK_TRACK_START, 0}, {MARK_TRACK_STOP, 3 * frame_samples},
+        {MARK_TRACK_START, 4 * frame_samples}, {MARK_TRACK_STOP, 7 * frame_samples}
+    };
+    write_dff_audio("in.dff", DSD64_RATE, 2, dst, dsd, frames, markers, 4);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, "2,1"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "master", false, true, false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    assert_dsf("out/01.dsf", dsd, 3 * frame_bytes);
+    assert_dsf("out/02.dsf", dsd + 4 * frame_bytes, 3 * frame_bytes);
+    free(dsd);
+}
+
+static void test_track_order_dsd(void **state)
+{
+    (void)state;
+    check_track_order(false);
+}
+
+static void test_track_order_dst_without_index(void **state)
+{
+    (void)state;
+    check_track_order(true);
+}
+
+static void test_edit_master_without_stop_markers(void **state)
+{
+    (void)state;
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(5 * frame_bytes, 3);
+    /* The second track starts inside a frame, the third behind the audio */
+    const marker_t markers[] = {
+        {MARK_TRACK_START, 0}, {MARK_TRACK_START, 2 * frame_samples + 80},
+        {MARK_TRACK_START, 9 * frame_samples}
+    };
+    write_dff_audio("in.dff", DSD64_RATE, 2, false, dsd, 5, markers, 3);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    const size_t split = 2 * frame_bytes + 80 / 8 * 2;
+    assert_dsf("out/01.dsf", dsd, split);
+    assert_dsf("out/02.dsf", dsd + split, 5 * frame_bytes - split);
+    assert_dsf("out/03.dsf", dsd, 0);
+    free(dsd);
+}
+
+static void test_zero_length_track(void **state)
+{
+    (void)state;
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(4 * frame_bytes, 4);
+    const marker_t markers[] = {
+        {MARK_TRACK_START, 0}, {MARK_TRACK_START, 4 * frame_samples}
+    };
+
+    for (int dst = 0; dst <= 1; dst++) {
+        write_dff_audio("in.dff", DSD64_RATE, 2, dst, dsd, 4, markers, 2);
+
+        dsdpipe_t *pipe = create_pipe();
+        assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_select_tracks_str(pipe, "2,1"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 24, 0), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "out", dst, false, false), DSDPIPE_OK);
+        run_and_destroy(pipe);
+
+        wav_file_t wav = read_wav("out/02.wav");
+        assert_int_equal(wav.size, 0);
+        assert_int_equal(wav.sample_rate, DSD64_RATE / 32);
+        free_wav(&wav);
+        assert_dsf("out/01.dsf", dsd, 4 * frame_bytes);
+    }
+    free(dsd);
+}
+
+static void test_255_tracks(void **state)
+{
+    (void)state;
+    enum { TRACKS = 255 };
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    uint8_t *dsd = make_noise(TRACKS * dsd_frame_bytes(DSD64_RATE, 1), 6);
+    marker_t markers[TRACKS];
+    uint8_t tracks[TRACKS] = {0};
+    size_t count = 0;
+
+    for (uint32_t i = 0; i < TRACKS; i++) {
+        markers[i] = (marker_t){MARK_TRACK_START, i * frame_samples};
+    }
+    write_dff_audio("in.dff", DSD64_RATE, 1, false, dsd, TRACKS, markers, TRACKS);
+    free(dsd);
+
+    static const char *const selections[] = {NULL, "all", "1-255"};
+    for (size_t i = 0; i < sizeof(selections) / sizeof(selections[0]); i++) {
+        dsdpipe_t *pipe = create_pipe();
+        assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+        assert_int_equal(selections[i] ? dsdpipe_select_tracks_str(pipe, selections[i])
+                                       : dsdpipe_select_all_tracks(pipe), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_get_selected_tracks(pipe, tracks, TRACKS, &count), DSDPIPE_OK);
+        assert_int_equal(count, TRACKS);
+        assert_int_equal(tracks[TRACKS - 1], TRACKS);
+        dsdpipe_destroy(pipe);
+    }
+}
+
+/* =============================================================================
+ * DST
+ * ===========================================================================*/
+
+/** Every output of a DST source gets all frames, whatever stage it needs */
+static void check_dst_outputs(uint16_t channels, uint32_t frames)
+{
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, channels);
+    uint8_t *dsd = make_noise(frames * frame_bytes, channels);
+    write_dff_audio("in.dff", DSD64_RATE, channels, true, dsd, frames, NULL, 0);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "dst", true, false, false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "dsd", false, false, false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "dsf", false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    size_t size;
+    uint32_t count;
+    uint8_t *passed = read_dff("dst/01.dff", true, &size, &count);
+    assert_int_equal(count, frames);
+    assert_int_equal(size, frames * (frame_bytes + 1));
+    for (uint32_t i = 0; i < frames; i++) {
+        const uint8_t *frame = passed + i * (frame_bytes + 1);
+        assert_int_equal(frame[0], 0);
+        assert_memory_equal(frame + 1, dsd + i * frame_bytes, frame_bytes);
+    }
+    free(passed);
+
+    uint8_t *decoded = read_dff("dsd/01.dff", false, &size, NULL);
+    assert_audio(decoded, size, dsd, frames * frame_bytes);
+    free(decoded);
+
+    assert_dsf("dsf/01.dsf", dsd, frames * frame_bytes);
+    free(dsd);
+}
+
+static void test_dst_and_dsd_outputs(void **state)
+{
+    (void)state;
+    check_dst_outputs(2, 5);
+    check_dst_outputs(6, 5);
+}
+
+/** More frames than are decoded at a time on most machines */
+static void test_dst_track_longer_than_a_batch(void **state)
+{
+    (void)state;
+    check_dst_outputs(1, 1200);
+}
+
+static void test_dst_and_pcm_outputs(void **state)
+{
+    (void)state;
+    const uint32_t frames = 3;
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(frames * frame_bytes, 9);
+    write_dff_audio("in.dff", DSD64_RATE, 2, true, dsd, frames, NULL, 0);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "out", true, false, false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    float *expected = convert_directly(dsd, frames, DSD64_RATE, DSD64_RATE / 32, 2);
+    wav_file_t wav = read_wav("out/01.wav");
+    assert_audio(wav.data, wav.size, (const uint8_t *)expected,
+                 (size_t)frames * (DSD64_RATE / 32 / FRAME_RATE) * 2 * sizeof(float));
+    free_wav(&wav);
+    free(expected);
+
+    size_t size;
+    uint32_t count;
+    free(read_dff("out/01.dff", true, &size, &count));
+    assert_int_equal(count, frames);
+    free(dsd);
+}
+
+/** Frames without usable data become silence, so the frames behind them keep their time */
+static void test_unusable_dst_frames_become_silence(void **state)
+{
+    (void)state;
+    enum { FRAMES = 5, EMPTY = 1, DAMAGED = 3 };
+    /* A compressed frame that ends in its header */
+    static const uint8_t damaged[] = {0xFF, 0xFF, 0xFF, 0xFF};
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(FRAMES * frame_bytes, 7);
+    uint8_t *stored = calloc(FRAMES, frame_bytes + 1);
+    const uint8_t *frames[FRAMES];
+    uint32_t sizes[FRAMES];
+    assert_non_null(stored);
+
+    for (int i = 0; i < FRAMES; i++) {
+        uint8_t *frame = stored + (size_t)i * (frame_bytes + 1);
+        memcpy(frame + 1, dsd + (size_t)i * frame_bytes, frame_bytes);
+        frames[i] = frame;
+        sizes[i] = (uint32_t)frame_bytes + 1;
+    }
+    sizes[EMPTY] = 0;
+    frames[DAMAGED] = damaged;
+    sizes[DAMAGED] = sizeof(damaged);
+
+    dff_spec_t spec = {
+        .sample_rate = DSD64_RATE, .channels = 2, .dst = true,
+        .frames = frames, .frame_sizes = sizes, .frame_count = FRAMES
+    };
+    write_dff("in.dff", &spec);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    memset(dsd + EMPTY * frame_bytes, DSD_SILENCE, frame_bytes);
+    memset(dsd + DAMAGED * frame_bytes, DSD_SILENCE, frame_bytes);
+    assert_dsf("out/01.dsf", dsd, FRAMES * frame_bytes);
+
+    free(stored);
+    free(dsd);
+}
+
+/* =============================================================================
+ * Main
+ * ===========================================================================*/
+
+#define pipe_test(name) cmocka_unit_test_setup_teardown(name, enter_test_dir, leave_test_dir)
+
+int main(void)
+{
+    const struct CMUnitTest tests[] = {
+        pipe_test(test_pcm_length_and_rate),
+        pipe_test(test_pcm_rate_can_be_chosen),
+        pipe_test(test_flac_length_and_rate),
+        pipe_test(test_48k_family_is_rejected_for_pcm),
+        pipe_test(test_rate_without_whole_frames_is_rejected),
+        pipe_test(test_pcm_tail_of_dsf_track),
+        pipe_test(test_pcm_tracks_join_without_gap),
+        pipe_test(test_track_order_dsd),
+        pipe_test(test_track_order_dst_without_index),
+        pipe_test(test_edit_master_without_stop_markers),
+        pipe_test(test_zero_length_track),
+        pipe_test(test_255_tracks),
+        pipe_test(test_dst_and_dsd_outputs),
+        pipe_test(test_dst_track_longer_than_a_batch),
+        pipe_test(test_dst_and_pcm_outputs),
+        pipe_test(test_unusable_dst_frames_become_silence),
+    };
+
+    return cmocka_run_group_tests_name("dsdpipe conversions", tests, NULL, NULL);
+}

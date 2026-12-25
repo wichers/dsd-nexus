@@ -39,6 +39,7 @@ set(LIBDSF_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libdsf/src)
 set(LIBSACD_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libsacd/src)
 set(LIBSACDVFS_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libsacdvfs/src)
 set(LIBDST_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libdst/src)
+set(LIBDSDPIPE_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libdsdpipe/src)
 set(LIBSAUTIL_DIR ${CMAKE_SOURCE_DIR}/libs/libsautil)
 
 # =============================================================================
@@ -50,6 +51,7 @@ set(TEST_PRIVATE_DIRS
     ${LIBSACD_PRIVATE_DIR}
     ${LIBSACDVFS_PRIVATE_DIR}
     ${LIBDST_PRIVATE_DIR}
+    ${LIBDSDPIPE_PRIVATE_DIR}
 )
 
 # Program that needs arguments or real discs: built, but not run by CTest
@@ -90,11 +92,13 @@ add_unit_test(test_dsf_file)
 add_unit_test(test_sacd_vfs)
 add_unit_test(test_sacd_vfs_id3)
 add_unit_test(test_dsdpcm)
+add_unit_test(test_dsdpipe dsdpipe_fixtures.c)
+add_unit_test(test_dsdpipe_errors dsdpipe_fixtures.c)
 
 # oneTBB checks its stack with the address of a local variable, which ASan can
 # move to the heap
 if(ENABLE_ASAN)
-    set_tests_properties(test_dsdpcm PROPERTIES
+    set_tests_properties(test_dsdpcm test_dsdpipe test_dsdpipe_errors PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
 endif()
 
