@@ -18,8 +18,6 @@
 */
 
 #include <dsdpcm_decoder.h>
-//#include <dsdpcm_engine.h>
-//#include <dsdpcm_engine_stl.h>
 #include <dsdpcm_engine_tbb.h>
 
 class dsdpcm_decoder_t::ctx_t : public dsdpcm_engine_t {

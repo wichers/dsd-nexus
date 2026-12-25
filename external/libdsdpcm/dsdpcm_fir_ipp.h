@@ -45,6 +45,7 @@ public:
 		fir_length = 0;
 		decimation = 1;
 		fir_dly = nullptr;
+		fir_out = nullptr;
 	}
 	~dsdpcm_fir_t() {
 		free();
