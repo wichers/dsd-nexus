@@ -2,7 +2,8 @@
  * @file dst_lanes_template.h
  * @brief Lane decoder body, instantiated per vector width
  *
- * The includer defines VECTOR_BITS (128 or 256) and IMPL_NAME.
+ * The includer defines IMPL_NAME and includes a header with the vector type,
+ * LANES and the operations below; the algorithm itself is the same everywhere.
  *
  * Prediction. A DST predictor is a FIR over the last 128 output bits:
  *     P[n] = sum c[j] * x[n-1-j],  x = +1/-1
@@ -31,64 +32,26 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-#include <immintrin.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include <libsautil/attributes.h>
-#include <libsautil/mem.h>
-
-#if VECTOR_BITS == 256
-typedef __m256i vec;
-#define LANES 32
-#define OP(name) _mm256_##name
-#define SPLAT128(x) _mm256_broadcastsi128_si256(x)
-#define AND _mm256_and_si256
-#define ANDNOT _mm256_andnot_si256
-#define OR _mm256_or_si256
-#define XOR _mm256_xor_si256
-#define ZERO _mm256_setzero_si256()
-#define LOADU(p) _mm256_loadu_si256((const vec *)(p))
-#else
-typedef __m128i vec;
-#define LANES 16
-#define OP(name) _mm_##name
-#define SPLAT128(x) (x)
-#define AND _mm_and_si128
-#define ANDNOT _mm_andnot_si128
-#define OR _mm_or_si128
-#define XOR _mm_xor_si128
-#define ZERO _mm_setzero_si128()
-#define LOADU(p) _mm_loadu_si128((const vec *)(p))
-#endif
-
-#define ADD8 OP(add_epi8)
-#define ADD16 OP(add_epi16)
-#define SUB16 OP(sub_epi16)
-#define MUL16 OP(mullo_epi16)
-#define MULHI16 OP(mulhi_epu16)
-
-#if defined(__GNUC__)
-#define PRAGMA(x) _Pragma(#x)
-#define UNROLL(n) PRAGMA(GCC unroll n)
-#define unlikely(x) __builtin_expect(!!(x), 0)
-/* Pins the statement order of phase(), and keeps the compiler from rewriting
- * sign-bit blends into compare + blend. */
-#define PIN(v) __asm__("" : "+x"(v))
-#define trailing_zeros32(x) __builtin_ctz(x)
-#define leading_zeros32(x) __builtin_clz(x)
-#define byteswap64(x) __builtin_bswap64(x)
-#define ALIGNED(n) __attribute__((aligned(n)))
-#else
-#include <intrin.h>
-#define UNROLL(n)
-#define unlikely(x) (x)
-#define PIN(v) ((void)0)
-#define trailing_zeros32(x) _tzcnt_u32(x)
-#define leading_zeros32(x) _lzcnt_u32(x)
-#define byteswap64(x) _byteswap_uint64(x)
-#define ALIGNED(n) __declspec(align(n))
-#endif
+/* Vector operations
+ * -----------------
+ * Suffixes 8 and 16 give the element size. Masks are all ones or all zeros.
+ *  LO8, HI8            interleave the low/high bytes of two vectors
+ *  WIDEN_LO, WIDEN_HI  zero-extend the bytes LO8/HI8 would take
+ *  PACK_MASKS          inverse of WIDEN_LO/HI for masks
+ *  BLEND8(no, yes, m)  select by mask, or by the result of index_bit()
+ *  DOUBLE_LO/HI(x, u)  2 * (byte - bias) for the bytes of WIDEN_LO/HI, where u
+ *                      was filled with UNBIAS(bias)
+ *  table_index         min(|p| >> 3, length - 1) per lane; `scaled` leaves the
+ *                      index in bits 3 and up, for tables of up to 16 entries
+ *  index_bit           selects by one bit of such an index
+ *  interval            range of the less likely symbol
+ *  shift_counts        counts that bring ranges back to 12 bits, in whatever
+ *                      form SHIFT_UP and SHIFT_IN take: x << n, x >> (16 - n)
+ *  join_shifts         adds the counts of two consecutive shifts
+ *  split_words         high and low halves of the 32-bit words of one half
+ *  LOAD_PARTS          16 bytes of lane l and, in 256 bits, of lane l + 16
+ *  WIDEN_FIRST/LAST    zero-extend the first/last LANES / 2 lanes in order
+ */
 
 #define HALF_LANES (LANES / 2)
 #define BLOCK 32                /* samples between two fir_blocks() */
@@ -101,7 +64,7 @@ typedef __m128i vec;
 typedef struct {
     vec pred[2], slope[2];              /* P[n], P[n] - P[n-1] */
     vec tap0[2], tap1[2];               /* 2 d[0], 2 d[1] */
-    vec unbias[2];                      /* byte pairs (2, -bias) */
+    vec unbias[2];                      /* UNBIAS() of the byte taps */
     vec half_length[2];                 /* samples decoded at probability 1/2 */
     vec extra_tap[EXTRA_TAPS][2];
     vec diff8[BLOCK];                   /* byte taps */
@@ -151,8 +114,7 @@ static sa_noinline void refill(dst_lanes_t *s, int half, vec *win1, vec *win0,
                                const vec *previous_win0)
 {
     ALIGNED(32) uint16_t hi[HALF_LANES], lo[HALF_LANES], prev[HALF_LANES];
-    uint64_t w[HALF_LANES / 2];
-    vec a, b;
+    ALIGNED(16) uint64_t w[HALF_LANES / 2];
     int i;
 
     *(vec *)hi = *win1;
@@ -177,15 +139,7 @@ static sa_noinline void refill(dst_lanes_t *s, int half, vec *win1, vec *win0,
         else
             w[i >> 1] = fresh;
     }
-#if VECTOR_BITS == 256
-    a = _mm256_set_epi64x(w[5], w[4], w[1], w[0]);
-    b = _mm256_set_epi64x(w[7], w[6], w[3], w[2]);
-#else
-    a = _mm_set_epi64x(w[1], w[0]);
-    b = _mm_set_epi64x(w[3], w[2]);
-#endif
-    *win1 = OP(packus_epi32)(OP(srli_epi32)(a, 16), OP(srli_epi32)(b, 16));
-    *win0 = OP(packus_epi32)(AND(a, OP(set1_epi32)(0xffff)), AND(b, OP(set1_epi32)(0xffff)));
+    split_words(w, win1, win0);
 }
 
 /*============================================================================
@@ -214,15 +168,6 @@ enum { WINDOW_EACH, WINDOW_FIRST, WINDOW_SECOND };
 #define AT(field, i) (((vec *)((char *)(ch->field) + offset))[i])
 #define BIT16(half, i) AT(bit16[half], HISTORY + (i))
 
-static sa_always_inline vec index_bit(vec index, int bit, int scaled)
-{
-    int shift = 7 - bit - (scaled ? 3 : 0);
-    vec m = shift ? OP(slli_epi16)(index, shift) : index;
-
-    PIN(m);
-    return m;
-}
-
 /**
  * Decode one sample of channel `ac` with the prediction in `in` (if ac), and
  * predict sample `pr_i` of channel `pr` into `next` (if pr).
@@ -233,40 +178,26 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
                                    channel_t *pr, int pr_i, prediction_t *next,
                                    vec carry[2], vec bits[2], int bits_valid)
 {
-    /* top 4 bits of the normalised range, rounded as the standard specifies */
-    const vec quantise = SPLAT128(_mm_setr_epi8(8, 9, 9, 9, 10, 11, 11, 11,
-                                                12, 13, 13, 13, 14, 15, 15, 15));
-    /* 2^shift - 1, by range >> 8 and, below 256, by range >> 4 */
-    const vec norm_hi = SPLAT128(_mm_setr_epi8(0, 7, 3, 3, 1, 1, 1, 1,
-                                               0, 0, 0, 0, 0, 0, 0, 0));
-    const vec norm_lo = SPLAT128(_mm_setr_epi8(-1, 127, 63, 63, 31, 31, 31, 31,
-                                               15, 15, 15, 15, 15, 15, 15, 15));
-    const vec only_below_256 = OP(set1_epi16)((short)0x8070);
-    const vec ones = OP(set1_epi16)(-1);
     const int length = shape.prob_length;
     const int scaled = length <= 16;
-    vec k0, k1, q0, q1, rest0, rest1, hit0, hit1, r0, r1, c0, c1, v0, v1, m0, m1;
+    vec q0, q1, rest0, rest1, hit0, hit1, r0, r1, c0, c1, v0, v1, up[2], in_count[2];
     vec sum, d0, d1, p0, p1, index, t[DST_MAX_PROB_LENGTH / 2];
     channel_t *ch;
     int n = length, i, level;
 
     if (ac) {
-        k0 = OP(shuffle_epi8)(quantise, OP(srli_epi16)(c->range[0], 7));
-        k1 = OP(shuffle_epi8)(quantise, OP(srli_epi16)(c->range[1], 7));
-        q0 = OP(maddubs_epi16)(in->prob[0], k0);
-        q1 = OP(maddubs_epi16)(in->prob[1], k1);
+        q0 = interval(c->range[0], in->prob[0]);
+        q1 = interval(c->range[1], in->prob[1]);
         PIN(q0);
         PIN(q1);
     }
     if (pr) {
-        const vec two = OP(set1_epi8)(2);
-
         ch = pr;
         sum = AT(fir, pr_i);
         if (pr_i == 3)
             sum = ADD8(sum, AND(ch->diff8[2], AT(bit8, 0)));
-        d0 = OP(maddubs_epi16)(OP(unpacklo_epi8)(sum, two), ch->unbias[0]);
-        d1 = OP(maddubs_epi16)(OP(unpackhi_epi8)(sum, two), ch->unbias[1]);
+        d0 = DOUBLE_LO(sum, ch->unbias[0]);
+        d1 = DOUBLE_HI(sum, ch->unbias[1]);
         d0 = ADD16(d0, ch->slope[0]);
         d1 = ADD16(d1, ch->slope[1]);
         if (shape.wide) {
@@ -288,8 +219,8 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
     if (ac) {
         rest0 = SUB16(c->range[0], q0);
         rest1 = SUB16(c->range[1], q1);
-        hit0 = OP(cmpgt_epi16)(rest0, c->code[0]);
-        hit1 = OP(cmpgt_epi16)(rest1, c->code[1]);
+        hit0 = GT16(rest0, c->code[0]);
+        hit1 = GT16(rest1, c->code[1]);
         PIN(hit0);
         PIN(hit1);
     }
@@ -302,8 +233,8 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
         PIN(p1);
     }
     if (ac) {
-        r0 = OP(blendv_epi8)(q0, rest0, hit0);
-        r1 = OP(blendv_epi8)(q1, rest1, hit1);
+        r0 = BLEND8(q0, rest0, hit0);
+        r1 = BLEND8(q1, rest1, hit1);
         c0 = SUB16(c->code[0], ANDNOT(hit0, rest0));
         c1 = SUB16(c->code[1], ANDNOT(hit1, rest1));
         v0 = XOR(in->sign[0], hit0);
@@ -317,36 +248,21 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
         PIN(r1);
     }
     if (pr) {
-        next->sign[0] = OP(srai_epi16)(p0, 15);
-        next->sign[1] = OP(srai_epi16)(p1, 15);
-        if (scaled) {
-            /* saturation is harmless: it lands beyond the last entry */
-            index = OP(min_epu8)(OP(abs_epi8)(OP(packs_epi16)(p0, p1)),
-                                 OP(set1_epi8)((char)((length - 1) * 8 + 7)));
-        } else {
-            index = OP(packus_epi16)(OP(srli_epi16)(OP(abs_epi16)(p0), 3),
-                                     OP(srli_epi16)(OP(abs_epi16)(p1), 3));
-            index = OP(min_epu8)(index, OP(set1_epi8)((char)(length - 1)));
-        }
+        next->sign[0] = SIGN16(p0);
+        next->sign[1] = SIGN16(p1);
+        index = table_index(p0, p1, length, scaled);
         PIN(index);
     }
     if (ac) {
         vec *out, packed;
 
-        m0 = OP(adds_epu8)(OP(srli_epi16)(r0, 4), only_below_256);
-        m1 = OP(adds_epu8)(OP(srli_epi16)(r1, 4), only_below_256);
-        m0 = OR(OP(shuffle_epi8)(norm_hi, OP(srli_epi16)(r0, 8)), OP(shuffle_epi8)(norm_lo, m0));
-        m1 = OR(OP(shuffle_epi8)(norm_hi, OP(srli_epi16)(r1, 8)), OP(shuffle_epi8)(norm_lo, m1));
-        m0 = SUB16(m0, ones);
-        m1 = SUB16(m1, ones);
-        PIN(m0);
-        PIN(m1);
+        shift_counts(r0, r1, up, in_count);
 
         ch = ac;
-        packed = OP(packs_epi16)(v0, v1);
+        packed = PACK_MASKS(v0, v1);
         AT(bit8, ac_i) = packed;
         out = (vec *)((char *)ch->out + ((offset >> 3) & ~(intptr_t)(sizeof(vec) - 1)));
-        *out = OP(sub_epi8)(ADD8(*out, *out), packed);
+        *out = SUB8(ADD8(*out, *out), packed);
     }
     if (pr) {
         vec bit = index_bit(index, 0, scaled);
@@ -354,17 +270,17 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
         ch = pr;
         UNROLL(32)
         for (i = 0; i < n / 2; i++)
-            t[i] = OP(blendv_epi8)(ch->prob[2 * i], ch->prob[2 * i + 1], bit);
+            t[i] = BLEND8(ch->prob[2 * i], ch->prob[2 * i + 1], bit);
         if (n & 1)
             t[n / 2] = ch->prob[n - 1];
         n = (n + 1) / 2;
         PIN(t[0]);
     }
     if (ac) {
-        c->range[0] = MUL16(r0, m0);
-        c->range[1] = MUL16(r1, m1);
-        c->code[0] = OR(MUL16(c0, m0), MULHI16(c->win1[0], m0));
-        c->code[1] = OR(MUL16(c1, m1), MULHI16(c->win1[1], m1));
+        c->range[0] = SHIFT_UP(r0, up[0]);
+        c->range[1] = SHIFT_UP(r1, up[1]);
+        c->code[0] = OR(SHIFT_UP(c0, up[0]), SHIFT_IN(c->win1[0], in_count[0]));
+        c->code[1] = OR(SHIFT_UP(c1, up[1]), SHIFT_IN(c->win1[1], in_count[1]));
         PIN(c->range[0]);
         PIN(c->range[1]);
     }
@@ -378,43 +294,41 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
             bit = index_bit(index, level, scaled);
             UNROLL(32)
             for (i = 0; i < n / 2; i++)
-                t[i] = OP(blendv_epi8)(t[2 * i], t[2 * i + 1], bit);
+                t[i] = BLEND8(t[2 * i], t[2 * i + 1], bit);
             if (n & 1)
                 t[n / 2] = t[n - 1];
             n = (n + 1) / 2;
         }
-        next->prob[0] = OP(unpacklo_epi8)(t[0], ZERO);
-        next->prob[1] = OP(unpackhi_epi8)(t[0], ZERO);
+        next->prob[0] = WIDEN_LO(t[0]);
+        next->prob[1] = WIDEN_HI(t[0]);
         if (shape.start) {
-            const vec now = OP(set1_epi16)((short)(time + pr_i));
-            const vec even = OP(set1_epi16)(128);
+            const vec now = SPLAT16(time + pr_i);
+            const vec even = SPLAT16(128);
 
-            next->prob[0] = OP(blendv_epi8)(next->prob[0], even, OP(cmpgt_epi16)(ch->half_length[0], now));
-            next->prob[1] = OP(blendv_epi8)(next->prob[1], even, OP(cmpgt_epi16)(ch->half_length[1], now));
+            next->prob[0] = BLEND8(next->prob[0], even, GT16(ch->half_length[0], now));
+            next->prob[1] = BLEND8(next->prob[1], even, GT16(ch->half_length[1], now));
         }
     }
     if (ac) {
-        c->win1[0] = MUL16(c->win1[0], m0);
-        c->win1[1] = MUL16(c->win1[1], m1);
+        c->win1[0] = SHIFT_UP(c->win1[0], up[0]);
+        c->win1[1] = SHIFT_UP(c->win1[1], up[1]);
         if (window == WINDOW_FIRST) {
-            carry[0] = m0;
-            carry[1] = m1;
+            carry[0] = up[0];
+            carry[1] = up[1];
         } else {
             vec w0 = c->win0[0], w1 = c->win0[1];
 
-            if (window == WINDOW_SECOND) {
-                m0 = MUL16(m0, carry[0]);
-                m1 = MUL16(m1, carry[1]);
-            }
-            c->win1[0] = OR(c->win1[0], MULHI16(w0, m0));
-            c->win1[1] = OR(c->win1[1], MULHI16(w1, m1));
-            c->win0[0] = MUL16(w0, m0);
-            c->win0[1] = MUL16(w1, m1);
+            if (window == WINDOW_SECOND)
+                join_shifts(up, in_count, carry);
+            c->win1[0] = OR(c->win1[0], SHIFT_IN(w0, in_count[0]));
+            c->win1[1] = OR(c->win1[1], SHIFT_IN(w1, in_count[1]));
+            c->win0[0] = SHIFT_UP(w0, up[0]);
+            c->win0[1] = SHIFT_UP(w1, up[1]);
             /* win0 holds the marker while at least 16 bits remain; a phase
              * consumes at most 8 */
             UNROLL(2)
             for (i = 0; i < 2; i++) {
-                if (unlikely(OP(movemask_epi8)(OP(cmpeq_epi16)(c->win0[i], ZERO)))) {
+                if (unlikely(ANY_ZERO16(c->win0[i]))) {
                     vec hi = c->win1[i], lo = c->win0[i], prev = i ? w1 : w0;
 
                     refill(s, i, &hi, &lo, &prev);
@@ -582,13 +496,13 @@ static sa_always_inline void transpose16(vec *r)
     for (pass = 0; pass < 2; pass++) {
         UNROLL(8)
         for (i = 0; i < 8; i++) {
-            t[2 * i] = OP(unpacklo_epi8)(r[i], r[i + 8]);
-            t[2 * i + 1] = OP(unpackhi_epi8)(r[i], r[i + 8]);
+            t[2 * i] = LO8(r[i], r[i + 8]);
+            t[2 * i + 1] = HI8(r[i], r[i + 8]);
         }
         UNROLL(8)
         for (i = 0; i < 8; i++) {
-            r[2 * i] = OP(unpacklo_epi8)(t[i], t[i + 8]);
-            r[2 * i + 1] = OP(unpackhi_epi8)(t[i], t[i + 8]);
+            r[2 * i] = LO8(t[i], t[i + 8]);
+            r[2 * i + 1] = HI8(t[i], t[i + 8]);
         }
     }
 }
@@ -604,14 +518,7 @@ static sa_noinline void load_block(dst_lanes_t *s, int channels)
 
             UNROLL(16)
             for (i = 0; i < 16; i++) {
-                const __m128i lo = *(const __m128i *)(s->future[i][c] + 16 * part);
-#if VECTOR_BITS == 256
-                const __m128i hi = *(const __m128i *)(s->future[i + 16][c] + 16 * part);
-
-                r[i] = _mm256_inserti128_si256(_mm256_castsi128_si256(lo), hi, 1);
-#else
-                r[i] = lo;
-#endif
+                r[i] = LOAD_PARTS(s->future[i][c] + 16 * part, sizeof(s->future[0]));
             }
             transpose16(r);
             UNROLL(16)
@@ -623,15 +530,10 @@ static sa_noinline void load_block(dst_lanes_t *s, int channels)
 
 static sa_always_inline void store_row_offsets(uint16_t *dst, vec nibbles)
 {
-    const vec row = OP(set1_epi16)(ROW);
+    const vec row = SPLAT16(ROW);
 
-#if VECTOR_BITS == 256
-    ((vec *)dst)[0] = MUL16(_mm256_cvtepu8_epi16(_mm256_castsi256_si128(nibbles)), row);
-    ((vec *)dst)[1] = MUL16(_mm256_cvtepu8_epi16(_mm256_extracti128_si256(nibbles, 1)), row);
-#else
-    ((vec *)dst)[0] = MUL16(OP(unpacklo_epi8)(nibbles, ZERO), row);
-    ((vec *)dst)[1] = MUL16(OP(unpackhi_epi8)(nibbles, ZERO), row);
-#endif
+    ((vec *)dst)[0] = MUL16(WIDEN_FIRST(nibbles), row);
+    ((vec *)dst)[1] = MUL16(WIDEN_LAST(nibbles), row);
 }
 
 /** Add the bits of the finished block to every later sample they reach. */
@@ -657,7 +559,7 @@ static sa_always_inline void fir_lane(const uint8_t *rows, uint8_t *future, uint
     UNROLL(10)
     for (at = 0; at < ROW; at += (int)sizeof(vec)) {
         vec x = at + BLOCK < ROW ? *(const vec *)(future + at + BLOCK)
-                                 : OP(set1_epi8)((char)bias);
+                                 : SPLAT8(bias);
 
         ADD_ROW(3, 0);
         ADD_ROW(3, 1);
@@ -678,7 +580,7 @@ static sa_always_inline void fir_lane(const uint8_t *rows, uint8_t *future, uint
  * table in the L1 cache. */
 static sa_noinline void fir_blocks(dst_lanes_t *s, int channels)
 {
-    const vec low = OP(set1_epi8)(15);
+    const vec low = SPLAT8(15);
     int lane, c, i;
 
     for (c = 0; c < channels; c++) {
@@ -686,7 +588,7 @@ static sa_noinline void fir_blocks(dst_lanes_t *s, int channels)
             const vec x = s->channel[c].out[i];
 
             store_row_offsets(s->row_offset[c][i][0], AND(x, low));
-            store_row_offsets(s->row_offset[c][i][1], AND(OP(srli_epi16)(x, 4), low));
+            store_row_offsets(s->row_offset[c][i][1], AND(SHR16(x, 4), low));
         }
     }
     for (lane = 0; lane < LANES; lane++)
@@ -711,30 +613,27 @@ static sa_noinline void store_output(const dst_lanes_t *s, int channels,
         vec a[8], b[8], r[8];
 
         for (i = 0; i < 4; i++) {
-            a[2 * i] = OP(unpacklo_epi8)(x[i], x[i + 4]);
-            a[2 * i + 1] = OP(unpackhi_epi8)(x[i], x[i + 4]);
+            a[2 * i] = LO8(x[i], x[i + 4]);
+            a[2 * i + 1] = HI8(x[i], x[i + 4]);
         }
         for (i = 0; i < 4; i++) {
-            b[2 * i] = OP(unpacklo_epi8)(a[i], a[i + 4]);
-            b[2 * i + 1] = OP(unpackhi_epi8)(a[i], a[i + 4]);
+            b[2 * i] = LO8(a[i], a[i + 4]);
+            b[2 * i + 1] = HI8(a[i], a[i + 4]);
         }
         for (i = 0; i < 4; i++) {
-            r[2 * i] = OP(unpacklo_epi8)(b[i], b[i + 4]);
-            r[2 * i + 1] = OP(unpackhi_epi8)(b[i], b[i + 4]);
+            r[2 * i] = LO8(b[i], b[i + 4]);
+            r[2 * i + 1] = HI8(b[i], b[i + 4]);
         }
         for (i = 0; i < 8; i++)
             for (part = 0; part < LANES / 16; part++)
-                _mm_store_si128((__m128i *)bytes[c][16 * part + 2 * i],
-                                ((const __m128i *)&r[i])[part]);
+                memcpy(bytes[c][16 * part + 2 * i], (const uint8_t *)&r[i] + 16 * part, 16);
     }
 
     for (lane = 0; lane < LANES; lane++) {
         uint8_t *out = outputs[lane] + byte * channels;
 
         if (channels == 2) {
-            _mm_storeu_si128((__m128i *)out,
-                             _mm_unpacklo_epi8(_mm_loadl_epi64((const __m128i *)bytes[0][lane]),
-                                               _mm_loadl_epi64((const __m128i *)bytes[1][lane])));
+            store_interleaved(out, bytes[0][lane], bytes[1][lane]);
         } else {
             for (c = 0; c < channels; c++)
                 for (i = 0; i < 8; i++)
@@ -853,8 +752,7 @@ static void setup_channel(dst_lanes_t *s, int lane, int c, const dst_frame_t *fr
         SET16(ch->extra_tap[i][half], element, s->wide ? 2 * diff[2 + i] : 0);
     for (i = 0; i < BLOCK; i++)
         SET8(ch->diff8[i], lane, taps[i]);
-    SET8(ch->unbias[half], 2 * element, 2);
-    SET8(ch->unbias[half], 2 * element + 1, -bias);
+    SET16(ch->unbias[half], element, UNBIAS(bias));
     s->bias[lane][c] = (uint8_t)bias;
 
     SET16(ch->half_length[half], element,

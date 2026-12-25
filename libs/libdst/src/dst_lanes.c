@@ -16,46 +16,78 @@
 #ifdef _MSC_VER
 #include <intrin.h>
 
-static int has_avx(int want_avx2)
+typedef struct {
+    int sse41, avx, avx2;
+} cpu_t;
+
+static cpu_t detect(void)
 {
-    int r[4];
+    cpu_t cpu = { 0, 0, 0 };
+    int r[4], last;
 
     __cpuid(r, 0);
-    if (r[0] < 7)
-        return 0;
+    last = r[0];
     __cpuid(r, 1);
-    if ((r[2] & (3 << 27)) != (3 << 27) || (_xgetbv(0) & 6) != 6)
-        return 0;
-    if (!want_avx2)
-        return 1;
-    __cpuidex(r, 7, 0);
-    return (r[1] >> 5) & 1;
+    cpu.sse41 = (r[2] >> 9) & (r[2] >> 19) & 1;                     /* SSSE3, SSE4.1 */
+    cpu.avx = (r[2] & (3 << 27)) == (3 << 27) && (_xgetbv(0) & 6) == 6;
+    if (cpu.avx && last >= 7) {
+        __cpuidex(r, 7, 0);
+        cpu.avx2 = (r[1] >> 5) & 1;
+    }
+    return cpu;
 }
+#define HAS(feature) (detect().feature)
 #else
-static int has_avx(int want_avx2)
+#define HAS_sse41 (__builtin_cpu_supports("sse4.1") && __builtin_cpu_supports("ssse3"))
+#define HAS_avx __builtin_cpu_supports("avx")
+#define HAS_avx2 __builtin_cpu_supports("avx2")
+#define HAS(feature) (HAS_##feature)
+#endif
+
+const dst_lanes_impl_t *dst_lanes_variant(int index)
 {
+#ifndef _MSC_VER
     __builtin_cpu_init();
-    return want_avx2 ? __builtin_cpu_supports("avx2") : __builtin_cpu_supports("avx");
+#endif
+    if (HAS(avx2) && index-- == 0)
+        return &dst_lanes_avx2;
+    if (HAS(avx) && index-- == 0)
+        return &dst_lanes_avx;
+    if (HAS(sse41) && index-- == 0)
+        return &dst_lanes_sse41;
+    return index == 0 ? &dst_lanes_sse2 : NULL;
 }
+
+#elif DST_LANES_NEON
+
+#if defined(__ARM_NEON) || defined(_M_ARM64)
+#define HAS_NEON 1
+#else
+/* Hard-float 32-bit Linux targets include CPUs without NEON */
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#define HAS_NEON ((getauxval(AT_HWCAP) & HWCAP_NEON) != 0)
 #endif
 
-const dst_lanes_impl_t *dst_lanes_select(void)
+const dst_lanes_impl_t *dst_lanes_variant(int index)
 {
-    if (has_avx(1))
-        return &dst_lanes_avx2;
-    if (has_avx(0))
-        return &dst_lanes_avx;
-    return NULL;
+    return HAS_NEON && index == 0 ? &dst_lanes_neon : NULL;
 }
 
 #else
 
-const dst_lanes_impl_t *dst_lanes_select(void)
+const dst_lanes_impl_t *dst_lanes_variant(int index)
 {
+    (void)index;
     return NULL;
 }
 
 #endif
+
+const dst_lanes_impl_t *dst_lanes_select(void)
+{
+    return dst_lanes_variant(0);
+}
 
 void dst_lanes_second_difference(const dst_frame_t *frame, int filter,
                                  int16_t diff[DST_LANES_DIFF_LENGTH])

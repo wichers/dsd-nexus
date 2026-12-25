@@ -134,7 +134,7 @@ static int parse(const encoded_t *encoded, int channels, dst_frame_t *frame)
 static void check_group(const encoded_t *encoded, int channels,
                         const uint8_t *const expected[DST_LANES_MAX_WIDTH])
 {
-    const dst_lanes_impl_t *variants[2] = { dst_lanes_select(), NULL };
+    const dst_lanes_impl_t *variant;
     const size_t dsd_size = (size_t)channels * DST_TEST_CHANNEL_BYTES;
     dst_frame_t *frames = calloc(DST_LANES_MAX_WIDTH, sizeof(*frames));
     const dst_frame_t *frame_list[DST_LANES_MAX_WIDTH];
@@ -142,10 +142,6 @@ static void check_group(const encoded_t *encoded, int channels,
     int v, i;
 
     assert_non_null(frames);
-#if DST_LANES_X86
-    if (variants[0] == &dst_lanes_avx2)
-        variants[1] = &dst_lanes_avx;
-#endif
     for (i = 0; i < DST_LANES_MAX_WIDTH; i++) {
         assert_int_equal(parse(&encoded[i], channels, &frames[i]), 0);
         assert_true(dst_lanes_supports(&frames[i], channels, SAMPLES));
@@ -153,17 +149,17 @@ static void check_group(const encoded_t *encoded, int channels,
         outputs[i] = malloc(dsd_size);
         assert_non_null(outputs[i]);
     }
-    for (v = 0; v < 2 && variants[v]; v++) {
-        dst_lanes_t *lanes = variants[v]->create();
+    for (v = 0; (variant = dst_lanes_variant(v)) != NULL; v++) {
+        dst_lanes_t *lanes = variant->create();
 
         assert_non_null(lanes);
         for (i = 0; i < DST_LANES_MAX_WIDTH; i++)
             memset(outputs[i], 0xEE, dsd_size);
-        for (i = 0; i < DST_LANES_MAX_WIDTH; i += variants[v]->width)
-            variants[v]->decode(lanes, channels, SAMPLES, frame_list + i, outputs + i);
+        for (i = 0; i < DST_LANES_MAX_WIDTH; i += variant->width)
+            variant->decode(lanes, channels, SAMPLES, frame_list + i, outputs + i);
         for (i = 0; i < DST_LANES_MAX_WIDTH; i++)
             assert_memory_equal(outputs[i], expected[i], dsd_size);
-        variants[v]->destroy(lanes);
+        variant->destroy(lanes);
     }
     for (i = 0; i < DST_LANES_MAX_WIDTH; i++)
         free(outputs[i]);
