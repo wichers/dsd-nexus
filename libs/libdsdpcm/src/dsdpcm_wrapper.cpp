@@ -12,10 +12,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <algorithm>
 #include <new>
+#include <type_traits>
+#include <vector>
 
 // Include C++ core library headers FIRST
 #include <dsdpcm_decoder.h>
+#include <dsdpcm_constants.h>
 
 // Re-declare types from the C API header without the typedef conflict
 // These match the definitions in libdsdpcm/dsdpcm.h
@@ -99,6 +103,7 @@ int dsdpcm_init(struct dsdpcm_decoder_s *decoder,
                 dsdpcm_conv_type_t conv_type,
                 dsdpcm_precision_t precision,
                 const dsdpcm_fir_t *fir);
+int dsdpcm_decimation_is_valid(dsdpcm_decimation_t decimation);
 
 } // extern "C"
 
@@ -116,15 +121,13 @@ struct dsdpcm_decoder_s {
     ::dsdpcm_decoder_t *impl;        // C++ decoder instance
     dsdpcm_conv_type_t  conv_type;   // Cached conversion type
     dsdpcm_precision_t  precision;   // Cached precision mode
-    size_t              channels;    // Number of channels
-    size_t              framerate;   // Frame rate
-    size_t              dsd_samplerate; // DSD sample rate
-    size_t              pcm_samplerate; // PCM sample rate
     bool                initialized; // Initialization flag
 
-    // Cached conversion buffer for FP32 mode on 64-bit platforms
-    double             *fp32_conv_buffer;      // Temp buffer for double->float conversion
-    size_t              fp32_conv_buffer_size; // Buffer size in samples
+    size_t              frame_dsd_bytes;   // One frame of input, all channels
+    size_t              frame_pcm_samples; // One frame of output, all channels
+
+    // Holds one frame when the caller's sample type differs from audio_sample
+    std::vector<audio_sample> frame_buffer;
 };
 
 /* ==========================================================================
@@ -144,6 +147,87 @@ static inline ::conv_type_e to_cpp_conv_type(dsdpcm_conv_type_t type)
     }
 }
 
+/**
+ * @brief Check that the engine can convert between two rates
+ *
+ * The filter chain decimates by powers of two, starting with at least 8. For
+ * multiples of 48 kHz it decimates to the matching multiple of 44.1 kHz and
+ * resamples by 160/147. Every stage has to produce whole samples per frame.
+ */
+static bool rates_supported(size_t framerate, size_t dsd_samplerate, size_t pcm_samplerate)
+{
+    if (framerate > dsd_samplerate / 8 || dsd_samplerate % (8 * framerate) != 0 ||
+        pcm_samplerate > dsd_samplerate || pcm_samplerate % framerate != 0) {
+        return false;
+    }
+
+    size_t decimated_rate = pcm_samplerate;
+    if (pcm_samplerate % 48000 == 0) {
+        decimated_rate = pcm_samplerate / 48000 * 44100;
+        if (decimated_rate % framerate != 0 || (decimated_rate / framerate) % 147 != 0) {
+            return false;
+        }
+    }
+
+    if (dsd_samplerate % decimated_rate != 0) {
+        return false;
+    }
+    size_t ratio = dsd_samplerate / decimated_rate;
+    return ratio >= 8 && (ratio & (ratio - 1)) == 0;
+}
+
+/**
+ * @brief Bytes per channel the first filter carries over between frames
+ */
+static size_t filter_history_bytes(dsdpcm_conv_type_t conv_type, const dsdpcm_fir_t *fir)
+{
+    if (conv_type == DSDPCM_CONV_USER) {
+        return CTABLES(fir->count);
+    }
+    return std::max({CTABLES(DSDFIR1_8_LENGTH), CTABLES(DSDFIR1_16_LENGTH),
+                     CTABLES(DSDFIR1_64_LENGTH)});
+}
+
+/**
+ * @brief Convert any whole number of frames
+ *
+ * The engine converts exactly one frame per call.
+ */
+template<typename sample_t>
+static int convert_frames(dsdpcm_decoder_s *decoder,
+                          const uint8_t *dsd_data, size_t dsd_size,
+                          sample_t *pcm_data, size_t *pcm_samples)
+{
+    if (dsd_size % decoder->frame_dsd_bytes != 0) {
+        return DSDPCM_ERR_INVALID_PARAM;
+    }
+
+    size_t total = 0;
+    try {
+        for (size_t offset = 0; offset < dsd_size; offset += decoder->frame_dsd_bytes) {
+            if constexpr (std::is_same_v<sample_t, audio_sample>) {
+                total += decoder->impl->convert(dsd_data + offset, decoder->frame_dsd_bytes,
+                                                pcm_data + total);
+            } else {
+                decoder->frame_buffer.resize(decoder->frame_pcm_samples);
+                size_t count = decoder->impl->convert(dsd_data + offset, decoder->frame_dsd_bytes,
+                                                      decoder->frame_buffer.data());
+                for (size_t i = 0; i < count; i++) {
+                    pcm_data[total + i] = static_cast<sample_t>(decoder->frame_buffer[i]);
+                }
+                total += count;
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        return DSDPCM_ERR_ALLOC_FAILED;
+    } catch (...) {
+        return DSDPCM_ERR_UNSUPPORTED;
+    }
+
+    *pcm_samples = total;
+    return DSDPCM_OK;
+}
+
 /* ==========================================================================
  * Decoder Lifecycle Functions
  * ========================================================================== */
@@ -157,13 +241,6 @@ extern "C" dsdpcm_decoder_s *dsdpcm_create(void)
         decoder->impl = new ::dsdpcm_decoder_t();
         decoder->conv_type = DSDPCM_CONV_UNKNOWN;
         decoder->precision = DSDPCM_PRECISION_FP64;
-        decoder->channels = 0;
-        decoder->framerate = 0;
-        decoder->dsd_samplerate = 0;
-        decoder->pcm_samplerate = 0;
-        decoder->initialized = false;
-        decoder->fp32_conv_buffer = nullptr;
-        decoder->fp32_conv_buffer_size = 0;
     } catch (const std::bad_alloc&) {
         if (decoder) {
             delete decoder->impl;
@@ -185,9 +262,6 @@ extern "C" void dsdpcm_destroy(dsdpcm_decoder_s *decoder)
         decoder->impl->free();
         delete decoder->impl;
     }
-
-    // Free cached conversion buffer
-    free(decoder->fp32_conv_buffer);
 
     delete decoder;
 }
@@ -260,6 +334,15 @@ extern "C" int dsdpcm_init(dsdpcm_decoder_s *decoder,
         if (!fir || !fir->coefficients || fir->count == 0) {
             return DSDPCM_ERR_FIR_REQUIRED;
         }
+        if (fir->decimation == DSDPCM_DECIMATION_AUTO ||
+            !dsdpcm_decimation_is_valid(fir->decimation)) {
+            return DSDPCM_ERR_INVALID_PARAM;
+        }
+    }
+
+    if (!rates_supported(framerate, dsd_samplerate, pcm_samplerate) ||
+        dsd_samplerate / 8 / framerate < filter_history_bytes(conv_type, fir)) {
+        return DSDPCM_ERR_UNSUPPORTED;
     }
 
     // Free any existing state
@@ -283,17 +366,26 @@ extern "C" int dsdpcm_init(dsdpcm_decoder_s *decoder,
     bool conv_fp64 = (precision == DSDPCM_PRECISION_FP64);
 
     // Initialize the C++ decoder
-    int result = decoder->impl->init(
-        channels,
-        framerate,
-        dsd_samplerate,
-        pcm_samplerate,
-        to_cpp_conv_type(conv_type),
-        conv_fp64,
-        fir_data,
-        fir_size,
-        fir_decimation
-    );
+    int result;
+    try {
+        result = decoder->impl->init(
+            channels,
+            framerate,
+            dsd_samplerate,
+            pcm_samplerate,
+            to_cpp_conv_type(conv_type),
+            conv_fp64,
+            fir_data,
+            fir_size,
+            fir_decimation
+        );
+    } catch (const std::bad_alloc&) {
+        decoder->impl->free();
+        return DSDPCM_ERR_ALLOC_FAILED;
+    } catch (...) {
+        decoder->impl->free();
+        return DSDPCM_ERR_INVALID_PARAM;
+    }
 
     if (result != 0) {
         return DSDPCM_ERR_INVALID_PARAM;
@@ -302,10 +394,8 @@ extern "C" int dsdpcm_init(dsdpcm_decoder_s *decoder,
     // Cache parameters
     decoder->conv_type = conv_type;
     decoder->precision = precision;
-    decoder->channels = channels;
-    decoder->framerate = framerate;
-    decoder->dsd_samplerate = dsd_samplerate;
-    decoder->pcm_samplerate = pcm_samplerate;
+    decoder->frame_dsd_bytes = dsd_samplerate / 8 / framerate * channels;
+    decoder->frame_pcm_samples = pcm_samplerate / framerate * channels;
     decoder->initialized = true;
 
     return DSDPCM_OK;
@@ -319,11 +409,6 @@ extern "C" void dsdpcm_free(dsdpcm_decoder_s *decoder)
 
     decoder->impl->free();
     decoder->initialized = false;
-
-    // Free cached conversion buffer
-    free(decoder->fp32_conv_buffer);
-    decoder->fp32_conv_buffer = nullptr;
-    decoder->fp32_conv_buffer_size = 0;
 }
 
 /* ==========================================================================
@@ -401,8 +486,7 @@ extern "C" int dsdpcm_convert(dsdpcm_decoder_s *decoder,
     }
 #endif
 
-    *pcm_samples = decoder->impl->convert(dsd_data, dsd_size, pcm_data);
-    return DSDPCM_OK;
+    return convert_frames(decoder, dsd_data, dsd_size, pcm_data, pcm_samples);
 }
 
 extern "C" int dsdpcm_convert_fp32(dsdpcm_decoder_s *decoder,
@@ -419,64 +503,7 @@ extern "C" int dsdpcm_convert_fp32(dsdpcm_decoder_s *decoder,
         return DSDPCM_ERR_NOT_INITIALIZED;
     }
 
-    // The original C++ engine only handles single-frame inputs.
-    // Process frame-by-frame.
-    size_t frame_dsd_bytes = (decoder->dsd_samplerate / 8 / decoder->framerate) * decoder->channels;
-    size_t frame_pcm_samples = (decoder->pcm_samplerate / decoder->framerate) * decoder->channels;
-
-#if defined(_M_X64) || defined(_M_ARM64) || defined(__x86_64__) || defined(__aarch64__) || defined(__LP64__)
-    // On 64-bit, audio_sample is double. We need a temp buffer for each frame.
-    // Ensure cached buffer is large enough for one frame
-    if (decoder->fp32_conv_buffer_size < frame_pcm_samples) {
-        double *new_buffer = static_cast<double*>(realloc(decoder->fp32_conv_buffer,
-                                                          frame_pcm_samples * sizeof(double)));
-        if (!new_buffer) {
-            return DSDPCM_ERR_ALLOC_FAILED;
-        }
-        decoder->fp32_conv_buffer = new_buffer;
-        decoder->fp32_conv_buffer_size = frame_pcm_samples;
-    }
-
-    size_t total_pcm_samples = 0;
-    size_t offset = 0;
-
-    while (offset + frame_dsd_bytes <= dsd_size) {
-        // Convert one frame
-        size_t samples_out = decoder->impl->convert(
-            dsd_data + offset,
-            frame_dsd_bytes,
-            decoder->fp32_conv_buffer
-        );
-
-        // Convert double to float
-        for (size_t i = 0; i < samples_out; i++) {
-            pcm_data[total_pcm_samples + i] = static_cast<float>(decoder->fp32_conv_buffer[i]);
-        }
-
-        total_pcm_samples += samples_out;
-        offset += frame_dsd_bytes;
-    }
-
-    *pcm_samples = total_pcm_samples;
-    return DSDPCM_OK;
-#else
-    // On 32-bit, audio_sample is float - process frame by frame directly
-    size_t total_pcm_samples = 0;
-    size_t offset = 0;
-
-    while (offset + frame_dsd_bytes <= dsd_size) {
-        size_t samples_out = decoder->impl->convert(
-            dsd_data + offset,
-            frame_dsd_bytes,
-            pcm_data + total_pcm_samples
-        );
-        total_pcm_samples += samples_out;
-        offset += frame_dsd_bytes;
-    }
-
-    *pcm_samples = total_pcm_samples;
-    return DSDPCM_OK;
-#endif
+    return convert_frames(decoder, dsd_data, dsd_size, pcm_data, pcm_samples);
 }
 
 extern "C" int dsdpcm_convert_fp64(dsdpcm_decoder_s *decoder,
@@ -498,33 +525,12 @@ extern "C" int dsdpcm_convert_fp64(dsdpcm_decoder_s *decoder,
         return DSDPCM_ERR_PRECISION_MISMATCH;
     }
 
-    // The original C++ engine only handles single-frame inputs.
-    // Process frame-by-frame.
-    size_t frame_dsd_bytes = (decoder->dsd_samplerate / 8 / decoder->framerate) * decoder->channels;
-
-#if defined(_M_X64) || defined(_M_ARM64) || defined(__x86_64__) || defined(__aarch64__) || defined(__LP64__)
-    // On 64-bit, audio_sample is double - process frame by frame directly
-    size_t total_pcm_samples = 0;
-    size_t offset = 0;
-
-    while (offset + frame_dsd_bytes <= dsd_size) {
-        size_t samples_out = decoder->impl->convert(
-            dsd_data + offset,
-            frame_dsd_bytes,
-            pcm_data + total_pcm_samples
-        );
-        total_pcm_samples += samples_out;
-        offset += frame_dsd_bytes;
+    // Where the engine outputs floats it cannot deliver double precision
+    if constexpr (!std::is_same_v<audio_sample, dsdpcm_sample64_t>) {
+        return DSDPCM_ERR_PRECISION_MISMATCH;
     }
 
-    *pcm_samples = total_pcm_samples;
-    return DSDPCM_OK;
-#else
-    // On 32-bit, audio_sample is float, but we want double output.
-    // This means the decoder was initialized with conv_fp64=true, which
-    // may not work correctly with the engine. For safety, return an error.
-    return DSDPCM_ERR_PRECISION_MISMATCH;
-#endif
+    return convert_frames(decoder, dsd_data, dsd_size, pcm_data, pcm_samples);
 }
 
 /* ==========================================================================
