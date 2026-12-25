@@ -20,10 +20,11 @@
 #ifndef LIBSACDVFS_DSF_LAYOUT_H
 #define LIBSACDVFS_DSF_LAYOUT_H
 
+#include <libsacdvfs/sacd_vfs.h>
+
 #include <stdint.h>
 
-/** Size of the DSD chunk, the fmt chunk and the header of the data chunk */
-#define DSF_HEADER_SIZE 92
+#define DSF_HEADER_SIZE (DSF_AUDIO_DATA_OFFSET + DSF_DATA_CHUNK_HEADER_SIZE)
 
 typedef struct {
     uint32_t channels;

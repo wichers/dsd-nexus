@@ -283,6 +283,42 @@ static void test_lookup_without_listing(void **state)
                      SACD_OVERLAY_ERROR_NOT_FOUND);
 }
 
+static void test_source_paths(void **state)
+{
+    sacd_overlay_ctx_t *ctx = *state;
+    char path[SACD_OVERLAY_MAX_PATH];
+
+    assert_string_equal(sacd_overlay_get_source_dir(ctx), ROOT);
+    make_directory(ROOT "/A");
+    write_text(ROOT "/A/notes.txt", "x");
+    write_disc(ROOT "/A/Album.iso", "Title");
+    write_text(ROOT "/A/other.iso", "x");
+    assert_int_equal(sacd_overlay_get_mounted_iso_count(ctx), 0);
+
+    assert_int_equal(sacd_overlay_get_source_path(ctx, "/A//notes.txt", path, sizeof(path)),
+                     SACD_OVERLAY_OK);
+    assert_string_equal(path, ROOT "/A/notes.txt");
+    assert_int_equal(sacd_overlay_get_source_path(ctx, "/A/new.txt", path, sizeof(path)),
+                     SACD_OVERLAY_OK);
+    assert_string_equal(path, ROOT "/A/new.txt");
+    assert_int_equal(sacd_overlay_get_source_path(ctx, "/A/new.txt", path, 5),
+                     SACD_OVERLAY_ERROR_INVALID_PARAMETER);
+    assert_int_equal(sacd_overlay_get_source_path(ctx, "/A/Album/Title", path, sizeof(path)),
+                     SACD_OVERLAY_ERROR_INVALID_PARAMETER);
+    assert_int_equal(sacd_overlay_get_source_path(ctx, "/../x", path, sizeof(path)),
+                     SACD_OVERLAY_ERROR_NOT_FOUND);
+
+    assert_true(sacd_overlay_is_virtual_path(ctx, "/A/Album"));
+    assert_true(sacd_overlay_is_virtual_path(ctx, "/A/Album/Title/Stereo/01. One.dsf"));
+    assert_false(sacd_overlay_is_virtual_path(ctx, "/A"));
+    assert_false(sacd_overlay_is_virtual_path(ctx, "/A/notes.txt"));
+    assert_false(sacd_overlay_is_virtual_path(ctx, "/A/other"));
+    assert_names(ctx, "/A", "Album|notes.txt");
+    assert_int_equal(sacd_overlay_get_mounted_iso_count(ctx), 1);
+    assert_int_equal(sa_unlink(ROOT "/A/Album.iso"), 0);
+    assert_int_equal(sacd_overlay_get_mounted_iso_count(ctx), 0);
+}
+
 static void test_same_names(void **state)
 {
     sacd_overlay_ctx_t *ctx = *state;
@@ -412,7 +448,7 @@ static void test_tag_edit(void **state)
     sacd_overlay_ctx_t *other;
     sacd_overlay_file_t *file, *reader;
     sacd_overlay_entry_t entry;
-    uint64_t tag_offset;
+    uint64_t tag_offset, size;
     size_t count;
 
     write_disc(ROOT "/Test album.iso", "Title");
@@ -427,6 +463,8 @@ static void test_tag_edit(void **state)
     write_at(file, "ID3 new tag", tag_offset);
     assert_int_equal(sacd_overlay_fstat(file, &entry), SACD_OVERLAY_OK);
     assert_int_equal(entry.size, tag_offset + 11);
+    assert_int_equal(sacd_overlay_file_size(file, &size), SACD_OVERLAY_OK);
+    assert_int_equal(size, entry.size);
     assert_int_equal(sacd_overlay_flush(file), SACD_OVERLAY_OK);
 
     /* In this overlay, in a file opened before, and in one that starts now */
@@ -589,6 +627,7 @@ int main(void)
     const struct CMUnitTest tests[] = {
         TEST(test_tree),
         TEST(test_lookup_without_listing),
+        TEST(test_source_paths),
         TEST(test_same_names),
 #ifndef _WIN32
         TEST(test_images_that_differ_in_case),
