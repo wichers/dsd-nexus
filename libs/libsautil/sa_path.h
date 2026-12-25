@@ -35,6 +35,7 @@
 typedef int sa_mode_t;
 #else
 #include <sys/stat.h>
+#include <sys/types.h>
 typedef mode_t sa_mode_t;
 #endif
 

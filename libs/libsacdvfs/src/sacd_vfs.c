@@ -44,11 +44,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
-#ifdef __APPLE__
-#include <libsautil/c11threads.h>
-#else
-#include <threads.h>
-#endif
+#include <libsautil/sa_threads.h>
 
 #ifdef _WIN32
 #include <windows.h>

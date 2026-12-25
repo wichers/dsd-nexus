@@ -146,6 +146,7 @@ set(SAUTIL_HEADERS
     va_copy.h
     win_utf8_io.h
     c11threads.h
+    sa_threads.h
     msvc/stdatomic.h
 )
 
