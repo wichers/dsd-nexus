@@ -33,422 +33,199 @@
 #include "sacd_area_toc.h"
 #include "sacd_master_toc.h"
 
+#include "sacd_frame_reader.h"
+#include "sacd_input.h"
+#include "sacd_specification.h"
+
+#include <libsautil/log.h>
+#include <libsautil/macros.h>
 #include <libsautil/mem.h>
 
-#include <stdio.h>
-#include <stdlib.h>
+#include <inttypes.h>
 #include <string.h>
 
-/**
- * @struct sacd_t
- * @brief Main SACD reader context structure.
- *
- * This structure maintains the complete state for reading an SACD disc, including
- * pointers to the Master TOC and both Area TOCs (2-channel and multi-channel).
- * The reader automatically routes API calls to the appropriate Area TOC based on
- * the currently selected channel type.
- *
- * @note This is an opaque structure. Use the provided API functions for all access.
- */
 struct sacd_s {
-    /**
-     * @brief Initialization state flag.
-     * Set to true after successful initialization via sacd_init().
-     */
     bool initialized;
-
-    /**
-     * @brief Pointer to the underlying input device for sector access.
-     * @see sacd_input_t
-     */
-    sacd_input_t* input;
-
-    /**
-     * @brief Pointer to the Master TOC (disc-level metadata).
-     * Contains album information, catalog numbers, genres, and area locations.
-     */
-    master_toc_t* master_toc;
-
-    /**
-     * @brief Pointer to the 2-channel stereo Area TOC.
-     * NULL if disc does not contain a 2-channel area.
-     */
-    area_toc_t* st_area_toc;
-
-    /**
-     * @brief Pointer to the multi-channel Area TOC.
-     * NULL if disc does not contain a multi-channel area (5.1 surround).
-     */
-    area_toc_t* mc_area_toc;
-
-    /**
-     * @brief Sector format detected from disc.
-     * Indicates header/trailer sizes (2048, 2054, or 2064 bytes per sector).
-     * Stored as int; corresponds to sacd_sector_format_t values.
-     */
-    sacd_sector_format_t sector_format;
-
-    /**
-     * @brief Currently selected channel type (TWO_CHANNEL or MULTI_CHANNEL).
-     * API calls are routed to the corresponding Area TOC.
-     */
+    sacd_input_t *input;
+    master_toc_t *master_toc;
+    area_toc_t *st_area_toc;            /* NULL without a (readable) stereo area */
+    area_toc_t *mc_area_toc;            /* NULL without a (readable) multi-channel area */
     channel_t current_channel_type;
-
-    /**
-     * @brief Which Area TOC copy to use (1 or 2).
-     * SACD discs store two copies of each Area TOC for redundancy.
-     */
-    int area_toc_num;
 };
 
-/**
- * @brief Internal helper: Returns pointer to currently selected Area TOC.
- *
- * Routes to either the 2-channel or multi-channel Area TOC based on the
- * current_channel_type setting in the context.
- *
- * @param[in] ctx Pointer to the sacd_t context
- * @return Pointer to the selected Area TOC, or NULL if none selected or invalid type
- */
 area_toc_t *sacd_get_selected_area_toc(sacd_t *ctx)
 {
-    switch (ctx->current_channel_type)
-    {
-    case TWO_CHANNEL:
-        return ctx->st_area_toc;
-    case MULTI_CHANNEL:
-        return ctx->mc_area_toc;
+    return ctx->current_channel_type == MULTI_CHANNEL ? ctx->mc_area_toc : ctx->st_area_toc;
+}
+
+static int from_master_toc_error(int error)
+{
+    switch (error) {
+    case SACD_MASTER_TOC_OK:
+        return SACD_OK;
+    case SACD_MASTER_TOC_IO_ERROR:
+        return SACD_IO_ERROR;
+    case SACD_MASTER_TOC_MEMORY_ALLOCATION_ERROR:
+        return SACD_MEMORY_ALLOCATION_ERROR;
+    case SACD_MASTER_TOC_INVALID_ARGUMENT:
+        return SACD_INVALID_ARGUMENT;
     default:
-        return NULL;
+        return SACD_INVALID_FORMAT;
     }
 }
 
-/**
- * @brief Creates and initializes a new SACD reader context.
- *
- * Allocates memory for the context and initializes all fields to safe defaults.
- * The context must be initialized with sacd_init() before use.
- *
- * @return Pointer to newly allocated context, or NULL if allocation failed
- */
+static int from_area_toc_error(int error)
+{
+    switch (error) {
+    case SACD_AREA_TOC_OK:
+        return SACD_OK;
+    case SACD_AREA_TOC_IO_ERROR:
+        return SACD_IO_ERROR;
+    case SACD_AREA_TOC_MEMORY_ALLOCATION_ERROR:
+        return SACD_MEMORY_ALLOCATION_ERROR;
+    case SACD_AREA_TOC_INVALID_ARGUMENT:
+        return SACD_INVALID_ARGUMENT;
+    default:
+        return SACD_INVALID_FORMAT;
+    }
+}
+
 sacd_t *sacd_create(void)
 {
-    /* Allocate and zero-initialize the context structure */
-    sacd_t *ctx = (sacd_t *)sa_calloc(1, sizeof(sacd_t));
-    if (!ctx)
-    {
-        return NULL;
-    }
-
-    /* Initialize all fields to safe defaults */
-    ctx->initialized = false;
-    ctx->input = NULL;
-    ctx->master_toc = NULL;
-    ctx->st_area_toc = NULL;
-    ctx->mc_area_toc = NULL;
-    ctx->sector_format = -1;
-    ctx->current_channel_type = TWO_CHANNEL;  /* Default to 2-channel */
-    ctx->area_toc_num = 1;                     /* Use primary TOC copy */
-
-    return ctx;
+    return (sacd_t *)sa_calloc(1, sizeof(sacd_t));
 }
 
-/**
- * @brief Destroys an SACD reader context and frees all resources.
- *
- * Closes any open disc, frees all TOC structures, and deallocates the context itself.
- * This is the final cleanup function - the context pointer is invalid after this call.
- *
- * @param[in,out] ctx Pointer to the context to destroy (may be NULL)
- */
 void sacd_destroy(sacd_t *ctx)
 {
-    if (!ctx)
-    {
-        return;  /* Silently ignore NULL pointers */
+    if (ctx) {
+        sacd_close(ctx);
+        sa_free(ctx);
     }
-
-    /* Close and cleanup all internal resources */
-    sacd_close(ctx);
-
-    /* Free the context structure itself */
-    sa_free(ctx);
 }
 
-/**
- * @brief Initializes the SACD reader by opening a disc and reading all TOC structures.
- *
- * This is the main initialization function. It performs the following steps:
- * 1. Opens the disc image and initializes the input for sector-level access
- * 2. Authenticates with the device if required (e.g., PS3 drives)
- * 3. Reads and parses the Master TOC (disc-level metadata)
- * 4. Reads and parses the 2-channel Area TOC if present
- * 5. Reads and parses the multi-channel Area TOC if present
- *
- * The function will initialize all available areas. Use sacd_get_available_channel_types()
- * to determine which areas (2-channel and/or multi-channel) are available.
- *
- * @param[in,out] ctx           Pointer to the sacd_t context
- * @param[in]     filename      Path to the SACD disc image file
- * @param[in]     master_toc_nr Which Master TOC copy to use (1 or 2)
- * @param[in]     area_toc_nr   Which Area TOC copy to use (1 or 2)
- * @return SACD_OK on success, error code otherwise
- */
-int sacd_init(sacd_t *ctx, const char *filename, unsigned int master_toc_nr,
-                          unsigned int area_toc_nr)
+/* The disc holds three copies; the requested one is tried first. */
+static int read_master_toc(sacd_t *ctx, unsigned int copy_nr)
 {
-    int res;
-    uint32_t area1_start;   /* Start sector of primary Area TOC copy */
-    uint32_t area2_start;   /* Start sector of backup Area TOC copy */
-    uint16_t area_length;   /* Length of Area TOC in sectors */
-    sacd_sector_format_t detected_format;
+    static const uint32_t copies[] = { MASTER_TOC1_START, MASTER_TOC2_START, MASTER_TOC3_START };
+    const unsigned int count = sizeof(copies) / sizeof(copies[0]);
+    const unsigned int first = (copy_nr >= 1 && copy_nr <= count) ? copy_nr - 1 : 0;
+    int first_error = SACD_OK;
 
-    if (!ctx || !filename)
-    {
-        return SACD_INVALID_ARGUMENT;
+    for (unsigned int i = 0; i < count; i++) {
+        const uint32_t lsn = copies[(first + i) % count];
+        const int res = from_master_toc_error(
+            sacd_master_toc_read(&ctx->master_toc, lsn, ctx->input));
+
+        if (res == SACD_OK || res == SACD_MEMORY_ALLOCATION_ERROR) {
+            return res;
+        }
+        sa_log(NULL, SA_LOG_DEBUG, "sacd: no usable master TOC at sector %" PRIu32 "\n", lsn);
+        if (first_error == SACD_OK) {
+            first_error = res;
+        }
     }
+    return first_error;
+}
 
-    /* Store pointer to input for sector-level access */
+/* Leaves *out NULL and returns SACD_OK when the disc does not have the area. */
+static int read_area_toc(sacd_t *ctx, channel_t area_type, unsigned int copy_nr, area_toc_t **out)
+{
+    const master_toc_t *toc = ctx->master_toc;
+    const bool mc = area_type == MULTI_CHANNEL;
+    const uint32_t copies[2] = {
+        mc ? toc->mc_toc_area1_start : toc->st_toc_area1_start,
+        mc ? toc->mc_toc_area2_start : toc->st_toc_area2_start
+    };
+    const uint16_t length = mc ? toc->mc_toc_area_length : toc->st_toc_area_length;
+    int first_error = SACD_OK;
+
+    for (unsigned int i = 0; i < 2; i++) {
+        const uint32_t lsn = copies[(copy_nr == 2 ? 1 : 0) ^ i];
+        int res;
+
+        if (lsn == 0) {
+            continue;
+        }
+        res = from_area_toc_error(sacd_area_toc_read(out, lsn, length, area_type, ctx->input));
+        if (res == SACD_OK || res == SACD_MEMORY_ALLOCATION_ERROR) {
+            return res;
+        }
+        sa_log(NULL, SA_LOG_WARNING, "sacd: the %s area TOC at sector %" PRIu32 " is damaged\n",
+               mc ? "multi-channel" : "stereo", lsn);
+        if (first_error == SACD_OK) {
+            first_error = res;
+        }
+    }
+    return first_error;
+}
+
+static int open_disc(sacd_t *ctx, const char *filename, unsigned int master_toc_nr,
+                     unsigned int area_toc_nr)
+{
+    int res, st_res, mc_res;
+
     res = sacd_input_open(filename, &ctx->input);
     if (res != SACD_INPUT_OK) {
-        return SACD_IO_ERROR;
+        return res == SACD_INPUT_ERR_OUT_OF_MEMORY ? SACD_MEMORY_ALLOCATION_ERROR : SACD_IO_ERROR;
     }
 
-    /* Authenticate with the device if required (e.g., PS3 drives).
-     * This performs BD authentication, SAC key exchange, and layer selection.
-     * For file/memory inputs, this is a no-op (returns NOT_SUPPORTED which we ignore). */
     res = sacd_input_authenticate(ctx->input);
     if (res != SACD_INPUT_OK && res != SACD_INPUT_ERR_NOT_SUPPORTED) {
-        sacd_input_close(ctx->input);
-        ctx->input = NULL;
         return SACD_IO_ERROR;
     }
 
-    /* Get the detected sector format from the input */
-    res = sacd_input_get_sector_format(ctx->input, &detected_format);
-    if (res != SACD_INPUT_OK)
-    {
-        ctx->input = NULL;
-        return (SACD_SECTOR_READER_INIT_FAILED);
-    }
-    ctx->sector_format = detected_format;
-
-    /* Mark reader as initialized (will be set again at end if fully successful) */
-    ctx->initialized = true;
-
-    /* Step 1: Clean up any existing 2-channel Area TOC from previous initialization */
-    if (ctx->st_area_toc)
-    {
-        sacd_area_toc_destroy(ctx->st_area_toc);
-        sa_free(ctx->st_area_toc);
-        ctx->st_area_toc = NULL;
+    res = read_master_toc(ctx, master_toc_nr);
+    if (res != SACD_OK) {
+        return res;
     }
 
-    /* Step 2: Create a temporary minimal Area TOC for audio data reader setup.
-     * This temporary TOC has no sectors (length=0) to avoid read errors.
-     * It's initialized as TWO_CHANNEL to support both DST and DSD formats.
-     * This will be replaced with the real Area TOC later. */
-    ctx->st_area_toc = (area_toc_t *)sa_malloc(sizeof(area_toc_t));
-    if (!ctx->st_area_toc)
-    {
+    /* A disc with one damaged area is still useful, so only fail without any area. */
+    st_res = read_area_toc(ctx, TWO_CHANNEL, area_toc_nr, &ctx->st_area_toc);
+    mc_res = read_area_toc(ctx, MULTI_CHANNEL, area_toc_nr, &ctx->mc_area_toc);
+    if (st_res == SACD_MEMORY_ALLOCATION_ERROR || mc_res == SACD_MEMORY_ALLOCATION_ERROR) {
         return SACD_MEMORY_ALLOCATION_ERROR;
     }
-    sacd_area_toc_init(ctx->st_area_toc);
-    res = sacd_area_toc_read(ctx->st_area_toc, 1, 0, 0, 0, TWO_CHANNEL, ctx->input);
-    if (res != SACD_OK)
-    {
-        /* Temporary Area TOC initialization failed - clean up and return error */
-        sacd_input_close(ctx->input);
-        ctx->input = NULL;
-
-        sacd_area_toc_destroy(ctx->st_area_toc);
-        sa_free(ctx->st_area_toc);
-        ctx->st_area_toc = NULL;
-
-        return (res);
-    }
-
-    ctx->current_channel_type = TWO_CHANNEL;
-
-    /* Step 3: Clean up any existing Master TOC from previous initialization */
-    if (ctx->master_toc)
-    {
-        sacd_master_toc_destroy(ctx->master_toc);
-        sa_free(ctx->master_toc);
-        ctx->master_toc = NULL;
-    }
-
-    /* Step 4: Read and parse the Master TOC (disc-level metadata).
-     * The Master TOC contains album info, area locations, and disc catalog data. */
-    ctx->master_toc = (master_toc_t *)sa_malloc(sizeof(master_toc_t));
-    if (!ctx->master_toc)
-    {
-        return SACD_MEMORY_ALLOCATION_ERROR;
-    }
-    sacd_master_toc_init(ctx->master_toc);
-
-    res = sacd_master_toc_read(ctx->master_toc, master_toc_nr, ctx->input);
-    if (res != SACD_OK)
-    {
-        /* Master TOC read failed - clean up and return error */
-        sacd_input_close(ctx->input);
-        ctx->input = NULL;
-
-        sacd_master_toc_destroy(ctx->master_toc);
-        sa_free(ctx->master_toc);
-        ctx->master_toc = NULL;
-
-        return (res);
-    }
-
-    /* Step 5: Initialize 2-channel (stereo) Area TOC if present on the disc.
-     * First destroy the temporary Area TOC created earlier. */
-    ctx->current_channel_type = TWO_CHANNEL;
-    if (ctx->st_area_toc)
-    {
-        sacd_area_toc_destroy(ctx->st_area_toc);
-        sa_free(ctx->st_area_toc);
-        ctx->st_area_toc = NULL;
-    }
-
-    /* Remember which Area TOC copy to use (1 = primary, 2 = backup) */
-    ctx->area_toc_num = area_toc_nr;
-
-    /* Query the Master TOC for 2-channel area location */
-    sacd_master_toc_get_area_toc_sector_range(ctx->master_toc, TWO_CHANNEL, &area1_start,
-                                   &area2_start, &area_length);
-
-    /* Only initialize if 2-channel area exists (area1_start != 0) */
-    if (area1_start)
-    {
-        ctx->st_area_toc = (area_toc_t *)sa_malloc(sizeof(area_toc_t));
-        if (!ctx->st_area_toc)
-        {
-            return SACD_MEMORY_ALLOCATION_ERROR;
+    if (!ctx->st_area_toc && !ctx->mc_area_toc) {
+        if (st_res != SACD_OK) {
+            return st_res;
         }
-        sacd_area_toc_init(ctx->st_area_toc);
-
-        /* Read and parse the 2-channel Area TOC */
-        res = sacd_area_toc_read(ctx->st_area_toc, area_toc_nr, area1_start,
-                                  area2_start, area_length, TWO_CHANNEL,
-                                  ctx->input);
-        if (res != SACD_OK)
-        {
-            /* 2-channel Area TOC read failed - clean up and return error */
-            sacd_input_close(ctx->input);
-            ctx->input = NULL;
-
-            sacd_area_toc_destroy(ctx->st_area_toc);
-            sa_free(ctx->st_area_toc);
-            ctx->st_area_toc = NULL;
-
-            return (res);
-        }
+        return mc_res != SACD_OK ? mc_res : SACD_INVALID_FORMAT;
     }
 
-    /* Step 6: Initialize multi-channel (5.1 surround) Area TOC if present on the disc.
-     * Clean up any existing multi-channel Area TOC first. */
-    if (ctx->mc_area_toc)
-    {
-        sacd_area_toc_destroy(ctx->mc_area_toc);
-        sa_free(ctx->mc_area_toc);
-        ctx->mc_area_toc = NULL;
-    }
-
-    /* Query the Master TOC for multi-channel area location */
-    sacd_master_toc_get_area_toc_sector_range(ctx->master_toc, MULTI_CHANNEL, &area1_start,
-                                   &area2_start, &area_length);
-
-    /* Only initialize if multi-channel area exists (area1_start != 0) */
-    if (area1_start)
-    {
-        ctx->current_channel_type = MULTI_CHANNEL;
-        ctx->mc_area_toc = (area_toc_t *)sa_malloc(sizeof(area_toc_t));
-        if (!ctx->mc_area_toc)
-        {
-            return SACD_MEMORY_ALLOCATION_ERROR;
-        }
-        sacd_area_toc_init(ctx->mc_area_toc);
-
-        /* Read and parse the multi-channel Area TOC */
-        res = sacd_area_toc_read(ctx->mc_area_toc, area_toc_nr, area1_start,
-                                  area2_start, area_length, MULTI_CHANNEL,
-                                  ctx->input);
-        if (res != SACD_OK)
-        {
-            /* Multi-channel Area TOC read failed - clean up and return error */
-            sacd_input_close(ctx->input);
-            ctx->input = NULL;
-
-            /* Also clean up the 2-channel Area TOC if it was successfully initialized */
-            if (ctx->st_area_toc)
-            {
-                sacd_area_toc_destroy(ctx->st_area_toc);
-                sa_free(ctx->st_area_toc);
-                ctx->st_area_toc = NULL;
-            }
-
-            return (res);
-        }
-    }
-
-    /* Mark reader as fully initialized and ready for use */
+    ctx->current_channel_type = ctx->mc_area_toc ? MULTI_CHANNEL : TWO_CHANNEL;
     ctx->initialized = true;
-
     return SACD_OK;
 }
 
-/**
- * @brief Closes the SACD reader and releases all TOC resources.
- *
- * Frees all dynamically allocated TOC structures (Master TOC and Area TOCs),
- * closes the underlying read object, and resets the context to an uninitialized state.
- * The context structure itself is NOT freed (use sacd_destroy for that).
- *
- * After calling this function, the context can be re-initialized with sacd_init().
- *
- * @param[in,out] ctx Pointer to the sacd_t context to close
- * @return SACD_OK on success, SACD_INVALID_ARGUMENT if ctx is NULL
- */
-int sacd_close(sacd_t *ctx)
+int sacd_init(sacd_t *ctx, const char *filename, unsigned int master_toc_nr,
+              unsigned int area_toc_nr)
 {
-    if (!ctx)
-    {
+    int res;
+
+    if (!ctx || !filename) {
         return SACD_INVALID_ARGUMENT;
     }
 
-    if (ctx->input) 
-    {
-        sacd_input_close(ctx->input);
-        ctx->input = NULL;
+    sacd_close(ctx);
+    res = open_disc(ctx, filename, master_toc_nr, area_toc_nr);
+    if (res != SACD_OK) {
+        sacd_close(ctx);
+    }
+    return res;
+}
+
+int sacd_close(sacd_t *ctx)
+{
+    if (!ctx) {
+        return SACD_INVALID_ARGUMENT;
     }
 
-    /* Free Master TOC and its internal structures */
-    if (ctx->master_toc)
-    {
-        sacd_master_toc_destroy(ctx->master_toc);
-        sa_free(ctx->master_toc);
-    }
-
-    /* Free 2-channel Area TOC and its internal structures */
-    if (ctx->st_area_toc)
-    {
-        sacd_area_toc_destroy(ctx->st_area_toc);
-        sa_free(ctx->st_area_toc);
-    }
-
-    /* Free multi-channel Area TOC and its internal structures */
-    if (ctx->mc_area_toc)
-    {
-        sacd_area_toc_destroy(ctx->mc_area_toc);
-        sa_free(ctx->mc_area_toc);
-    }
-
-    /* Reset all pointers to NULL and mark as uninitialized */
-    ctx->master_toc = NULL;
-    ctx->st_area_toc = NULL;
-    ctx->mc_area_toc = NULL;
-    ctx->initialized = false;
+    /* The frame readers inside the areas refer to the input */
+    sacd_area_toc_destroy(ctx->st_area_toc);
+    sacd_area_toc_destroy(ctx->mc_area_toc);
+    sacd_master_toc_destroy(ctx->master_toc);
+    sacd_input_close(ctx->input);
+    memset(ctx, 0, sizeof(*ctx));
 
     return SACD_OK;
 }
@@ -517,6 +294,10 @@ int sacd_get_available_channel_types(sacd_t *ctx,
     {
         return (SACD_UNINITIALIZED);
     }
+    if (!channel_types || !nr_types)
+    {
+        return (SACD_INVALID_ARGUMENT);
+    }
 
     channel_type_count = 0;
 
@@ -546,75 +327,6 @@ int sacd_get_available_channel_types(sacd_t *ctx,
 
     /* Return the actual number of types found */
     *nr_types = channel_type_count;
-    return SACD_OK;
-}
-
-/* ========================================================================
- * Frame Position Management
- * ======================================================================== */
-
-/**
- * @brief Gets the current playback frame number.
- *
- * Delegates to the currently selected Area TOC to retrieve the frame position.
- *
- * @param[in]  ctx       Pointer to the sacd_t context
- * @param[out] frame_num Pointer to receive the current frame number (75 frames per second)
- * @return SACD_OK on success, SACD_UNINITIALIZED if reader not initialized
- */
-int sacd_get_current_frame_num(sacd_t *ctx, uint32_t *frame_num)
-{
-    area_toc_t *area_toc;
-
-    if (!ctx || !frame_num)
-    {
-        return (SACD_INVALID_ARGUMENT);
-    }
-
-    if (!ctx->initialized)
-    {
-        return (SACD_UNINITIALIZED);
-    }
-
-    /* Get selected Area TOC and validate it exists */
-    area_toc = sacd_get_selected_area_toc(ctx);
-    if (!area_toc)
-    {
-        return (SACD_NOT_AVAILABLE);
-    }
-
-    /* Delegate to the currently selected Area TOC */
-    *frame_num = sacd_area_toc_get_current_frame_num(area_toc);
-    return SACD_OK;
-}
-
-/**
- * @brief Sets the current playback frame number for seeking.
- *
- * Delegates to the currently selected Area TOC to update the frame position.
- *
- * @param[in,out] ctx       Pointer to the sacd_t context
- * @param[in]     frame_num Frame number to seek to (75 frames per second)
- * @return SACD_OK on success, SACD_UNINITIALIZED if reader not initialized
- */
-int sacd_set_current_frame_num(sacd_t *ctx, uint32_t frame_num)
-{
-    area_toc_t *area_toc;
-
-    if (!ctx || !ctx->initialized)
-    {
-        return (SACD_UNINITIALIZED);
-    }
-
-    /* Get selected Area TOC and validate it exists */
-    area_toc = sacd_get_selected_area_toc(ctx);
-    if (!area_toc)
-    {
-        return (SACD_NOT_AVAILABLE);
-    }
-
-    /* Delegate to the currently selected Area TOC */
-    sacd_area_toc_set_current_frame_num(area_toc, frame_num);
     return SACD_OK;
 }
 
@@ -857,8 +569,9 @@ int sacd_get_master_text_channel_info(sacd_t *ctx, uint8_t text_channel_nr,
     res = sacd_master_toc_get_text_channel_info(ctx->master_toc, text_channel_nr,
                                             &temp_language_code, character_set_code);
 
-    *language_code = temp_language_code;  /* 2-character ISO 639 code */
-    return (res);
+    if (res == SACD_MASTER_TOC_OK)
+        *language_code = temp_language_code;  /* 2-character ISO 639 code */
+    return from_master_toc_error(res);
 }
 
 /** @brief Delegate to Master TOC: Get album text (validates channel number) */
@@ -1119,10 +832,9 @@ int sacd_get_area_text_channel_info(sacd_t *ctx, uint8_t text_channel_nr,
     res = sacd_area_toc_get_text_channel_info(area_toc, text_channel_nr,
                                             &temp_language_code, character_set_code);
 
-    /* Language code is a 2-character string (not null-terminated in structure) */
-    *language_code = temp_language_code;
-
-    return (res);
+    if (res == SACD_AREA_TOC_OK)
+        *language_code = temp_language_code;  /* 2-character ISO 639 code */
+    return from_area_toc_error(res);
 }
 
 /* Get area text */
@@ -1298,8 +1010,6 @@ int sacd_get_track_text(sacd_t *ctx, uint8_t track_num,
                                   uint8_t text_channel_nr, track_type_t text_item,
                                   const char **track_text)
 {
-    bool available;
-    char *temp_track_text;
     area_toc_t *area_toc;
 
     if (!ctx || !track_text || track_num < 1)
@@ -1315,14 +1025,8 @@ int sacd_get_track_text(sacd_t *ctx, uint8_t track_num,
     if ((sacd_area_toc_get_track_count(area_toc) < track_num))
         return (SACD_INVALID_ARGUMENT);
 
-    temp_track_text = sacd_area_toc_get_track_text(area_toc, track_num, text_channel_nr,
-                                     text_item, &available);
-    *track_text = temp_track_text;
-
-    if (!available)
-        return (SACD_ITEM_NOT_AVAILABLE);
-
-    return SACD_OK;
+    *track_text = sacd_area_toc_get_track_text(area_toc, track_num, text_channel_nr, text_item);
+    return *track_text ? SACD_OK : SACD_ITEM_NOT_AVAILABLE;
 }
 
 /* Get track sectors */
@@ -1345,31 +1049,6 @@ int sacd_get_track_sectors(sacd_t *ctx, uint8_t track_num,
         return (SACD_INVALID_ARGUMENT);
 
     sacd_area_toc_get_track_sectors(area_toc, track_num, start_sector_nr, num_sectors);
-    return SACD_OK;
-}
-
-/* Get sector number for track area */
-int sacd_get_track_area_sector_range(sacd_t *ctx, channel_t area_type,
-                                          uint32_t *track_area_start,
-                                          uint16_t *track_area_length)
-{
-    uint32_t area1_start;
-    uint32_t area2_start;
-
-    if (!ctx || !track_area_start || !track_area_length)
-        return (SACD_INVALID_ARGUMENT);
-
-    if (!ctx->initialized)
-        return (SACD_UNINITIALIZED);
-
-    sacd_master_toc_get_area_toc_sector_range(ctx->master_toc, area_type, &area1_start,
-                                   &area2_start, track_area_length);
-
-    if (ctx->area_toc_num == 2)
-        *track_area_start = area2_start;
-    else
-        *track_area_start = area1_start;
-
     return SACD_OK;
 }
 
@@ -1544,10 +1223,14 @@ int sacd_get_frame_sector_range(sacd_t *ctx, uint32_t frame_nr,
     if (!area_toc)
         return (SACD_NOT_AVAILABLE);
 
-    if (sacd_area_toc_get_total_play_time(area_toc) < frame_nr)
+    if (frame_nr >= sacd_area_toc_get_total_play_time(area_toc))
         return (SACD_INVALID_ARGUMENT);
 
-    return sacd_area_toc_get_frame_sector_range(area_toc, frame_nr, start_sector_nr, num_sectors);
+    if (sacd_frame_reader_get_sectors(area_toc->frame_reader, frame_nr, start_sector_nr,
+                                      num_sectors) != SACD_FRAME_READER_OK)
+        return (SACD_IO_ERROR);
+
+    return SACD_OK;
 }
 
 /* Get total sectors on disc */
@@ -1556,7 +1239,7 @@ int sacd_get_total_sectors(sacd_t *ctx, uint32_t *total_sectors)
     if (!ctx || !total_sectors)
         return (SACD_INVALID_ARGUMENT);
 
-    if (!ctx->input)
+    if (!ctx->initialized)
         return (SACD_UNINITIALIZED);
 
     *total_sectors = sacd_input_total_sectors(ctx->input);
@@ -1568,30 +1251,73 @@ int sacd_read_raw_sectors(sacd_t *ctx, uint32_t sector_pos,
                                  uint32_t sector_count, uint8_t *buffer,
                                  uint32_t *sectors_read)
 {
+    const area_toc_t *areas[2];
+
     if (!ctx || !buffer || !sectors_read)
         return (SACD_INVALID_ARGUMENT);
 
-    if (!ctx->input)
+    if (!ctx->initialized)
         return (SACD_UNINITIALIZED);
 
-    int ret = sacd_input_read_sectors(ctx->input, sector_pos, sector_count, buffer, sectors_read);
-    if (ret == SACD_INPUT_OK && ctx->input->ops->decrypt) {
-        area_toc_t *areas[] = { ctx->st_area_toc, ctx->mc_area_toc };
-        for (int i = 0; i < 2; i++) {
-            if (!areas[i])
-                continue;
-            if (sacd_area_toc_get_frame_format_enum(areas[i]) != FRAME_FORMAT_DST)
-                continue;
-            uint32_t startlsn = areas[i]->track_area_start;
-            uint32_t endlsn = areas[i]->track_area_end;
-            if (sector_pos >= startlsn && sector_pos <= endlsn) {
-                sacd_input_decrypt(ctx->input, buffer, *sectors_read);
-                break;
-            }
-        }
+    if (sacd_input_read_sectors(ctx->input, sector_pos, sector_count, buffer,
+                                sectors_read) != SACD_INPUT_OK)
+        return (SACD_IO_ERROR);
+
+    /* A read can straddle the edge of an encrypted area */
+    areas[0] = ctx->st_area_toc;
+    areas[1] = ctx->mc_area_toc;
+    for (int i = 0; i < 2; i++) {
+        const area_toc_t *area = areas[i];
+        uint64_t first, end;
+        int res;
+
+        if (!area || area->frame_format != FRAME_FORMAT_DST)
+            continue;
+
+        first = SAMAX(sector_pos, area->track_area_start);
+        end = SAMIN((uint64_t)sector_pos + *sectors_read, (uint64_t)area->track_area_end + 1);
+        if (first >= end)
+            continue;
+
+        res = sacd_input_decrypt(ctx->input, buffer + (first - sector_pos) * SACD_LSN_SIZE,
+                                 (uint32_t)(end - first));
+        if (res != SACD_INPUT_OK && res != SACD_INPUT_ERR_NOT_SUPPORTED)
+            return (SACD_IO_ERROR);
     }
 
-    return (ret == SACD_INPUT_OK) ? SACD_OK : SACD_IO_ERROR;
+    return SACD_OK;
+}
+
+static int read_frames(sacd_t *ctx, audio_packet_data_type_t data_type, uint32_t max_frame_size,
+                       uint8_t *data, uint32_t frame_nr_start, uint32_t *frame_count,
+                       uint16_t *frame_size)
+{
+    const uint32_t requested = *frame_count;
+    area_toc_t *area_toc = sacd_get_selected_area_toc(ctx);
+    uint32_t total;
+
+    if (!area_toc)
+        return (SACD_NOT_AVAILABLE);
+
+    total = sacd_area_toc_get_total_play_time(area_toc);
+    if (frame_nr_start > total || requested > total - frame_nr_start)
+        return (SACD_INVALID_ARGUMENT);
+
+    *frame_count = 0;
+    for (uint32_t i = 0; i < requested; i++) {
+        uint32_t length = max_frame_size;
+
+        if (sacd_frame_reader_read_frame(area_toc->frame_reader, frame_nr_start + i, data_type,
+                                         data, &length) != SACD_FRAME_READER_OK)
+            return (SACD_IO_ERROR);
+
+        data += length;
+        if (frame_size)
+            frame_size[i] = (uint16_t)length;
+        *frame_count = i + 1;
+    }
+
+    return SACD_OK;
 }
 
 /* Get sound data */
@@ -1599,9 +1325,7 @@ int sacd_get_sound_data(sacd_t *ctx, uint8_t *data,
                                   uint32_t frame_nr_start, uint32_t *frame_count,
                                   uint16_t *frame_size)
 {
-    uint32_t frames, total_frame_size, length;
     area_toc_t *area_toc;
-    int res = SACD_OK;
 
     if (!ctx || !data || !frame_count)
         return (SACD_INVALID_ARGUMENT);
@@ -1613,45 +1337,12 @@ int sacd_get_sound_data(sacd_t *ctx, uint8_t *data,
     if (!area_toc)
         return (SACD_NOT_AVAILABLE);
 
-    if (sacd_area_toc_get_total_play_time(area_toc) < (frame_nr_start + *frame_count))
-    {
+    if (area_toc->frame_format == FRAME_FORMAT_DST && !frame_size)
         return (SACD_INVALID_ARGUMENT);
-    }
 
-    frame_format_t frame_format = sacd_area_toc_get_frame_format_enum(area_toc);
-    if ((frame_format == 0) && (frame_size == NULL))
-    {
-        return SACD_INVALID_ARGUMENT;
-    }
-
-    frames = 0;
-    total_frame_size = 0;
-
-    while (frames < *frame_count)
-    {
-        uint32_t cur_frame_num = (frame_nr_start != FRAME_START_USE_CURRENT)
-                                  ? frame_nr_start + frames
-                                  : FRAME_START_USE_CURRENT;
-
-        length = (4704 + 1) * sacd_area_toc_get_channel_count(area_toc);
-
-        res = sacd_area_toc_get_audio_data(area_toc, data + total_frame_size, &length,
-                                       cur_frame_num, DATA_TYPE_AUDIO);
-        if (res != SACD_OK)
-        {
-            break;
-        }
-
-        total_frame_size += length;
-        if (frame_size)
-        {
-            frame_size[frames] = (uint16_t)length;
-        }
-        frames++;
-    }
-
-    *frame_count = frames;
-    return (res);
+    return read_frames(ctx, DATA_TYPE_AUDIO,
+                       (uint32_t)SACD_FRAME_SIZE_64 * sacd_area_toc_get_channel_count(area_toc) + 1,
+                       data, frame_nr_start, frame_count, frame_size);
 }
 
 /* Get supplementary data */
@@ -1659,98 +1350,12 @@ int sacd_get_supplementary_data(sacd_t *ctx, uint8_t *data,
                                           uint32_t frame_nr_start, uint32_t *frame_count,
                                           uint16_t *frame_size)
 {
-    uint32_t frames, total_frame_size, length;
-    area_toc_t *area_toc;
-    int res = SACD_OK;
-
     if (!ctx || !data || !frame_count || !frame_size)
         return (SACD_INVALID_ARGUMENT);
 
     if (!ctx->initialized)
         return (SACD_UNINITIALIZED);
 
-    area_toc = sacd_get_selected_area_toc(ctx);
-    if (!area_toc)
-        return (SACD_NOT_AVAILABLE);
-
-    if (sacd_area_toc_get_total_play_time(area_toc) < (frame_nr_start + *frame_count))
-    {
-        return (SACD_INVALID_ARGUMENT);
-    }
-
-    frames = 0;
-    total_frame_size = 0;
-
-    while (frames < *frame_count)
-    {
-        uint32_t cur_frame_num = (frame_nr_start != FRAME_START_USE_CURRENT)
-                                  ? frame_nr_start + frames
-                                  : FRAME_START_USE_CURRENT;
-
-        length = 4704 * 8;
-        res = sacd_area_toc_get_audio_data(area_toc, data + total_frame_size, &length,
-                                       cur_frame_num, DATA_TYPE_SUPPLEMENTARY);
-        if (res != SACD_OK)
-        {
-            break;
-        }
-
-        total_frame_size += length;
-        frame_size[frames++] = (uint16_t)length;
-    }
-
-    *frame_count = frames;
-    return (res);
-}
-
-/* ========================================================================
- * Helper Functions (Filename and Path Generation)
- * ======================================================================== */
-
-const char *sacd_get_speaker_config_string(sacd_t *ctx)
-{
-    if (!ctx || !ctx->initialized)
-        return "Unknown";
-
-    area_toc_t *area_toc = sacd_get_selected_area_toc(ctx);
-    if (!area_toc)
-        return "Unknown";
-
-    return sacd_area_toc_get_speaker_config_string(area_toc);
-}
-
-const char *sacd_get_frame_format_string(sacd_t *ctx)
-{
-    if (!ctx || !ctx->initialized)
-        return "Unknown";
-
-    area_toc_t *area_toc = sacd_get_selected_area_toc(ctx);
-    if (!area_toc)
-        return "Unknown";
-
-    return sacd_area_toc_get_frame_format_string(area_toc);
-}
-
-char *sacd_get_album_dir(sacd_t *ctx, sacd_path_format_t format,
-                                uint8_t text_channel)
-{
-    if (!ctx || !ctx->initialized || !ctx->master_toc)
-        return NULL;
-
-    /* The public enum values match the internal enum values */
-    return sacd_master_toc_get_album_dir(ctx->master_toc,
-                                         (master_toc_path_format_t)format,
-                                         text_channel);
-}
-
-char *sacd_get_album_path(sacd_t *ctx, sacd_path_format_t format,
-                                 uint8_t text_channel)
-{
-    if (!ctx || !ctx->initialized || !ctx->master_toc)
-        return NULL;
-
-    /* The public enum values match the internal enum values */
-    return sacd_master_toc_get_album_path(ctx->master_toc,
-                                          (master_toc_path_format_t)format,
-                                          text_channel);
+    return read_frames(ctx, DATA_TYPE_SUPPLEMENTARY, SACD_MAX_SUPPLEMENTARY_SIZE, data,
+                       frame_nr_start, frame_count, frame_size);
 }

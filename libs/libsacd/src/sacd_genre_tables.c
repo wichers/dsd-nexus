@@ -16,14 +16,13 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "sacd_specification.h"
+#include <libsacd/sacd.h>
 
-const char *album_category[] = 
-{
-    "Not used", "General", "Japanese"
-};
+#include <stddef.h>
 
-const char *album_genre_general[] = 
+#define COUNT_OF(array) (sizeof(array) / sizeof((array)[0]))
+
+static const char *const genre_general[] =
 {
     "Reserved",
     "Not defined",
@@ -57,7 +56,7 @@ const char *album_genre_general[] =
     "Blues"
 };
 
-const char *album_genre_japanese[] = 
+static const char *const genre_japanese[] =
 {
     "音楽：演歌",
     "音楽：ポップス歌謡曲",
@@ -86,31 +85,14 @@ const char *album_genre_japanese[] =
     "その他：その他"
 };
 
-const char *album_genre_japanese_en[] = 
+const char *sacd_genre_string(uint8_t genre_table, uint16_t genre_index)
 {
-    "Enka",
-    "J-Pop / Ballads",
-    "New Music (J-Pop)",
-    "Rock / Disco",
-    "Pop / Folk",
-    "Jazz / Fusion",
-    "Soundtrack",
-    "Classical",
-    "Other Music",
-    "Traditional Japanese",
-    "World Music",
-    "Kids / Educational",
-    "Anime Music",
-    "Arts & Culture",
-    "Karaoke",
-    "Video Karaoke",
-    "Japanese Cinema",
-    "Western Cinema",
-    "Adult Content",
-    "Animated Films",
-    "Other Cinema",
-    "Background Music",
-    "Sports / Documentary",
-    "Entertainment",
-    "Miscellaneous"
-};
+    switch (genre_table) {
+    case CATEGORY_GENERAL:
+        return genre_index < COUNT_OF(genre_general) ? genre_general[genre_index] : NULL;
+    case CATEGORY_JAPANESE:
+        return genre_index < COUNT_OF(genre_japanese) ? genre_japanese[genre_index] : NULL;
+    default:
+        return NULL;
+    }
+}

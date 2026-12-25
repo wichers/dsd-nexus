@@ -81,19 +81,6 @@ static channel_t map_channel_type(dsdpipe_channel_type_t type)
 }
 
 /**
- * @brief Gets genre string from genre table and index
- */
-static const char *get_genre_string(uint8_t genre_table, uint16_t genre_index)
-{
-    if (genre_table == CATEGORY_GENERAL && genre_index < 256) {
-        return album_genre_general[genre_index];
-    } else if (genre_table == CATEGORY_JAPANESE && genre_index < 256) {
-        return album_genre_japanese[genre_index];
-    }
-    return NULL;
-}
-
-/**
  * @brief Formats ISRC code into a string
  */
 static void format_isrc(const area_isrc_t *isrc, char *out, size_t out_size)
@@ -491,7 +478,7 @@ static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadat
     /* Genre */
     result = sacd_get_disc_genre(sacd_ctx->sacd, 1, &genre_table, &genre_index);
     if (result == SACD_OK) {
-        const char *genre_str = get_genre_string(genre_table, genre_index);
+        const char *genre_str = sacd_genre_string(genre_table, genre_index);
         if (genre_str) {
             dsdpipe_metadata_set_string(&metadata->genre, genre_str);
         }
@@ -615,7 +602,7 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     result = sacd_get_track_genre(sacd_ctx->sacd, track_number,
                                          &genre_table, &genre_index);
     if (result == SACD_OK) {
-        const char *genre_str = get_genre_string(genre_table, genre_index);
+        const char *genre_str = sacd_genre_string(genre_table, genre_index);
         if (genre_str) {
             dsdpipe_metadata_set_string(&metadata->genre, genre_str);
         }

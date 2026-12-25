@@ -62,23 +62,9 @@ extern "C" {
 #define ISRC_FIRST_SECTOR_COUNT 170
 #define ISRC_SECOND_SECTOR_COUNT 85
 
-#define SACD_LSN_SIZE 2048
-
 #define MASTER_TOC1_START 510
 #define MASTER_TOC2_START 520
 #define MASTER_TOC3_START 530
-
-#define FRAME_START_USE_CURRENT 0xFFFFFFFF
-
-#define FS_HEADER_48 0
-#define FS_TRAILER_48 0
-#define FS_SECTOR_SIZE_48 (SACD_LSN_SIZE + FS_HEADER_48 + FS_TRAILER_48)
-#define FS_HEADER_54 6
-#define FS_TRAILER_54 0
-#define FS_SECTOR_SIZE_54 (SACD_LSN_SIZE + FS_HEADER_54 + FS_TRAILER_54)
-#define FS_HEADER_64 12
-#define FS_TRAILER_64 4
-#define FS_SECTOR_SIZE_64 (SACD_LSN_SIZE + FS_HEADER_64 + FS_TRAILER_64)
 
 typedef enum
 {
@@ -1236,7 +1222,7 @@ typedef struct {
  * - DATA_TYPE_SUPPLEMENTARY (3): Supplementary data packet
  * - DATA_TYPE_PADDING (7): Padding data packet
  *
- * A packet belongs to exactly one audio_sector_t. Each sector contains 1-7 packets.
+ * A packet belongs to exactly one audio sector. Each sector contains 1-7 packets.
  *
  * @par Multiplexed Frame Format
  * A Multiplexed Frame consists of an integer number of packets with the following rules:
@@ -1257,136 +1243,19 @@ typedef struct {
  * (0-255:0-59:0-74). Time codes start at 0:0:0 at the first frame in the Track Area
  * and increment contiguously throughout.
  *
- * @par Sector Structure (audio_sector_t)
- * @code
- * audio_sector_t {
- *     audio_packet_info_t packet_info[packet_count];  // 2 bytes each
- *     frame_info_t        frame_info[frame_start_count]; // 3 or 4 bytes each
- *     uint8_t             data[];  // packet data until end of sector
- *     uint8_t             stuffing[]; // zero padding to sector boundary
- * }
- * @endcode
+ * @par Sector Structure
+ * All fields are big-endian, most significant bit first:
+ * - 1 byte: packet_count (3 bits), frame_start_count (3), reserved (1), dst_coded (1)
+ * - packet_count times 2 bytes: frame_start (1), reserved (1), data_type (3), packet_length (11)
+ * - frame_start_count times the 3 byte time code; when DST coded, followed by 1 byte:
+ *   channel_bit_1 (1), sector_count (5), channel_bit_2 (1), channel_bit_3 (1)
+ * - the packet data, then zero padding to the end of the sector
  *
- * @see audio_sector_t for the sector structure definition
- * @see audio_packet_info_t for packet metadata
- * @see frame_info_t for frame time code and span information
+ * The channel bits 1-3 are 000 for 2 channels, 001 for 5 and 010 for 6.
+ *
  * @see audio_packet_data_type_t for packet type enumeration
  * @}
  */
-
-/**
- * @brief Frame Information Header.
- *
- * Contains the time code, the number of sectors used by the frame, and
- * the channel configuration. Present for each frame that starts in the Audio Sector.
- */
-typedef struct
-{
-    /** @brief Time Code. The Time Code for this specific frame. */
-    time_sacd_t time_code;
-
-    /**
-     * @brief Channel and Sector Count Header (1 Byte).
-     *
-     * This byte defines the number of sectors the frame spans and the
-     * audio channel configuration.
-     *
-     * * **Bit [7] (channel_bit_1):** Used in combination with channel_bit_2 and channel_bit_3 to
-     * define channel_count.
-     * * **Bits [6:2] (sector_count):** The number of Sectors used by the Multiplexed Frame.
-     * Calculated as Y - X + 1, where X is the start Sector and Y is the end Sector.
-     * - channel_count=2: sector_count must be between 1 and 7.
-     * - channel_count=5: sector_count must be between 1 and 14.
-     * - channel_count=6: sector_count must be between 1 and 16.
-     * * **Bit [1] (channel_bit_2):** Used in combination with channel_bit_1 and channel_bit_3.
-     * * **Bit [0] (channel_bit_3):** Used in combination with channel_bit_1 and channel_bit_2.
-     *
-     * **Channel Definition:**
-     * | Ch_Bit_1 | Ch_Bit_2 | Ch_Bit_3 | Meaning |
-     * | :------: | :------: | :------: | :------: |
-     * | 0        | 0        | 0        | channel_count = 2 (Stereo) |
-     * | 0        | 0        | 1        | channel_count = 5 |
-     * | 0        | 1        | 0        | channel_count = 6 |
-     * | All others | Reserved for future use |
-     */
-#if defined(__BIG_ENDIAN__)
-    uint8_t channel_bit_1 : 1;
-    uint8_t sector_count  : 5;
-    uint8_t channel_bit_2 : 1;
-    uint8_t channel_bit_3 : 1;
-#else
-    uint8_t channel_bit_3 : 1;
-    uint8_t channel_bit_2 : 1;
-    uint8_t sector_count  : 5;
-    uint8_t channel_bit_1 : 1;
-#endif
-} ATTRIBUTE_PACKED frame_info_t;
-
-/**
- * @brief Audio Packet Info (16-bit).
- *
- * This union holds the header information for a single audio packet, allowing
- * access as a raw 16-bit word or as individual bitfields.
- */
-typedef struct
-{
-/**
- * @brief Packet Information Header (16 Bits).
- *
- * This word contains critical information about the packet's contents,
- * length, and position relative to audio frames.
- *
- * * **Bits [15] (frame_start):** Indicates that an audio Frame starts in
- * this Packet. Set to **1** if a Frame starts here, **0** otherwise.
- * * **Bit [14] (Reserved):** Must be set to zero.
- * * **Bits [13:11] (data_type):** Defines the content of the Packet (e.g., Audio, Supplementary, Padding).
- * * **Bits [10:0] (packet_length):** Contains the length in bytes of the
- * Packet. Minimum length is 1 byte, maximum is 2045 bytes.
- */
-#if defined(__BIG_ENDIAN__)
-    uint16_t frame_start   : 1;
-    uint16_t reserved      : 1;
-    uint16_t data_type     : 3;
-    uint16_t packet_length : 11;
-#else
-    uint16_t packet_length : 11;
-    uint16_t data_type     : 3;
-    uint16_t reserved      : 1;
-    uint16_t frame_start   : 1;
-#endif
-} ATTRIBUTE_PACKED audio_packet_info_t;
-
-typedef struct
-{
-    /**
-     * @brief Sector Header (1 Byte).
-     *
-     * This byte contains critical information about the sector's contents
-     * and framing.
-     *
-     * * **Bits [7:5] (packet_count):** Contains the number of Packets in the
-     * Audio_Sector. The minimum allowed value for packet_count is one.
-     * * **Bits [4:2] (frame_start_count):** Contains the number of Frames that start
-     * in this Audio_Sector.
-     * * **Bit [1] (Reserved):** Must be set to zero.
-     * * **Bit [0] (dst_coded):** Defines whether the Track Area is DST Coded or not.
-     * - If frame_format is zero, dst_coded must be set to one.
-     * - If frame_format is equal to 2 or 3, dst_coded must be set to zero.
-     */
-#if defined(__BIG_ENDIAN__)
-    uint8_t packet_count : 3;
-    uint8_t frame_start_count  : 3;
-    uint8_t reserved          : 1;
-    uint8_t dst_coded       : 1;
-#else
-    uint8_t dst_coded       : 1;
-    uint8_t reserved          : 1;
-    uint8_t frame_start_count  : 3;
-    uint8_t packet_count : 3;
-#endif
-  audio_packet_info_t packet_info[7];
-  uint8_t data[SACD_LSN_SIZE - 1 - (2 * 7)];
-} ATTRIBUTE_PACKED audio_sector_t;
 
 #if PRAGMA_PACK
 #pragma pack()

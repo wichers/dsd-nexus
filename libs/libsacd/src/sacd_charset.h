@@ -42,44 +42,17 @@
 #ifndef LIBSACD_SACD_CHARSET_H
 #define LIBSACD_SACD_CHARSET_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /**
- * @brief Convert an SACD-encoded string to UTF-8.
+ * @brief Convert a text from the disc to UTF-8
  *
- * Converts a null-terminated string from the character encoding specified
- * by @p codepage_index to a newly allocated UTF-8 string.
- *
- * For multi-byte encodings (Shift-JIS, KSC 5601, GB 2312, Big5), the
- * input string uses a double-null terminator (0x00 0x00).
- *
- * @param[in] str             Null-terminated input string in the source encoding
- * @param[in] codepage_index  SACD character set code (0-7, masked to 3 bits)
- *
- * @return Newly allocated UTF-8 string on success (caller must free with sa_free()),
- *         or NULL on error (NULL input, conversion failure, or allocation failure)
- *
- * @note The caller is responsible for freeing the returned string.
+ * @param[in] max_len         Bytes available; a zero byte ends the text earlier, in every
+ *                            character set
+ * @param[in] codepage_index  character_set_t; escape bits above it are ignored
+ * @return Text to free with sa_free(), or NULL if there is none
  */
-char *sacd_special_string_to_utf8(const char* str, uint8_t codepage_index);
-
-/**
- * @brief Get the character length of an SACD-encoded string.
- *
- * Returns the length of the string in its source encoding. For single-byte
- * encodings this is the byte count (equivalent to strlen). For multi-byte
- * encodings (Shift-JIS, KSC 5601, GB 2312, Big5), this is the byte count
- * up to (but not including) the double-null terminator.
- *
- * On Windows, returns the number of wide characters needed to represent
- * the string (as reported by MultiByteToWideChar).
- *
- * @param[in] str             Null-terminated input string in the source encoding
- * @param[in] codepage_index  SACD character set code (0-7, masked to 3 bits)
- *
- * @return String length in bytes (POSIX) or wide characters (Windows),
- *         or 0 if @p str is NULL
- */
-uint16_t sacd_special_string_len(const char *str, uint8_t codepage_index);
+char *sacd_special_string_to_utf8(const char *str, size_t max_len, uint8_t codepage_index);
 
 #endif /* LIBSACD_SACD_CHARSET_H */
