@@ -17,8 +17,6 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include "sacd_id3.h"
-
 #ifndef TESTS_DSF_EXPECTED_H
 #define TESTS_DSF_EXPECTED_H
 

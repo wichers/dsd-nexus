@@ -92,6 +92,7 @@ add_unit_test(test_dsf_file)
 add_unit_test(test_dsf_errors)
 add_unit_test(test_sacd_reader iso_builder.c)
 add_unit_test(test_sacd_vfs iso_builder.c dst_encoder.c dsf_expected.c)
+add_unit_test(test_overlay iso_builder.c)
 add_unit_test(test_sautil)
 
 # The simulated drive replaces the POSIX pass-through functions only

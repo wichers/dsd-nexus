@@ -157,7 +157,7 @@ int SACDVFS_API sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
  * List directory contents.
  *
  * For passthrough directories: lists source directory entries with ISO replacement
- * For ISO folders: lists virtual SACD contents (Stereo/, Multi-channel/)
+ * For ISO folders: lists the album folder, which contains Stereo/ and Multi-channel/
  *
  * Special handling:
  * - ISO files are hidden; those of SACDs are replaced with virtual folders
