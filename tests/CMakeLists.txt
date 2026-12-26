@@ -77,6 +77,12 @@ function(add_unit_test name)
     set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${_dir} TIMEOUT 300)
 endfunction()
 
+# Encoding takes most of the time of the tests that need DST audio
+if(NOT MSVC)
+    set_source_files_properties(dst_encoder.c PROPERTIES
+        COMPILE_OPTIONS "-O2;-fno-sanitize=all")
+endif()
+
 # =============================================================================
 # Tests
 # =============================================================================
