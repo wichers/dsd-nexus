@@ -174,7 +174,8 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
                     }
 
                     if (album_path) {
-                        finalOutputDir = QString::fromUtf8(album_path);
+                        finalOutputDir = QDir::fromNativeSeparators(
+                            QString::fromUtf8(album_path));
                         sa_free(album_path);
                     }
                 }
