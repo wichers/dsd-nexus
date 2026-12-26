@@ -1,0 +1,228 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  QT_VERSION: 6.10.3
+  AQT_VERSION: 3.3.0
+  WINFSP_VERSION: v2.2
+
+jobs:
+  linux:
+    name: ${{ matrix.distro.name }} ${{ matrix.arch.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro:
+          - { name: Debian 12, image: 'debian:bookworm', package: deb }
+          - { name: CentOS Stream 9, image: 'quay.io/centos/centos:stream9', package: rpm }
+        arch:
+          - { name: x64, runner: ubuntu-24.04 }
+          - { name: Arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.arch.runner }}
+    container: ${{ matrix.distro.image }}
+    timeout-minutes: 60
+    steps:
+      # Libraries whose package names change between releases are left out, so that they
+      # are built in and the packages also work on newer releases and on Ubuntu
+      - name: Install dependencies (Debian)
+        if: matrix.distro.package == 'deb'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+              git ca-certificates dpkg-dev file libfuse3-dev qt6-base-dev libqt6svg6-dev
+      - name: Install dependencies (CentOS)
+        if: matrix.distro.package == 'rpm'
+        run: |
+          dnf install -y dnf-plugins-core epel-release
+          dnf config-manager --set-enabled crb
+          dnf install -y gcc gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
+              fuse3-devel qt6-qtbase-devel qt6-qtsvg-devel
+
+      - uses: actions/checkout@v7
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+              -DFUSE_STATIC=${{ matrix.distro.package == 'deb' && 'ON' || 'OFF' }}
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)"
+
+      - name: Package
+        working-directory: build
+        run: cpack -G ${{ matrix.distro.package == 'deb' && 'DEB' || 'RPM' }} -C Release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.distro.package }}-${{ matrix.arch.name }}
+          path: build/*.${{ matrix.distro.package }}
+          if-no-files-found: error
+
+  linux-packages:
+    name: Install on ${{ matrix.image }} ${{ matrix.arch.name }}
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:bookworm', 'debian:trixie', 'ubuntu:24.04', 'rockylinux:9']
+        arch:
+          - { name: x64, runner: ubuntu-24.04 }
+          - { name: Arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-${{ matrix.image == 'rockylinux:9' && 'rpm' || 'deb' }}-${{ matrix.arch.name }}
+          path: packages
+      - run: .github/scripts/test-linux-packages.sh ${{ matrix.image }} packages
+
+  windows:
+    name: Windows ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x64, runner: windows-2022, platform: x64, qt_host: windows, qt_arch: win64_msvc2022_64, qt_dir: msvc2022_64 }
+          - { name: Arm64, runner: windows-11-arm, platform: ARM64, qt_host: windows_arm64, qt_arch: win64_msvc2022_arm64, qt_dir: msvc2022_arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      # aqtinstall depends on packages without Arm64 builds for Windows
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install Qt and Qt Installer Framework
+        run: |
+          pip install aqtinstall==$env:AQT_VERSION
+          python -m aqt install-qt ${{ matrix.qt_host }} desktop $env:QT_VERSION ${{ matrix.qt_arch }} -O C:\Qt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m aqt install-tool windows desktop tools_ifw -O C:\Qt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ifw = Get-ChildItem C:\Qt\Tools\QtInstallerFramework -Directory | Select-Object -First 1
+          "IFW_ROOT=$($ifw.FullName -replace '\\', '/')" >> $env:GITHUB_ENV
+      - name: Install WinFsp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:WINFSP_VERSION -R winfsp/winfsp -p '*.msi' -O winfsp.msi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $p = Start-Process msiexec -ArgumentList '/i winfsp.msi /qn /norestart ADDLOCAL=ALL' -Wait -PassThru
+          if ($p.ExitCode) { exit $p.ExitCode }
+
+      - name: Build
+        run: |
+          cmake -B build -A ${{ matrix.platform }} `
+              "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/${{ matrix.qt_dir }}" "-DCPACK_IFW_ROOT=$env:IFW_ROOT"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure -j $env:NUMBER_OF_PROCESSORS
+
+      - name: Check that every program was built
+        run: |
+          foreach ($name in 'nexus-forge', 'dsdctl', 'ps3drive-tool', 'sacd-vfs') {
+              Get-Item "build/bin/Release/$name.exe" -ErrorAction Stop
+          }
+      - name: Package
+        working-directory: build
+        run: cpack -G IFW -C Release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-windows-${{ matrix.name }}
+          path: build/*-setup.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: universal, runner: macos-15, archs: 'arm64;x86_64', package: true }
+          # Runs the x86 code that the other job only compiles
+          - { name: Intel, runner: macos-15-intel, archs: x86_64, package: false }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install macFUSE
+        run: brew install --cask macfuse
+      - name: Install Qt and Qt Installer Framework
+        if: matrix.package
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aqt"
+          "$RUNNER_TEMP/aqt/bin/pip" install "aqtinstall==$AQT_VERSION"
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 -O "$HOME/Qt"
+          "$RUNNER_TEMP/aqt/bin/aqt" install-tool mac desktop tools_ifw -O "$HOME/Qt"
+          echo "IFW_ROOT=$(echo "$HOME"/Qt/Tools/QtInstallerFramework/*)" >> "$GITHUB_ENV"
+
+      # Qt sets the oldest macOS version that the programs can support
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="${{ matrix.archs }}" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCMAKE_PREFIX_PATH="$HOME/Qt/$QT_VERSION/macos" \
+              -DCPACK_IFW_ROOT="$IFW_ROOT"
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j "$(sysctl -n hw.ncpu)"
+
+      - name: Package
+        if: matrix.package
+        run: |
+          lipo build/bin/Release/sacd-vfs -verify_arch arm64 x86_64
+          lipo build/bin/Release/nexus-forge.app/Contents/MacOS/nexus-forge -verify_arch arm64 x86_64
+          cd build
+          cpack -G IFW -C Release
+      - uses: actions/upload-artifact@v7
+        if: matrix.package
+        with:
+          name: package-macos
+          path: build/*-setup.dmg
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [linux-packages, windows, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag is the project version
+        run: grep -q "^project(dsd-nexus VERSION $GITHUB_REF_NAME " CMakeLists.txt
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag --generate-notes \
+              --title "DSD Nexus - $GITHUB_REF_NAME"

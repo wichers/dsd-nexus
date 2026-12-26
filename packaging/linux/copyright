@@ -1,5 +1,5 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: sacd-vfs
+Upstream-Name: dsd-nexus
 Upstream-Contact: Alexander Wichers <sander.wichers@gmail.com>
 Source: https://github.com/wichers/dsd-nexus
 

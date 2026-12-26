@@ -389,10 +389,15 @@ configure_version_header(
     OUTPUT_DIR  ${CMAKE_BINARY_DIR}/include/dsd-nexus
 )
 
-# Install umbrella library
+# Install umbrella library. Linux packages share it, the installers ship it with the application.
+if(UNIX AND NOT APPLE)
+    set(_library_component dsd_library)
+else()
+    set(_library_component dsd_application)
+endif()
 install(TARGETS libdsd
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dsd_development
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dsd_application
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ${_library_component}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT dsd_application
 )
 
