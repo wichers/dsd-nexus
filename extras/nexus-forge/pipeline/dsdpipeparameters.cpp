@@ -49,8 +49,8 @@ bool DsdPipeParameters::isTrackSelected(int number) const
 int DsdPipeParameters::selectedTrackCount() const
 {
     int count = 0;
-    if (const AreaInfo *source = area()) {
-        for (const TrackInfo &track : source->tracks)
+    if (const AreaInfo *converted = area()) {
+        for (const TrackInfo &track : converted->tracks)
             count += isTrackSelected(track.number);
     }
     return count;
@@ -59,8 +59,8 @@ int DsdPipeParameters::selectedTrackCount() const
 double DsdPipeParameters::selectedSeconds() const
 {
     double seconds = 0.0;
-    if (const AreaInfo *source = area()) {
-        for (const TrackInfo &track : source->tracks) {
+    if (const AreaInfo *converted = area()) {
+        for (const TrackInfo &track : converted->tracks) {
             if (isTrackSelected(track.number))
                 seconds += track.seconds;
         }
@@ -71,22 +71,22 @@ double DsdPipeParameters::selectedSeconds() const
 DsdPipeParameters::OutputSize DsdPipeParameters::outputSize() const
 {
     OutputSize size;
-    const AreaInfo *source = area();
-    if (!source)
+    const AreaInfo *converted = area();
+    if (!converted)
         return size;
 
-    const double samples = selectedSeconds() * source->channels;
-    const double dsd = samples * source->sampleRate / 8.0;
+    const double samples = selectedSeconds() * converted->channels;
+    const double dsd = samples * converted->sampleRate / 8.0;
     /* The rate that libdsdpipe chooses without one */
-    const double pcmRate = pcmSampleRate > 0 ? pcmSampleRate : source->sampleRate / 32.0;
-    const double dst = source->compression > 0.0 ? dsd / source->compression : dsd;
+    const double pcmRate = pcmSampleRate > 0 ? pcmSampleRate : converted->sampleRate / 32.0;
+    const double dst = converted->compression > 0.0 ? dsd / converted->compression : dsd;
     double bytes = 0.0;
 
     if (outputFormats & DSD_FORMAT_DSF)
         bytes += dsd;
     for (const uint32_t format : {DSD_FORMAT_DSDIFF, DSD_FORMAT_EDIT_MASTER}) {
         if (outputFormats & format)
-            bytes += (writeDst && source->dst) ? dst : dsd;
+            bytes += (writeDst && converted->dst) ? dst : dsd;
     }
     if (outputFormats & DSD_FORMAT_WAV)
         bytes += samples * pcmRate * pcmBitDepth / 8.0;

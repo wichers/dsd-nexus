@@ -9,6 +9,7 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 
 add_library(nexus-forge-fixtures OBJECT
     fixtures.cpp
@@ -24,7 +25,7 @@ get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(_qt_bin_dir "${_qmake}" DIRECTORY)
 
 function(add_forge_test name)
-    add_executable(${name} ${name}.cpp)
+    add_executable(${name} ${name}.cpp ${CMAKE_SOURCE_DIR}/extras/nexus-forge/images.qrc)
     # Objects are only passed on by the library that is linked directly
     target_link_libraries(${name} PRIVATE nexus-forge-fixtures nexus-forge-objects)
     set_target_properties(${name} PROPERTIES

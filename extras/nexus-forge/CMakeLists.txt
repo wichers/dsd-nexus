@@ -76,13 +76,13 @@ if(WIN32)
     set(NEXUS_RC appicon.rc)
 endif()
 
-# Everything except main(), for the program and its tests
+# Everything except main() and the resources, for the program and its tests.
+# With Visual Studio, not every version of CMake can pass on the resources of an object library.
 add_library(nexus-forge-objects OBJECT
     ${NEXUS_PIPELINE_SOURCES}
     ${NEXUS_UI_SOURCES}
     ${NEXUS_SERVICES_SOURCES}
     ${NEXUS_FORMS}
-    ${NEXUS_RESOURCES}
 )
 
 target_include_directories(nexus-forge-objects PUBLIC
@@ -91,6 +91,7 @@ target_include_directories(nexus-forge-objects PUBLIC
 
 add_executable(nexus-forge
     main.cpp
+    ${NEXUS_RESOURCES}
     ${NEXUS_RC}
 )
 target_link_libraries(nexus-forge PRIVATE nexus-forge-objects)
