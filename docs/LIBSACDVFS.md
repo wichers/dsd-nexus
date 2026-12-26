@@ -135,9 +135,10 @@ options go in `EXTRA_OPTS` there.
   replaced when the image or sidecar changes. An open file holds a reference to the table it started with.
 - **No image stays open** except while the audio of a file is in use, from its first audio read until it is
   closed. Reading tags and headers does not open it.
-- **Read window:** an open file has one window of decoded frames (`vfs_audio.c`). It starts at `WINDOW_MIN`,
-  so that a seek is answered quickly, and doubles up to `WINDOW_MAX` while the file is read in order, which
-  keeps the threads of the pool busy.
+- **Read windows:** an open file decodes a window of frames at a time (`vfs_audio.c`). It starts at
+  `WINDOW_MIN`, so that a seek is answered quickly, and doubles up to `WINDOW_MAX` while the file is read in
+  order, which keeps the threads of the pool busy. The window before the last one is kept, because a DSF block
+  group can need the end of one window and the start of the next for every channel in turn.
 
 ### Tests
 
