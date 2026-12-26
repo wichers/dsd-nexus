@@ -39,7 +39,7 @@
  * swap reads that follow each other. Neither may decode a window again.
  */
 #define WINDOW_MIN 32u
-#define WINDOW_MAX 256u
+#define WINDOW_MAX 512u
 
 #define SILENCE 0x69
 
