@@ -372,7 +372,7 @@ static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
                                         &frame_size);
 
     if (result != SACD_OK || frames_to_read == 0) {
-        return DSDPIPE_ERROR_READ;
+        frame_size = 0;
     }
 
     /* Ensure frame fits in output buffer */

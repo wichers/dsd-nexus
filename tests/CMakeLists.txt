@@ -101,7 +101,7 @@ add_unit_test(test_sacd_reader iso_builder.c)
 add_unit_test(test_sacd_vfs iso_builder.c dst_encoder.c dsf_expected.c)
 add_unit_test(test_overlay iso_builder.c)
 add_unit_test(test_dsdpcm)
-add_unit_test(test_dsdpipe dsdpipe_fixtures.c)
+add_unit_test(test_dsdpipe dsdpipe_fixtures.c iso_builder.c dst_encoder.c dsf_expected.c)
 add_unit_test(test_dsdpipe_errors dsdpipe_fixtures.c)
 # oneTBB checks its stack with the address of a local variable, which ASan can
 # move to the heap

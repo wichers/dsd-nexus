@@ -36,7 +36,7 @@ Each source is responsible for:
 - Reading frames sequentially (`read_frame`)
 - Returning `DSDPIPE_END_OF_TRACK` after the last frame. Data that ends early is a read error, not the end of a track
 
-A frame is 1/75 second of audio. It is never empty, and only the last frame of a track may be shorter.
+A frame is 1/75 second of audio. Only the last frame of a track may be shorter. A source returns an empty frame for one that is missing or damaged.
 
 Track boundary information comes from the source's native format:
 - **SACD**: Master TOC / Area TOC contains track start positions
@@ -115,7 +115,7 @@ dsdpipe_run():
 
 A batch is `DSDPIPE_STEP_SIZE` frames, or with a DST decoder `DST_FRAMES_PER_THREAD` frames for each of its threads, so that they decode in groups. Up to three batches are in memory at a time: queued, being decoded, and decoded.
 
-A DST frame that is empty or cannot be decoded is logged and replaced with silence. The audio behind it keeps its place.
+A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning tells how many frames of a track this concerns. A track without any readable frame fails the run.
 
 ## Buffer Management
 

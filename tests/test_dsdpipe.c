@@ -19,6 +19,8 @@
  */
 
 #include "dsdpipe_fixtures.h"
+#include "dsf_expected.h"
+#include "iso_builder.h"
 
 #include <libdsdpipe/dsdpipe.h>
 #include <libdsdpcm/dsdpcm.h>
@@ -517,6 +519,111 @@ static void test_unusable_dst_frames_become_silence(void **state)
     free(dsd);
 }
 
+/* =============================================================================
+ * SACD images
+ * ===========================================================================*/
+
+/* Frames in the area: tracks at 5 to 24 and 25 to 32 */
+static const iso_track_t s_sacd_tracks[] = {
+    {.pause = 5, .frames = 20, .title = "First"}, {.frames = 8, .title = "Second"}
+};
+
+static void set_sacd_area(iso_area_t *area, int channels, frame_format_t format)
+{
+    area->channels = channels;
+    area->format = format;
+    area->tracks = s_sacd_tracks;
+    area->track_count = 2;
+    area->get_frame =
+        format == FRAME_FORMAT_DST ? dsf_expected_dst_frame : dsf_expected_dsd_frame;
+    area->opaque = area;
+}
+
+static dsdpipe_t *open_sacd(dsdpipe_channel_type_t type)
+{
+    dsdpipe_t *pipe = create_pipe();
+
+    assert_int_equal(dsdpipe_set_source_sacd(pipe, "disc.iso", type), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    return pipe;
+}
+
+static void assert_sacd_track(const char *path, int channels, uint32_t first, uint32_t frames,
+                              bool (*is_silent)(uint32_t frame))
+{
+    dsf_expected_t expected;
+    size_t size;
+    uint8_t *actual = read_file(path, &size);
+
+    dsf_expected_build(&expected, channels, first, frames, is_silent, NULL, 0);
+    assert_int_equal(size, expected.size);
+    assert_memory_equal(actual, expected.data, size);
+    dsf_expected_free(&expected);
+    free(actual);
+}
+
+static void test_sacd_areas(void **state)
+{
+    iso_disc_t disc;
+    iso_image_t image = {0};
+    (void)state;
+
+    iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
+    set_sacd_area(&disc.stereo, 2, FRAME_FORMAT_DSD_3_IN_14);
+    set_sacd_area(&disc.multichannel, 6, FRAME_FORMAT_DST);
+    iso_build(&disc, &image);
+    assert_true(iso_write(&image, "disc.iso", 0, 0));
+    iso_free(&image);
+
+    run_and_destroy(open_sacd(DSDPIPE_CHANNEL_STEREO));
+    assert_sacd_track("out/01.dsf", 2, 5, 20, NULL);
+    assert_sacd_track("out/02.dsf", 2, 25, 8, NULL);
+    run_and_destroy(open_sacd(DSDPIPE_CHANNEL_MULTICHANNEL));
+    assert_sacd_track("out/01.dsf", 6, 5, 20, NULL);
+    assert_sacd_track("out/02.dsf", 6, 25, 8, NULL);
+}
+
+static uint32_t s_first_silent;
+
+static bool is_silent(uint32_t frame)
+{
+    return frame >= s_first_silent;
+}
+
+/** @param frames_left A multiple of 3, because plain DSD has three frames in 14 sectors */
+static void check_truncated_sacd(uint32_t frames_left, bool second_track_readable)
+{
+    iso_disc_t disc;
+    iso_image_t image = {0};
+
+    iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
+    set_sacd_area(&disc.stereo, 2, FRAME_FORMAT_DSD_3_IN_14);
+    iso_build(&disc, &image);
+    image.sectors = image.stereo.audio_start + frames_left / 3 * 14;
+    assert_true(iso_write(&image, "disc.iso", 0, 0));
+    iso_free(&image);
+
+    s_first_silent = frames_left;
+    dsdpipe_t *pipe = open_sacd(DSDPIPE_CHANNEL_STEREO);
+    assert_int_equal(dsdpipe_run(pipe), second_track_readable ? DSDPIPE_OK : DSDPIPE_ERROR_READ);
+    dsdpipe_destroy(pipe);
+    assert_sacd_track("out/01.dsf", 2, 5, 20, is_silent);
+    assert_sacd_track("out/02.dsf", 2, 25, 8, is_silent);
+}
+
+static void test_unreadable_sacd_frames_become_silence(void **state)
+{
+    (void)state;
+    check_truncated_sacd(27, true);
+}
+
+static void test_sacd_track_that_is_gone_is_an_error(void **state)
+{
+    (void)state;
+    check_truncated_sacd(12, false);
+}
+
 static void test_metadata_as_the_only_output(void **state)
 {
     uint8_t *dsd = make_noise(dsd_frame_bytes(DSD64_RATE, 2), 3);
@@ -605,6 +712,9 @@ int main(void)
         pipe_test(test_dst_track_longer_than_a_batch),
         pipe_test(test_dst_and_pcm_outputs),
         pipe_test(test_unusable_dst_frames_become_silence),
+        pipe_test(test_sacd_areas),
+        pipe_test(test_unreadable_sacd_frames_become_silence),
+        pipe_test(test_sacd_track_that_is_gone_is_an_error),
         pipe_test(test_metadata_as_the_only_output),
         pipe_test(test_id3_files),
     };
