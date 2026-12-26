@@ -22,9 +22,10 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
-#include <QTime>
 
 class ConvertList;
+class DetailsPanel;
+class ExtractDialog;
 
 namespace Ui {
     class MainWindow;
@@ -32,6 +33,9 @@ namespace Ui {
 
 QT_BEGIN_NAMESPACE
 class QLabel;
+class QProgressBar;
+class QSplitter;
+class QTimer;
 QT_END_NAMESPACE
 
 class MainWindow : public QMainWindow
@@ -47,41 +51,31 @@ public:
     ~MainWindow();
 
 private slots:
-    void window_ready(); //!< The main window is completely loaded.
-    void task_finished(int);
-    void all_tasks_finished();
+    void conversion_started();
+    void conversion_stopped(bool by_user);
 
     // Menu Events
-    void slotAddFiles();
     void slotExtractSacd();
-    void slotOptions();
-    void slotExit();
     void slotStartConversion();
-    void slotStopConversion();
-    void slotSetConversionParameters();
-    void slotOpenOutputFolder();
-    void slotAboutQt();
-    void slotAbout();
     void slotOpenSettingFolder();
+    void slotListContextMenu();
 
-    void slotListContextMenu(QPoint);
-    void slotFilesDropped(const QStringList &files);
-
+    void refresh();
     void refresh_action_states();
-    void timerEvent(); ///< 1-second timer event
-    void conversion_started();
-    void conversion_stopped();
 
 protected:
-    void closeEvent(QCloseEvent *);
+    void closeEvent(QCloseEvent *) override;
 
 private:
     Ui::MainWindow *ui;
     ConvertList *m_list;
-    const QStringList m_argv_input_files;
-    QLabel *m_elapsedTimeLabel;
-    QTimer *m_timer;
-    void add_files();
+    DetailsPanel *m_details;
+    QSplitter *m_splitter;
+    QLabel *m_queueLabel;
+    QProgressBar *m_queueProgress;
+    QTimer *m_timer;                    //!< Keeps the elapsed time going
+    ExtractDialog *m_extractDialog;     //!< Created when first used
+
     void add_files(const QStringList& files);
     void setup_widgets();
     void setup_menus();
@@ -90,7 +84,7 @@ private:
     void setup_appicon();
     void load_settings();
     void save_settings();
-    void refresh_status();
+    QString queue_summary() const;
     void refresh_statusbar();
     void refresh_titlebar();
 };

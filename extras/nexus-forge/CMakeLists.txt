@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(nexus-forge VERSION 1.0.0 LANGUAGES CXX)
+project(nexus-forge VERSION ${CMAKE_PROJECT_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,7 +28,8 @@ set(NEXUS_PIPELINE_SOURCES
     pipeline/dsdpipeparameters.cpp
     pipeline/dsdconverter.cpp
     pipeline/dsdworker.cpp
-    pipeline/dsdprobe.cpp
+    pipeline/discinfo.cpp
+    pipeline/progressstats.cpp
     pipeline/extractworker.cpp
 )
 if(BUILD_PS3DRIVE)
@@ -43,6 +44,9 @@ set(NEXUS_UI_SOURCES
     ui/aboutdialog.cpp
     ui/optionsdialog.cpp
     ui/addtaskdialog.cpp
+    ui/detailspanel.cpp
+    ui/discinfowidget.cpp
+    ui/outputoptionswidget.cpp
     ui/dsdparamdialog.cpp
     ui/extractdialog.cpp
 )
@@ -55,7 +59,7 @@ set(NEXUS_SERVICES_SOURCES
     services/notificationservice.cpp
     services/notificationservice-qt.cpp
     services/notificationservice-notifysend.cpp
-    services/filepathoperations.cpp
+    services/formatting.cpp
     services/extensions.cpp
 )
 
@@ -72,21 +76,27 @@ if(WIN32)
     set(NEXUS_RC appicon.rc)
 endif()
 
-add_executable(nexus-forge
-    main.cpp
+# Everything except main() and the resources, for the program and its tests.
+# With Visual Studio, not every version of CMake can pass on the resources of an object library.
+add_library(nexus-forge-objects OBJECT
     ${NEXUS_PIPELINE_SOURCES}
     ${NEXUS_UI_SOURCES}
     ${NEXUS_SERVICES_SOURCES}
     ${NEXUS_FORMS}
-    ${NEXUS_RESOURCES}
-    ${NEXUS_RC}
 )
 
-target_include_directories(nexus-forge PRIVATE
+target_include_directories(nexus-forge-objects PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-target_link_libraries(nexus-forge PRIVATE
+add_executable(nexus-forge
+    main.cpp
+    ${NEXUS_RESOURCES}
+    ${NEXUS_RC}
+)
+target_link_libraries(nexus-forge PRIVATE nexus-forge-objects)
+
+target_link_libraries(nexus-forge-objects PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
@@ -94,11 +104,11 @@ target_link_libraries(nexus-forge PRIVATE
 )
 
 if(TARGET Qt6::Svg)
-    target_link_libraries(nexus-forge PRIVATE Qt6::Svg)
+    target_link_libraries(nexus-forge-objects PUBLIC Qt6::Svg)
 endif()
 
 if(WIN32)
-    target_compile_definitions(nexus-forge PRIVATE TOOLS_IN_DATA_PATH)
+    target_compile_definitions(nexus-forge-objects PUBLIC TOOLS_IN_DATA_PATH)
     # Set WIN32_EXECUTABLE for release builds (no console window)
     set_target_properties(nexus-forge PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release>)
 elseif(APPLE)
@@ -123,13 +133,13 @@ elseif(APPLE)
     endif()
 elseif(UNIX)
     if(TARGET Qt6::DBus)
-        target_link_libraries(nexus-forge PRIVATE Qt6::DBus)
+        target_link_libraries(nexus-forge-objects PUBLIC Qt6::DBus)
     endif()
 endif()
 
 # Version configuration
 configure_version_header(
-    TARGET      nexus-forge
+    TARGET      nexus-forge-objects
     PREFIX      NEXUS_FORGE_
     GUARD       NEXUS_FORGE_VERSION_H
     PRODUCT     "Nexus Forge"
@@ -137,14 +147,14 @@ configure_version_header(
     OUTPUT_DIR  ${CMAKE_CURRENT_BINARY_DIR}/nexus-forge
 )
 
-target_compile_definitions(nexus-forge PRIVATE
+target_compile_definitions(nexus-forge-objects PUBLIC
     OPERATION_TIMEOUT=30000
     DEFAULT_THREAD_COUNT=1
     APP_NAME="Nexus Forge"
     APP_ORGANIZATION="nexus-forge"
 )
 if(NOT BUILD_PS3DRIVE)
-    target_compile_definitions(nexus-forge PRIVATE SACD_NO_PS3DRIVE)
+    target_compile_definitions(nexus-forge-objects PUBLIC SACD_NO_PS3DRIVE)
 endif()
 
 # Output alongside dsd.dll so the executable can find the DLL at runtime

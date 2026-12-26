@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `dsdpipe.h`: the progress tells how much of all tracks is done, how much was read, and how much time
+  goes to waiting for the source, DST decoding, PCM conversion and each output.
+- `dsdpipe_set_pcm_sample_rate()` sets the sample rate of all PCM outputs.
+- **Nexus Forge:** a panel below the queue shows the speed, the remaining time and how long each step
+  of a conversion takes, and otherwise the disc information, the result or the reason of a failure.
+- **Nexus Forge:** more disc information when adding files: label, copyright, catalogue number, genre,
+  date, both areas with their compression, and performer and ISRC of each track.
+- **Nexus Forge:** one window for adding several files or folders, with the expected output size.
+- **Nexus Forge:** the window for copying a disc no longer blocks the queue. It shows the disc and
+  suggests a file name before copying, and checks the free disk space.
+
+### Changed
+
+- **Nexus Forge:** a failed task no longer holds up the queue. "Retry All" is now "Retry Failed" and
+  leaves finished tasks alone.
+- **Nexus Forge:** "Open Output Folder" opens the folder of the album.
+
+### Fixed
+
+- The overall progress of a conversion counts the playing time of the tracks, not their number.
+- **FLAC:** a chosen sample rate was ignored unless WAV was written too.
+- **Nexus Forge:** tasks could not be put in another order by dragging them.
+- `dsdctl` and Nexus Forge show the version of the release instead of 1.0.0.
+
 ## 0.2.0
 
 ### Changed for programs that use the libraries

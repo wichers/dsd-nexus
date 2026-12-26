@@ -11,10 +11,12 @@
 #ifndef DSDWORKER_H
 #define DSDWORKER_H
 
+#include <QElapsedTimer>
 #include <QMutex>
 #include <QObject>
 #include <atomic>
 #include "dsdpipeparameters.h"
+#include "progressstats.h"
 
 struct dsdpipe_s;
 typedef struct dsdpipe_s dsdpipe_t;
@@ -40,9 +42,10 @@ public:
     void cancel();
 
 signals:
-    void progressUpdated(int trackNum, int trackTotal,
-                         float trackPct, float totalPct,
-                         const QString &title, const QString &sink);
+    /** @brief The folder that receives the files, sent before they are written */
+    void outputDirChosen(const QString &path);
+    /** @brief Sent a few times per second */
+    void progressUpdated(const ConversionProgress &progress);
     void finished(int resultCode, const QString &errorMessage);
 
 public slots:
@@ -52,6 +55,10 @@ private:
     QMutex m_pipeMutex;     ///< Guards m_pipe against cancel() from the GUI thread
     dsdpipe_t *m_pipe;
     std::atomic<bool> m_cancelled;
+    QElapsedTimer m_runTime;
+    qint64 m_lastReportMs;
+    int m_tracksStarted;    ///< Position of the current track in the selection
+    int m_currentTrack;
 
     int convert(const DsdPipeParameters &param, QString &errorMessage);
     void destroyPipeline();

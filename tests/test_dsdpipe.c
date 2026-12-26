@@ -170,6 +170,36 @@ static void test_flac_length_and_rate(void **state)
     }
 }
 
+static void test_pcm_rate_applies_to_flac(void **state)
+{
+    (void)state;
+    if (!dsdpipe_has_flac_support()) {
+        skip();
+    }
+
+    size_t size = 3 * dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(size, 5);
+    write_dsf("in.dsf", DSD64_RATE, 2, dsd, size, NULL, 0);
+    free(dsd);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_flac(pipe, "out", 24, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_pcm_sample_rate(pipe, -1), DSDPIPE_ERROR_INVALID_ARG);
+    assert_int_equal(dsdpipe_set_pcm_sample_rate(pipe, 176400), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+
+    uint8_t *flac = read_file("out/01.flac", &size);
+    const uint8_t *info = flac + 8 + 10;
+    assert_int_equal(info[0] << 12 | info[1] << 4 | info[2] >> 4, 176400);
+    free(flac);
+
+    /* There is one converter, so a WAV output cannot have another rate */
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 24, 88200), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_run(pipe), DSDPIPE_ERROR_INVALID_ARG);
+    dsdpipe_destroy(pipe);
+}
+
 static void test_48k_family_is_rejected_for_pcm(void **state)
 {
     (void)state;
@@ -688,6 +718,109 @@ static void test_id3_files(void **state)
 }
 
 /* =============================================================================
+ * Progress
+ * ===========================================================================*/
+
+typedef struct progress_log_s {
+    dsdpipe_progress_t last;
+    dsdpipe_activity_t activities[16];
+    float track_end_percent[256];   /**< Overall progress at the end of each track */
+    unsigned calls;
+} progress_log_t;
+
+static int log_progress(const dsdpipe_progress_t *progress, void *userdata)
+{
+    progress_log_t *log = userdata;
+
+    assert_true(progress->total_percent >= log->last.total_percent);
+    assert_true(progress->all_frames_done >= log->last.all_frames_done);
+    assert_true(progress->bytes_read >= log->last.bytes_read);
+    assert_true(progress->activity_count <= 16);
+    for (size_t i = 0; i < progress->activity_count && log->calls > 0; i++) {
+        assert_true(progress->activities[i].busy_us >= log->activities[i].busy_us);
+    }
+
+    log->last = *progress;
+    memcpy(log->activities, progress->activities,
+           progress->activity_count * sizeof(*progress->activities));
+    log->track_end_percent[progress->track_number] = progress->total_percent;
+    log->calls++;
+    return 0;
+}
+
+static void test_progress_counts_playing_time(void **state)
+{
+    (void)state;
+    const uint32_t lengths[] = {40, 10, 150};
+    const uint32_t frames = 200;
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    marker_t markers[3];
+    uint32_t start = 0;
+    for (size_t i = 0; i < 3; i++) {
+        markers[i] = (marker_t){MARK_TRACK_START, start * frame_samples};
+        start += lengths[i];
+    }
+    uint8_t *dsd = make_noise(frames * dsd_frame_bytes(DSD64_RATE, 2), 3);
+    write_dff_audio("in.dff", DSD64_RATE, 2, false, dsd, frames, markers, 3);
+    free(dsd);
+
+    progress_log_t log = {0};
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    dsdpipe_set_progress_callback(pipe, log_progress, &log);
+    run_and_destroy(pipe);
+
+    assert_int_equal(log.last.frame_rate, FRAME_RATE);
+    assert_int_equal(log.last.all_frames_total, frames);
+    assert_int_equal(log.last.all_frames_done, frames);
+    assert_int_equal(log.last.bytes_read, frames * dsd_frame_bytes(DSD64_RATE, 2));
+    assert_float_equal(log.track_end_percent[1], 20.0f, 0.01f);
+    assert_float_equal(log.track_end_percent[2], 25.0f, 0.01f);
+    assert_float_equal(log.track_end_percent[3], 100.0f, 0.01f);
+}
+
+static void test_progress_lists_the_work(void **state)
+{
+    (void)state;
+    const uint32_t frames = 20;
+    uint8_t *dsd = make_noise(frames * dsd_frame_bytes(DSD64_RATE, 2), 4);
+    write_dff_audio("in.dff", DSD64_RATE, 2, true, dsd, frames, NULL, 0);
+    free(dsd);
+
+    progress_log_t log = {0};
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 24, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_xml(pipe, "out/album.xml"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    dsdpipe_set_progress_callback(pipe, log_progress, &log);
+    assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+
+    static const dsdpipe_activity_type_t types[] = {
+        DSDPIPE_ACTIVITY_SOURCE, DSDPIPE_ACTIVITY_DST_DECODE, DSDPIPE_ACTIVITY_PCM_CONVERT,
+        DSDPIPE_ACTIVITY_SINK, DSDPIPE_ACTIVITY_SINK
+    };
+    assert_int_equal(log.last.activity_count, 5);
+    for (size_t i = 0; i < 5; i++) {
+        assert_int_equal(log.activities[i].type, types[i]);
+        assert_int_equal(log.activities[i].frames, frames);
+    }
+    assert_int_equal(log.activities[3].sink_type, DSDPIPE_SINK_WAV);
+    assert_int_equal(log.activities[4].sink_type, DSDPIPE_SINK_DSF);
+    assert_true(log.activities[1].busy_us > 0);
+
+    /* Kept DST needs neither a decoder nor a converter, also in a second run */
+    assert_int_equal(dsdpipe_clear_sinks(pipe), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "dst", true, false, false), DSDPIPE_OK);
+    log = (progress_log_t){0};
+    run_and_destroy(pipe);
+    assert_int_equal(log.last.activity_count, 2);
+    assert_int_equal(log.activities[1].type, DSDPIPE_ACTIVITY_SINK);
+    assert_int_equal(log.activities[1].sink_type, DSDPIPE_SINK_DSDIFF);
+}
+
+/* =============================================================================
  * Main
  * ===========================================================================*/
 
@@ -699,6 +832,7 @@ int main(void)
         pipe_test(test_pcm_length_and_rate),
         pipe_test(test_pcm_rate_can_be_chosen),
         pipe_test(test_flac_length_and_rate),
+        pipe_test(test_pcm_rate_applies_to_flac),
         pipe_test(test_48k_family_is_rejected_for_pcm),
         pipe_test(test_rate_without_whole_frames_is_rejected),
         pipe_test(test_pcm_tail_of_dsf_track),
@@ -717,6 +851,8 @@ int main(void)
         pipe_test(test_sacd_track_that_is_gone_is_an_error),
         pipe_test(test_metadata_as_the_only_output),
         pipe_test(test_id3_files),
+        pipe_test(test_progress_counts_playing_time),
+        pipe_test(test_progress_lists_the_work),
     };
 
     return cmocka_run_group_tests_name("dsdpipe conversions", tests, NULL, NULL);

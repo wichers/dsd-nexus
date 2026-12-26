@@ -6,7 +6,7 @@ Cross-platform C/C++ libraries and tools for working with DSD (Direct Stream Dig
 
 - **sacd-vfs** — A FUSE/WinFSP virtual filesystem that mounts SACD ISO images as browsable directories. Tracks appear as standard DSF files with on-the-fly conversion from DSD/DST, enabling direct playback in any compatible audio player without prior extraction. Supports ID3 tag editing (persisted to XML sidecars) and exposes both stereo and multichannel areas.
 
-- **Nexus Forge** — A Qt6 desktop GUI for batch DSD audio conversion and SACD extraction. Supports drag-and-drop, format conversion between DSF, DSDIFF, WAV, and FLAC, DSD-to-PCM transcoding with configurable quality, and direct SACD ripping from PS3 drives or network servers.
+- **Nexus Forge** — A Qt6 desktop GUI for batch DSD audio conversion and SACD extraction. Supports drag-and-drop, format conversion between DSF, DSDIFF, WAV, and FLAC, DSD-to-PCM transcoding with configurable quality, and direct SACD ripping from PS3 drives or network servers. See [docs/features.md](docs/features.md).
 
 - **dsdctl** — A unified command-line tool with three subcommands: `convert` (transcode between DSD and PCM formats), `extract` (rip SACD ISOs from PS3 drives or network servers), and `info` (inspect metadata with optional JSON output).
 

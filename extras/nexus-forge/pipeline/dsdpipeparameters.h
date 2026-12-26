@@ -13,7 +13,10 @@
 
 #include <QString>
 #include <QMetaType>
+#include <QStringList>
 #include <cstdint>
+
+#include "discinfo.h"
 
 /**
  * @brief Output format bitmask flags
@@ -64,19 +67,31 @@ struct DsdPipeParameters {
     int trackFormat;            ///< DSDPIPE_TRACK_NUM_ONLY/NUM_TITLE/NUM_ARTIST_TITLE
     int albumFormat;            ///< DSDPIPE_ALBUM_TITLE_ONLY/ARTIST_TITLE
 
-    // Display fields (populated from probe, used for list columns)
-    QString albumTitle;
-    QString albumArtist;
-    int trackCount;
-    QString formatSummary;      ///< e.g. "DSF + WAV 24-bit"
+    DiscInfo disc;              ///< Contents of the source when it was added
 
     DsdPipeParameters();
 
-    /** @brief Copy conversion configuration from another params object (not display fields) */
+    /** @brief Copy the output settings, not the source and its selected tracks */
     void copyConfigurationFrom(const DsdPipeParameters &other);
 
-    /** @brief Generate a human-readable format summary string */
-    QString buildFormatSummary() const;
+    /** @brief Output formats in words, such as "DSF + WAV 24-bit" */
+    QString formatSummary() const;
+
+    /** @brief Bit depth of FLAC files, which cannot hold floating point */
+    int flacBitDepth() const { return qMin(pcmBitDepth, 24); }
+
+    /** @brief The converted area, or nullptr if the source was not read */
+    const AreaInfo *area() const { return disc.area(channelType); }
+    bool isTrackSelected(int number) const;
+    int selectedTrackCount() const;
+    double selectedSeconds() const;
+
+    struct OutputSize {
+        quint64 bytes = 0;
+        bool upperBound = false;    ///< Compressed output is smaller by an unknown amount
+    };
+    /** @brief Expected size of the audio files */
+    OutputSize outputSize() const;
 };
 
 Q_DECLARE_METATYPE(DsdPipeParameters)

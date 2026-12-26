@@ -6,119 +6,96 @@
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation, either version 3 of the License, or
  * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
 #ifndef ADDTASKDIALOG_H
 #define ADDTASKDIALOG_H
 
 #include <QDialog>
+#include <QHash>
 #include <QList>
+#include <QSet>
+#include <QThreadPool>
 
 #include "pipeline/dsdpipeparameters.h"
 
-QT_BEGIN_NAMESPACE
-class QLineEdit;
+class DiscInfoWidget;
+class OutputOptionsWidget;
+class QHBoxLayout;
 class QLabel;
-class QTreeWidget;
-class QCheckBox;
-class QComboBox;
-class QSpinBox;
-class QGroupBox;
+class QListWidget;
 class QPushButton;
-QT_END_NAMESPACE
+class QTreeWidget;
+class QTreeWidgetItem;
 
-class DsdProbe;
-
+/**
+ * @brief Adds files to the queue
+ *
+ * The output settings apply to all files; the area and the tracks are chosen
+ * for each file. Files are read on a worker thread.
+ */
 class AddTaskDialog : public QDialog
 {
     Q_OBJECT
 public:
     explicit AddTaskDialog(QWidget *parent = nullptr);
+    /** @brief Waits until the file that is being read is closed */
     ~AddTaskDialog();
 
-    /** @brief Set initial file path (called before exec()) */
-    void setSourceFile(const QString &path);
+    /** @brief Let the user choose files; empty if cancelled */
+    static QStringList chooseFiles(QWidget *parent);
 
-    /** @brief Get the configured parameters (call after exec() returns Accepted) */
-    DsdPipeParameters parameters() const;
+    /** @brief Add files, and the DSD files inside of folders */
+    void addPaths(const QStringList &paths);
 
-    /** @brief Get list of parameters (one per task; same as parameters() since pipeline handles multi-track) */
-    QList<DsdPipeParameters> allParameters() const;
+    /** @brief One entry for each readable file with selected tracks */
+    QList<DsdPipeParameters> parameters() const;
 
 private slots:
-    void slotBrowseSource();
-    void slotBrowseOutput();
-    void slotProbeFile();
-    void slotOutputFormatChanged();
-    void slotSelectAllTracks();
-    void slotSelectNoTracks();
-    void slotChannelTypeChanged(int index);
+    void removeSelectedFiles();
+    void showSelectedFile();
+    void updateTracks(QTreeWidgetItem *item);
+    void updateSummary();
 
 private:
-    // Source row
-    QLineEdit *m_editSource;
-    QLabel *m_lblFormatInfo;
+    struct SourceFile {
+        enum State { Waiting, Ready, Unreadable };
+        QString path;
+        State state = Waiting;
+        QString error;
+        DiscInfo disc;
+        int channelType = 0;
+        QHash<int, QSet<int>> skippedTracks;    ///< By channel type
+    };
 
-    // Album info labels
-    QLabel *m_lblTitle;
-    QLabel *m_lblArtist;
-    QLabel *m_lblYear;
-    QLabel *m_lblGenre;
+    QList<SourceFile> m_files;          ///< In the order of m_fileList
+    int m_searches;                     ///< Calls of addPaths() that are not done
+    QThreadPool m_reader;               ///< One thread, so that files are read in order
 
-    // Track list
+    QListWidget *m_fileList;
+    DiscInfoWidget *m_disc;
+    QHBoxLayout *m_areaLayout;
     QTreeWidget *m_trackList;
+    QLabel *m_lblTracks;
+    QPushButton *m_btnSelectAll;
+    QPushButton *m_btnSelectNone;
+    OutputOptionsWidget *m_options;
+    QLabel *m_lblSummary;
+    QPushButton *m_btnAdd;
 
-    // Output format checkboxes
-    QCheckBox *m_chkDsf;
-    QCheckBox *m_chkDsdiff;
-    QCheckBox *m_chkEditMaster;
-    QCheckBox *m_chkWav;
-    QCheckBox *m_chkFlac;
-    QCheckBox *m_chkXml;
-    QCheckBox *m_chkCue;
-
-    // PCM options
-    QComboBox *m_cboBitDepth;
-    QComboBox *m_cboQuality;
-    QComboBox *m_cboSampleRate;
-    QSpinBox *m_spinFlacCompression;
-    QGroupBox *m_grpPcmOptions;
-
-    // DSD options
-    QCheckBox *m_chkWriteId3;
-    QCheckBox *m_chkWriteDst;
-
-    // Naming
-    QComboBox *m_cboTrackFormat;
-    QComboBox *m_cboAlbumFormat;
-
-    // Output
-    QLineEdit *m_editOutputDir;
-    QComboBox *m_cboChannelType;
-    QWidget *m_channelRow;
-
-    // Buttons
-    QPushButton *m_btnAddToQueue;
-
-    // Probe
-    DsdProbe *m_probe;
-
-    void setupUi();
-    void setupConnections();
-    void loadDefaults();
-    void updatePcmOptionsEnabled();
-    void populateFromProbe();
-    void clearProbeInfo();
-
-    static QString formatDuration(double seconds);
+    QWidget *createFileList();
+    QWidget *createDiscView();
+    void addFile(const QString &path);
+    void fileRead(const QString &path, const DiscInfo &disc, const QString &error);
+    void updateFileItem(int index);
+    SourceFile *selectedFile();
+    void showAreas(const SourceFile *file);
+    void showTracks(const SourceFile *file);
+    void updateTrackCount(const SourceFile *file);
+    void selectAllTracks(bool selected);
+    DsdPipeParameters parametersOf(const SourceFile &file,
+                                   const DsdPipeParameters &settings) const;
+    QString problem() const;
 };
 
 #endif // ADDTASKDIALOG_H

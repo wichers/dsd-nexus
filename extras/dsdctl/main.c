@@ -32,7 +32,7 @@
 #include "cmd_info.h"
 #include "cli_common.h"
 
-#define DSDCTL_VERSION "1.0.0"
+#include <dsd-nexus/version.h>
 
 /* ==========================================================================
  * Usage and help
@@ -40,7 +40,7 @@
 
 static void print_version(void)
 {
-    printf("dsdctl %s\n", DSDCTL_VERSION);
+    printf("dsdctl %s\n", DSD_NEXUS_VERSION_STRING);
     printf("Copyright (c) 2024-2026\n");
     printf("License: MIT\n");
 }

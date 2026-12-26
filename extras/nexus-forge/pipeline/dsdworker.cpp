@@ -22,10 +22,17 @@ extern "C" {
 
 #include <exception>
 
+namespace {
+constexpr qint64 REPORT_INTERVAL_MS = 250;
+}
+
 DsdWorker::DsdWorker(QObject *parent)
     : QObject(parent)
     , m_pipe(nullptr)
     , m_cancelled(false)
+    , m_lastReportMs(0)
+    , m_tracksStarted(0)
+    , m_currentTrack(0)
 {
 }
 
@@ -74,6 +81,8 @@ void DsdWorker::run(DsdPipeParameters param)
 int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)
 {
     int rc = configurePipeline(param);
+    m_runTime.start();
+    m_lastReportMs = -REPORT_INTERVAL_MS;
     if (rc == DSDPIPE_OK)
         rc = m_cancelled ? DSDPIPE_ERROR_CANCELLED : dsdpipe_run(m_pipe);
 
@@ -81,6 +90,9 @@ int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)
         errorMessage = tr("Failed to create pipeline");
     } else if (rc != DSDPIPE_OK && rc != DSDPIPE_ERROR_CANCELLED) {
         errorMessage = QString::fromUtf8(dsdpipe_get_error_message(m_pipe));
+        if (errorMessage.isEmpty())
+            errorMessage = QString::fromUtf8(
+                dsdpipe_error_string(static_cast<dsdpipe_error_t>(rc)));
     }
     return rc;
 }
@@ -162,7 +174,8 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
                     }
 
                     if (album_path) {
-                        finalOutputDir = QString::fromUtf8(album_path);
+                        finalOutputDir = QDir::fromNativeSeparators(
+                            QString::fromUtf8(album_path));
                         sa_free(album_path);
                     }
                 }
@@ -175,6 +188,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     /* === Ensure output directory exists === */
     QByteArray outDir = finalOutputDir.toUtf8();
     QDir().mkpath(finalOutputDir);
+    emit outputDirChosen(finalOutputDir);
 
     /* === Add sinks === */
     if (param.outputFormats & DSD_FORMAT_DSF) {
@@ -202,7 +216,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
     if (param.outputFormats & DSD_FORMAT_FLAC) {
         rc = dsdpipe_add_sink_flac(m_pipe, outDir.constData(),
-                                   param.pcmBitDepth, param.flacCompression);
+                                   param.flacBitDepth(), param.flacCompression);
         if (rc != DSDPIPE_OK) return rc;
     }
 
@@ -245,6 +259,9 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     rc = dsdpipe_set_pcm_quality(m_pipe, quality);
     if (rc != DSDPIPE_OK) return rc;
 
+    rc = dsdpipe_set_pcm_sample_rate(m_pipe, param.pcmSampleRate);
+    if (rc != DSDPIPE_OK) return rc;
+
     /* === Set track filename format === */
     dsdpipe_track_format_t tfmt;
     switch (param.trackFormat) {
@@ -271,19 +288,34 @@ int DsdWorker::progressCallback(const dsdpipe_progress_t *progress, void *userda
     if (self->m_cancelled)
         return 1; /* request cancellation */
 
-    QString title = progress->track_title
-        ? QString::fromUtf8(progress->track_title)
-        : QString();
-    QString sink = progress->current_sink
-        ? QString::fromUtf8(progress->current_sink)
-        : QString();
+    if (progress->track_number != self->m_currentTrack) {
+        self->m_currentTrack = progress->track_number;
+        self->m_tracksStarted++;
+    }
 
-    emit self->progressUpdated(
-        static_cast<int>(progress->track_number),
-        static_cast<int>(progress->track_total),
-        progress->track_percent,
-        progress->total_percent,
-        title, sink);
+    const qint64 now = self->m_runTime.elapsed();
+    const bool complete = progress->all_frames_done >= progress->all_frames_total;
+    if (now - self->m_lastReportMs < REPORT_INTERVAL_MS && !complete)
+        return 0;
+    self->m_lastReportMs = now;
+
+    ConversionProgress report;
+    report.track = self->m_tracksStarted;
+    report.trackTotal = progress->track_total;
+    report.trackTitle = QString::fromUtf8(progress->track_title);
+    report.trackPercent = progress->track_percent;
+    report.totalPercent = progress->total_percent;
+    report.framesDone = progress->all_frames_done;
+    report.framesTotal = progress->all_frames_total;
+    report.frameRate = progress->frame_rate;
+    report.bytesRead = progress->bytes_read;
+    report.elapsedMs = now;
+    for (size_t i = 0; i < progress->activity_count; i++) {
+        const dsdpipe_activity_t &activity = progress->activities[i];
+        report.activities.append({activity.type, activity.sink_type,
+                                  activity.frames, activity.busy_us});
+    }
+    emit self->progressUpdated(report);
 
     return 0; /* continue */
 }

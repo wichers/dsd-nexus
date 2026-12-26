@@ -1,0 +1,198 @@
+/*
+ * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * Copyright (c) 2026 Alexander Wichers
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+#include "fixtures.h"
+#include "pipeline/dsdworker.h"
+
+#include <libdsdpipe/dsdpipe.h>
+
+#include <QFile>
+#include <QSignalSpy>
+#include <QTest>
+
+using namespace Fixtures;
+
+class TestDiscInfo : public QObject
+{
+    Q_OBJECT
+private slots:
+    void initTestCase() { useSettings(m_dir); }
+    void readsBothAreas();
+    void readsOnlyArea();
+    void computesCompression();
+    void readsConvertedFiles_data();
+    void readsConvertedFiles();
+    void explainsFailure();
+    void predictsOutputSize();
+    void countsSelectedTracks();
+
+private:
+    QTemporaryDir m_dir;
+
+    static void convert(const DsdPipeParameters &param)
+    {
+        DsdWorker worker;
+        QSignalSpy finished(&worker, &DsdWorker::finished);
+        worker.run(param);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.first().at(0).toInt(), int(DSDPIPE_OK));
+    }
+};
+
+void TestDiscInfo::readsBothAreas()
+{
+    Disc disc;
+    disc.stereoTracks = 3;
+    disc.multichannelTracks = 2;
+    disc.framesPerTrack = 150;
+    const QString path = writeDisc(m_dir, "both.iso", disc);
+
+    QString error;
+    const DiscInfo info = DiscInfo::read(path, &error);
+    QVERIFY2(info.isValid(), qPrintable(error));
+    QCOMPARE(info.title, QString("Test album"));
+    QCOMPARE(info.artist, QString("Test artist"));
+    QCOMPARE(info.catalogNumber, QString("TEST-0001"));
+    QCOMPARE(info.size, quint64(QFileInfo(path).size()));
+    QVERIFY(info.fileName.contains("Test album"));
+
+    QCOMPARE(info.areas.size(), 2);
+    const AreaInfo *stereo = info.area(DSDPIPE_CHANNEL_STEREO);
+    const AreaInfo *multichannel = info.area(DSDPIPE_CHANNEL_MULTICHANNEL);
+    QVERIFY(stereo && multichannel);
+    QCOMPARE(stereo, &info.areas.first());
+    QCOMPARE(stereo->channels, 2);
+    QCOMPARE(stereo->tracks.size(), 3);
+    QCOMPARE(stereo->rateName(), QString("DSD64"));
+    QCOMPARE(stereo->dst, false);
+    QCOMPARE(stereo->seconds(), 6.0);
+    QCOMPARE(multichannel->channels, MULTICHANNEL_COUNT);
+    QCOMPARE(multichannel->tracks.size(), 2);
+
+    const TrackInfo &track = stereo->tracks.at(1);
+    QCOMPARE(track.number, 2);
+    QCOMPARE(track.title, QString("Track 2"));
+    QCOMPARE(track.performer, QString("Test artist"));
+    QCOMPARE(track.isrc, QString("NLTST2600002"));
+    QCOMPARE(track.seconds, 2.0);
+}
+
+void TestDiscInfo::readsOnlyArea()
+{
+    Disc disc;
+    disc.artist.clear();
+    QString error;
+    DiscInfo info = DiscInfo::read(writeDisc(m_dir, "stereo.iso", disc), &error);
+    QCOMPARE(info.areas.size(), 1);
+    QVERIFY(info.area(DSDPIPE_CHANNEL_STEREO));
+    QVERIFY(!info.area(DSDPIPE_CHANNEL_MULTICHANNEL));
+    QVERIFY(info.artist.isEmpty());
+    QVERIFY(info.copyright.isEmpty());
+
+    disc.stereoTracks = 0;
+    disc.multichannelTracks = 1;
+    info = DiscInfo::read(writeDisc(m_dir, "multichannel.iso", disc), &error);
+    QCOMPARE(info.areas.size(), 1);
+    QVERIFY(info.area(DSDPIPE_CHANNEL_MULTICHANNEL));
+}
+
+void TestDiscInfo::computesCompression()
+{
+    Disc disc;
+    disc.dstFrameSize = 9408 / 4; /* a stereo frame of DSD64 has 9408 bytes */
+    disc.framesPerTrack = 750;
+    QString error;
+    const DiscInfo info = DiscInfo::read(writeDisc(m_dir, "dst.iso", disc), &error);
+    QVERIFY(info.isValid());
+    const AreaInfo &area = info.areas.first();
+    QVERIFY(area.dst);
+    /* Sectors also have headers */
+    QVERIFY2(area.compression > 3.5 && area.compression <= 4.0,
+             qPrintable(QString::number(area.compression)));
+}
+
+void TestDiscInfo::readsConvertedFiles_data()
+{
+    QTest::addColumn<int>("format");
+    QTest::addColumn<QString>("extension");
+    QTest::addColumn<int>("sourceType");
+    QTest::newRow("DSF") << int(DSD_FORMAT_DSF) << "dsf" << int(DSDPIPE_SOURCE_DSF);
+    QTest::newRow("DSDIFF") << int(DSD_FORMAT_DSDIFF) << "dff" << int(DSDPIPE_SOURCE_DSDIFF);
+}
+
+void TestDiscInfo::readsConvertedFiles()
+{
+    QFETCH(int, format);
+    QFETCH(QString, extension);
+    QFETCH(int, sourceType);
+    const DsdPipeParameters param = task(m_dir, writeDisc(m_dir, "source.iso"),
+                                         static_cast<uint32_t>(format), extension);
+    convert(param);
+    const QStringList files = filesIn(param.outputDir, extension);
+    QCOMPARE(files.size(), 2);
+
+    QString error;
+    const DiscInfo info = DiscInfo::read(files.at(1), &error);
+    QVERIFY2(info.isValid(), qPrintable(error));
+    QCOMPARE(info.sourceType, sourceType);
+    QCOMPARE(info.areas.size(), 1);
+    QCOMPARE(info.areas.first().channels, 2);
+    QCOMPARE(info.areas.first().tracks.size(), 1);
+    QCOMPARE(info.areas.first().tracks.first().title, QString("Track 2"));
+    QCOMPARE(info.areas.first().seconds(), 1.0);
+}
+
+void TestDiscInfo::explainsFailure()
+{
+    for (const QString &path : {writeGarbage(m_dir, "bad.iso"), writeGarbage(m_dir, "bad.dsf"),
+                                writeGarbage(m_dir, "bad.dff"), writeGarbage(m_dir, "bad.txt"),
+                                m_dir.filePath("missing.iso")}) {
+        QString error;
+        QVERIFY(!DiscInfo::read(path, &error).isValid());
+        QVERIFY2(!error.isEmpty(), qPrintable(path));
+    }
+}
+
+void TestDiscInfo::predictsOutputSize()
+{
+    Disc disc;
+    disc.framesPerTrack = 750;
+    DsdPipeParameters param = task(m_dir, writeDisc(m_dir, "size.iso", disc),
+                                   DSD_FORMAT_DSF | DSD_FORMAT_WAV, "size");
+    param.pcmBitDepth = 24;
+    convert(param);
+
+    qint64 written = 0;
+    for (const QString &file : filesIn(param.outputDir, "*"))
+        written += QFileInfo(file).size();
+    const DsdPipeParameters::OutputSize expected = param.outputSize();
+    QVERIFY(!expected.upperBound);
+    QVERIFY2(qAbs(double(written) / double(expected.bytes) - 1.0) < 0.01,
+             qPrintable(QString("%1 expected, %2 written").arg(expected.bytes).arg(written)));
+
+    param.outputFormats = DSD_FORMAT_FLAC;
+    QVERIFY(param.outputSize().upperBound);
+}
+
+void TestDiscInfo::countsSelectedTracks()
+{
+    Disc disc;
+    disc.stereoTracks = 12;
+    DsdPipeParameters param = task(m_dir, writeDisc(m_dir, "tracks.iso", disc), DSD_FORMAT_DSF);
+    QCOMPARE(param.selectedTrackCount(), 12);
+    QCOMPARE(param.selectedSeconds(), 12.0);
+    param.trackSpec = "2,12";
+    QCOMPARE(param.selectedTrackCount(), 2);
+    QCOMPARE(param.selectedSeconds(), 2.0);
+    QVERIFY(!param.isTrackSelected(1));
+}
+
+QTEST_GUILESS_MAIN(TestDiscInfo)
+#include "test_discinfo.moc"

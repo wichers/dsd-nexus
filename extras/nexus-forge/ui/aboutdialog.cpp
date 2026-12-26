@@ -61,6 +61,7 @@ AboutDialog::AboutDialog(QWidget *parent) :
     license->setPalette(p);
     license->setFrameShape(QTextBrowser::NoFrame);
 
+    info->setMinimumSize(440, 260);
     this->adjustSize();
     this->setMinimumSize(this->size());
     this->setMaximumSize(this->size());
