@@ -1,7 +1,7 @@
 # Architecture
 
 Internals of the libraries in `libs/`. Subsystems with their own design documents:
-`LIBDSDPIPE.md`, `SACD_VFS_DESIGN.md`, `SACD_OVERLAY_VFS_DESIGN.md`.
+`LIBDSDPIPE.md` and `LIBSACDVFS.md`.
 
 ## libdst: DST decoding
 
