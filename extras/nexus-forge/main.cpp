@@ -84,8 +84,7 @@ int main(int argc, char *argv[])
 
     // Setup notification
     Notification::init();
-    if (!Notification::setType(Notification::TYPE_LIBNOTIFY))
-        Notification::setType(Notification::TYPE_NOTIFYSEND);
+    Notification::setType(Notification::TYPE_NOTIFYSEND);
 
     // Create main window
     MainWindow window(nullptr, inputFiles);

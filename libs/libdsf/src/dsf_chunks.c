@@ -40,13 +40,6 @@ int dsf_chunk_file_close(dsf_chunk_t *chunk) {
     return ret;
 }
 
-int dsf_chunk_file_get_position(dsf_chunk_t *chunk, uint64_t *position) {
-    if (!chunk || !position) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-    return dsf_io_get_position(chunk, position);
-}
-
 int dsf_chunk_file_open_modify(dsf_chunk_t **chunk, const char *filename) {
     dsf_chunk_t *cf;
     int ret;
@@ -114,45 +107,6 @@ int dsf_chunk_file_open_write(dsf_chunk_t **chunk, const char *filename) {
 
     *chunk = cf;
     return DSF_SUCCESS;
-}
-
-int dsf_chunk_file_read_bytes(dsf_chunk_t *chunk, uint8_t *buffer,
-                               size_t num_bytes, size_t *bytes_read) {
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-    return dsf_io_read_bytes(chunk, buffer, num_bytes, bytes_read);
-}
-
-int dsf_chunk_file_seek(dsf_chunk_t *chunk, int64_t offset,
-                        dsf_seek_dir_t origin, uint64_t *new_pos) {
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-    return dsf_io_seek(chunk, offset, origin, new_pos);
-}
-
-int dsf_chunk_file_write_bytes(dsf_chunk_t *chunk, const uint8_t *buffer,
-                                size_t num_bytes, size_t *bytes_written) {
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-    return dsf_io_write_bytes(chunk, buffer, num_bytes, bytes_written);
-}
-
-int dsf_chunk_file_get_size(dsf_chunk_t *chunk, uint64_t *size) {
-    if (!chunk || !size) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-    return dsf_io_get_file_size(chunk, size);
-}
-
-int dsf_chunk_file_get_filename(dsf_chunk_t *chunk, char *filename,
-                                 size_t buffer_size) {
-    if (!chunk || !filename) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-    return dsf_io_get_filename(chunk, filename, buffer_size);
 }
 
 /* =============================================================================
@@ -240,156 +194,6 @@ int dsf_chunk_write_dsd_header(dsf_chunk_t *chunk,
     }
 
     return DSF_SUCCESS;
-}
-
-int dsf_chunk_update_file_size(dsf_chunk_t *chunk, uint64_t file_size) {
-    uint64_t saved_pos;
-    uint64_t new_pos;
-    int ret;
-
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    /* Save current position */
-    ret = dsf_io_get_position(chunk, &saved_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Seek to file size field (offset 12 in DSD chunk) */
-    ret = dsf_io_seek(chunk, 12, DSF_SEEK_SET, &new_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Write file size */
-    ret = dsf_io_write_uint64_le(chunk, file_size);
-    if (ret != DSF_SUCCESS) {
-        /* Try to restore position even on error */
-        dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-        return ret;
-    }
-
-    /* Restore original position */
-    ret = dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-    return ret;
-}
-
-int dsf_chunk_update_metadata_offset(dsf_chunk_t *chunk, uint64_t metadata_offset) {
-    uint64_t saved_pos;
-    uint64_t new_pos;
-    int ret;
-
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    /* Save current position */
-    ret = dsf_io_get_position(chunk, &saved_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Seek to metadata offset field (offset 20 in DSD chunk) */
-    ret = dsf_io_seek(chunk, 20, DSF_SEEK_SET, &new_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Write metadata offset */
-    ret = dsf_io_write_uint64_le(chunk, metadata_offset);
-    if (ret != DSF_SUCCESS) {
-        /* Try to restore position even on error */
-        dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-        return ret;
-    }
-
-    /* Restore original position */
-    ret = dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-    return ret;
-}
-
-int dsf_chunk_update_data_size(dsf_chunk_t *chunk, uint64_t data_size) {
-    uint64_t saved_pos;
-    uint64_t new_pos;
-    uint64_t chunk_size;
-    int ret;
-
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    /* Save current position */
-    ret = dsf_io_get_position(chunk, &saved_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Seek to data chunk size field (offset 4 in data chunk, after DSD + fmt chunks) */
-    /* data chunk starts at offset DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE = 80 */
-    /* chunk size field is at offset 4 within data chunk = file offset 84 */
-    ret = dsf_io_seek(chunk, DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE + 4, DSF_SEEK_SET, &new_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* chunk_size = header size (12) + data size */
-    if (dsf_uint64_add_overflow(DSF_DATA_CHUNK_HEADER_SIZE, data_size, &chunk_size)) {
-        dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-        return DSF_ERROR_INVALID_DSF;
-    }
-
-    /* Write chunk size */
-    ret = dsf_io_write_uint64_le(chunk, chunk_size);
-    if (ret != DSF_SUCCESS) {
-        /* Try to restore position even on error */
-        dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-        return ret;
-    }
-
-    /* Restore original position */
-    ret = dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-    return ret;
-}
-
-int dsf_chunk_update_sample_count(dsf_chunk_t *chunk, uint64_t sample_count) {
-    uint64_t saved_pos;
-    uint64_t new_pos;
-    int ret;
-
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    /* Save current position */
-    ret = dsf_io_get_position(chunk, &saved_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Seek to sample count field in fmt chunk */
-    /* fmt chunk starts at offset DSF_DSD_CHUNK_SIZE = 28 */
-    /* sample count is at offset 36 within fmt chunk (after chunk_id, chunk_size,
-       format_version, format_id, channel_type, channel_count, sampling_frequency,
-       bits_per_sample) = 4 + 8 + 4 + 4 + 4 + 4 + 4 + 4 = 36 */
-    /* So file offset = 28 + 36 = 64 */
-    ret = dsf_io_seek(chunk, DSF_DSD_CHUNK_SIZE + 36, DSF_SEEK_SET, &new_pos);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Write sample count */
-    ret = dsf_io_write_uint64_le(chunk, sample_count);
-    if (ret != DSF_SUCCESS) {
-        /* Try to restore position even on error */
-        dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-        return ret;
-    }
-
-    /* Restore original position */
-    ret = dsf_io_seek(chunk, saved_pos, DSF_SEEK_SET, &new_pos);
-    return ret;
 }
 
 /* =============================================================================
@@ -628,6 +432,7 @@ int dsf_chunk_read_data_header(dsf_chunk_t *chunk,
                                 uint64_t *data_offset) {
     uint32_t chunk_id;
     uint64_t chunk_size;
+    uint64_t file_size;
     int ret;
 
     if (!chunk || !data_size || !data_offset) {
@@ -657,20 +462,20 @@ int dsf_chunk_read_data_header(dsf_chunk_t *chunk,
         return DSF_ERROR_INVALID_CHUNK;
     }
 
-    /* Validate chunk size is not unreasonably large */
-    if (chunk_size > DSF_MAX_REASONABLE_CHUNK_SIZE) {
-        return DSF_ERROR_INVALID_CHUNK;
-    }
-
-    /* Data size = chunk size - header size (safe due to validation above) */
-    if (dsf_uint64_sub_underflow(chunk_size, DSF_DATA_CHUNK_HEADER_SIZE, data_size)) {
-        return DSF_ERROR_INVALID_CHUNK;
-    }
+    *data_size = chunk_size - DSF_DATA_CHUNK_HEADER_SIZE;
 
     /* Get current position (start of audio data) */
     ret = dsf_io_get_position(chunk, data_offset);
     if (ret != DSF_SUCCESS) {
         return ret;
+    }
+
+    ret = dsf_io_get_file_size(chunk, &file_size);
+    if (ret != DSF_SUCCESS) {
+        return ret;
+    }
+    if (file_size < *data_offset || *data_size > file_size - *data_offset) {
+        return DSF_ERROR_UNEXPECTED_EOF;
     }
 
     return DSF_SUCCESS;
@@ -690,11 +495,6 @@ int dsf_chunk_write_data_header(dsf_chunk_t *chunk,
 
     /* Calculate chunk size (header + data) with overflow check */
     if (dsf_uint64_add_overflow(DSF_DATA_CHUNK_HEADER_SIZE, data_size, &chunk_size)) {
-        return DSF_ERROR_INVALID_CHUNK;
-    }
-
-    /* Validate chunk size is not unreasonably large */
-    if (chunk_size > DSF_MAX_REASONABLE_CHUNK_SIZE) {
         return DSF_ERROR_INVALID_CHUNK;
     }
 
@@ -719,40 +519,19 @@ int dsf_chunk_write_data_header(dsf_chunk_t *chunk,
     return DSF_SUCCESS;
 }
 
-int dsf_chunk_read_audio_data(dsf_chunk_t *chunk,
-                               uint8_t *buffer,
-                               size_t num_bytes,
-                               size_t *bytes_read) {
-    if (!chunk || !buffer || !bytes_read) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    return dsf_io_read_bytes(chunk, buffer, num_bytes, bytes_read);
-}
-
-int dsf_chunk_write_audio_data(dsf_chunk_t *chunk,
-                                const uint8_t *buffer,
-                                size_t num_bytes,
-                                size_t *bytes_written) {
-    if (!chunk || !buffer || !bytes_written) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    return dsf_io_write_bytes(chunk, buffer, num_bytes, bytes_written);
-}
-
 /* =============================================================================
  * Metadata Operations (ID3v2)
  * ===========================================================================*/
 
 int dsf_chunk_read_metadata(dsf_chunk_t *chunk,
                              uint64_t metadata_offset,
+                             uint64_t audio_end,
                              uint64_t *metadata_size,
                              uint8_t **metadata_buffer) {
     uint64_t file_size;
     uint64_t size;
     uint8_t *buffer;
-    size_t bytes_read;
+    size_t size_to_alloc;
     int ret;
 
     if (!chunk || !metadata_size || !metadata_buffer) {
@@ -772,19 +551,10 @@ int dsf_chunk_read_metadata(dsf_chunk_t *chunk,
         return ret;
     }
 
-    /* Validate metadata offset */
-    if (metadata_offset >= file_size) {
-        return DSF_ERROR_INVALID_METADATA;
-    }
-
-    /* Calculate metadata size with underflow protection */
-    if (dsf_uint64_sub_underflow(file_size, metadata_offset, &size)) {
-        return DSF_ERROR_INVALID_METADATA;
-    }
-
-    if (size == 0) {
+    if (metadata_offset < audio_end || metadata_offset >= file_size) {
         return DSF_ERROR_NO_METADATA;
     }
+    size = file_size - metadata_offset;
 
     /* Validate metadata size is reasonable */
     if (size > DSF_MAX_REASONABLE_METADATA_SIZE) {
@@ -792,7 +562,6 @@ int dsf_chunk_read_metadata(dsf_chunk_t *chunk,
     }
 
     /* Safe cast to size_t */
-    size_t size_to_alloc;
     if (dsf_uint64_to_sizet(size, &size_to_alloc)) {
         return DSF_ERROR_INVALID_METADATA;
     }
@@ -804,17 +573,17 @@ int dsf_chunk_read_metadata(dsf_chunk_t *chunk,
     }
 
     /* Seek to metadata */
-    ret = dsf_io_seek(chunk, metadata_offset, DSF_SEEK_SET, NULL);
+    ret = dsf_io_set_position(chunk, metadata_offset);
     if (ret != DSF_SUCCESS) {
         sa_free(buffer);
         return ret;
     }
 
     /* Read metadata */
-    ret = dsf_io_read_bytes(chunk, buffer, size_to_alloc, &bytes_read);
-    if (ret != DSF_SUCCESS || bytes_read != size_to_alloc) {
+    ret = dsf_io_read_bytes(chunk, buffer, size_to_alloc);
+    if (ret != DSF_SUCCESS) {
         sa_free(buffer);
-        return ret != DSF_SUCCESS ? ret : DSF_ERROR_READ;
+        return ret;
     }
 
     *metadata_size = size;
@@ -826,7 +595,6 @@ int dsf_chunk_write_metadata(dsf_chunk_t *chunk,
                               const uint8_t *metadata_buffer,
                               uint64_t metadata_size,
                               uint64_t *metadata_offset) {
-    size_t bytes_written;
     size_t size_to_write;
     int ret;
 
@@ -855,16 +623,7 @@ int dsf_chunk_write_metadata(dsf_chunk_t *chunk,
     }
 
     /* Write metadata */
-    ret = dsf_io_write_bytes(chunk, metadata_buffer, size_to_write, &bytes_written);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    if (bytes_written != size_to_write) {
-        return DSF_ERROR_WRITE;
-    }
-
-    return DSF_SUCCESS;
+    return dsf_io_write_bytes(chunk, metadata_buffer, size_to_write);
 }
 
 /* =============================================================================
@@ -887,7 +646,7 @@ int dsf_chunk_validate_file(dsf_chunk_t *chunk) {
     }
 
     /* Seek to start of file */
-    ret = dsf_io_seek(chunk, 0, DSF_SEEK_SET, NULL);
+    ret = dsf_io_set_position(chunk, 0);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
@@ -977,7 +736,7 @@ int dsf_chunk_validate_file(dsf_chunk_t *chunk) {
         info.sample_count,
         info.bits_per_sample);
 
-    if (calculated_size == 0) {
+    if (calculated_size == 0 && info.sample_count != 0) {
         /* Overflow detected in calculation */
         return DSF_ERROR_INVALID_FILE;
     }
@@ -994,20 +753,4 @@ int dsf_chunk_validate_file(dsf_chunk_t *chunk) {
     }
 
     return DSF_SUCCESS;
-}
-
-int dsf_chunk_read_id(dsf_chunk_t *chunk, uint32_t *chunk_id) {
-    if (!chunk || !chunk_id) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    return dsf_io_read_uint32_le(chunk, chunk_id);
-}
-
-int dsf_chunk_write_id(dsf_chunk_t *chunk, uint32_t chunk_id) {
-    if (!chunk) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    return dsf_io_write_uint32_le(chunk, chunk_id);
 }

@@ -11,7 +11,9 @@
 #ifndef DSDWORKER_H
 #define DSDWORKER_H
 
+#include <QMutex>
 #include <QObject>
+#include <atomic>
 #include "dsdpipeparameters.h"
 
 struct dsdpipe_s;
@@ -34,6 +36,7 @@ public:
     explicit DsdWorker(QObject *parent = nullptr);
     ~DsdWorker();
 
+    /** @brief Request cancellation, from any thread and also before run() */
     void cancel();
 
 signals:
@@ -46,9 +49,12 @@ public slots:
     void run(DsdPipeParameters param);
 
 private:
+    QMutex m_pipeMutex;     ///< Guards m_pipe against cancel() from the GUI thread
     dsdpipe_t *m_pipe;
-    bool m_cancelled;
+    std::atomic<bool> m_cancelled;
 
+    int convert(const DsdPipeParameters &param, QString &errorMessage);
+    void destroyPipeline();
     int configurePipeline(const DsdPipeParameters &param);
 
     static int progressCallback(const struct dsdpipe_progress_s *progress,

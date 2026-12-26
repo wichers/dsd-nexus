@@ -140,12 +140,12 @@ set(SAUTIL_HEADERS
     sa_tpool_internal.h
     sxmlc.h
     time.h
-    timer.h
     time_internal.h
     tree.h
     va_copy.h
     win_utf8_io.h
     c11threads.h
+    sa_threads.h
     msvc/stdatomic.h
 )
 
@@ -178,24 +178,6 @@ endif()
 
 if(ARCH_RISCV AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/riscv/cpu.c")
     list(APPEND SAUTIL_SOURCES riscv/cpu.c)
-endif()
-
-###########################################################
-# Platform-Specific Compatibility Files
-###########################################################
-
-# Windows MSVC compatibility
-if(WIN32 AND MSVC)
-    list(APPEND SAUTIL_SOURCES
-        win_utf8_io.c
-    )
-endif()
-
-# Add getopt if needed (typically for Windows)
-if(WIN32)
-    list(APPEND SAUTIL_SOURCES
-        getopt.c
-    )
 endif()
 
 ###########################################################

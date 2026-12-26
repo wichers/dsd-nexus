@@ -60,7 +60,7 @@
 #define WIN32_FDOFFSET 32
 
 struct sg_pt_handle {
-    int in_use;
+    volatile LONG in_use;
     HANDLE fh;
     char adapter[32];
     int bus;
@@ -174,17 +174,14 @@ scsi_pt_open_flags(const char * device_name, int flags, int verbose)
     char buff[8];
 
     share_mode = (O_EXCL & flags) ? 0 : (FILE_SHARE_READ | FILE_SHARE_WRITE);
-    /* lock */
     for (k = 0; k < MAX_OPEN_SIMULT; k++)
-        if (0 == handle_arr[k].in_use)
+        if (0 == InterlockedCompareExchange(&handle_arr[k].in_use, 1, 0))
             break;
     if (k == MAX_OPEN_SIMULT) {
         if (verbose)
             pr2ws("too many open handles (%d)\n", MAX_OPEN_SIMULT);
         return -EMFILE;
-    } else
-        handle_arr[k].in_use = 1;
-    /* unlock */
+    }
     index = k;
     shp = handle_arr + index;
     adapter_num = 0;
@@ -216,7 +213,7 @@ scsi_pt_open_flags(const char * device_name, int flags, int verbose)
                     if (verbose)
                         pr2ws("expected format like: "
                               "'SCSI<port>:<bus>.<target>[.<lun>]'\n");
-                    shp->in_use = 0;
+                    InterlockedExchange(&shp->in_use, 0);
                     return -EINVAL;
                 }
                 got_scsi_name = 1;
@@ -244,7 +241,7 @@ scsi_pt_open_flags(const char * device_name, int flags, int verbose)
         if (verbose)
             pr2ws("Windows CreateFile error=%u\n",
                   (unsigned int)GetLastError());
-        shp->in_use = 0;
+        InterlockedExchange(&shp->in_use, 0);
         return -ENODEV;
     }
     return index + WIN32_FDOFFSET;
@@ -264,7 +261,7 @@ scsi_pt_close_device(int device_fd)
 
     index = device_fd - WIN32_FDOFFSET;
 
-    if ((index < 0) || (index >= WIN32_FDOFFSET))
+    if ((index < 0) || (index >= MAX_OPEN_SIMULT))
         return -ENODEV;
     shp = handle_arr + index;
     if ((! CloseHandle(shp->fh)) && shp->verbose)
@@ -273,8 +270,8 @@ scsi_pt_close_device(int device_fd)
     shp->target = 0;
     shp->lun = 0;
     memset(shp->adapter, 0, sizeof(shp->adapter));
-    shp->in_use = 0;
     shp->verbose = 0;
+    InterlockedExchange(&shp->in_use, 0);
     return 0;
 }
 
@@ -496,7 +493,7 @@ do_scsi_pt_direct(struct sg_pt_base * vp, int device_fd, int time_secs,
     }
 
     index = device_fd - WIN32_FDOFFSET;
-    if ((index < 0) || (index >= WIN32_FDOFFSET)) {
+    if ((index < 0) || (index >= MAX_OPEN_SIMULT)) {
         if (verbose)
             pr2ws("Bad file descriptor\n");
         psp->os_err = ENODEV;
@@ -592,7 +589,7 @@ do_scsi_pt_indirect(struct sg_pt_base * vp, int device_fd, int time_secs,
     }
 
     index = device_fd - WIN32_FDOFFSET;
-    if ((index < 0) || (index >= WIN32_FDOFFSET)) {
+    if ((index < 0) || (index >= MAX_OPEN_SIMULT)) {
         if (verbose)
             pr2ws("Bad file descriptor\n");
         psp->os_err = ENODEV;
@@ -829,7 +826,7 @@ int scsi_pt_seek_device(int device_fd, int i_blocks, int verbose)
 	LARGE_INTEGER li_seek;
 
 	index = device_fd - WIN32_FDOFFSET;
-	if ((index < 0) || (index >= WIN32_FDOFFSET)) {
+	if ((index < 0) || (index >= MAX_OPEN_SIMULT)) {
 		if (verbose)
 			fprintf(sg_warnings_strm, "Bad file descriptor\n");
 		return -ENODEV;
@@ -863,7 +860,7 @@ int scsi_pt_read_device(int device_fd, void *p_buffer, int i_blocks, int verbose
 	DWORD i_bytes;
 
 	index = device_fd - WIN32_FDOFFSET;
-	if ((index < 0) || (index >= WIN32_FDOFFSET)) {
+	if ((index < 0) || (index >= MAX_OPEN_SIMULT)) {
 		if (verbose)
 			fprintf(sg_warnings_strm, "Bad file descriptor\n");
 		return -ENODEV;

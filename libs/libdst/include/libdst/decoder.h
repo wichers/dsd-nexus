@@ -33,11 +33,33 @@
 
 typedef struct dst_decoder_s dst_decoder_t;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * Create a decoder for 1 to 6 channels of DSD64, DSD128 or DSD256.
+ *
+ * A decoder may move between threads but must not be used by two at once.
+ *
+ * @return 0 on success, negative on error
+ */
 int DST_API dst_decoder_init(dst_decoder_t **decoder, int channel_count, int sample_rate);
 int DST_API dst_decoder_close(dst_decoder_t *decoder);
 
+/**
+ * Decode one frame (1/75 second).
+ *
+ * @param dsd_output      Receives sample_rate / 75 / 8 bytes per channel, byte interleaved
+ * @param dsd_output_len  Bytes written; 0 on error
+ * @return 0 on success, negative if the frame is damaged or not supported
+ */
 int DST_API dst_decoder_decode(dst_decoder_t *decoder,
-                       uint8_t *dst_data, int frame_size,
+                       const uint8_t *dst_data, int frame_size,
                        uint8_t *dsd_output, int *dsd_output_len);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* LIBDST_DECODER_H */

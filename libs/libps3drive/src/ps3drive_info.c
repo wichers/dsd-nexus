@@ -100,7 +100,7 @@ ps3drive_error_t ps3drive_inquiry_internal(ps3drive_t *handle)
 
 ps3drive_error_t ps3drive_check_sacd_feature_internal(ps3drive_t *handle)
 {
-    uint8_t resp[2051];
+    uint8_t resp[2051] = {0};
     int ret;
 
     if (handle == NULL) {
@@ -132,6 +132,7 @@ ps3drive_error_t ps3drive_check_sacd_feature_internal(ps3drive_t *handle)
         ps3drive_debug(handle, 1, "SACD feature detected, configuring mode...\n");
 
         /* MODE SENSE (10) - read mode page 0x03 */
+        memset(resp, 0, 16);
         ret = sg_ll_mode_sense10(handle->sg_fd,
                                   0,      /* llbaa */
                                   1,      /* dbd: disable block descriptors */

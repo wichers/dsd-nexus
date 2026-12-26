@@ -28,6 +28,7 @@
 #include <libsautil/sa_tpool.h>
 #include <libsautil/compat.h>
 #include <libsautil/sastring.h>
+#include <libsautil/sa_path.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -227,6 +228,27 @@ const char *sacd_overlay_get_source_dir(sacd_overlay_ctx_t *ctx)
  * Path Resolution - Public API
  * ===========================================================================*/
 
+/**
+ * Timestamps of an ISO's virtual entries: those of the ISO file, or of its XML
+ * sidecar where that is newer. They must not change between two calls, because
+ * media libraries scan a file again when its modification time changes.
+ */
+static void _set_iso_times(sacd_overlay_entry_t *entry, const char *iso_path)
+{
+    char xml_path[SACD_OVERLAY_MAX_PATH + 4];
+    struct stat st;
+
+    if (sa_stat(iso_path, &st) != 0) return;
+    entry->mtime = st.st_mtime;
+    entry->atime = st.st_atime;
+    entry->ctime = st.st_ctime;
+
+    sa_snprintf(xml_path, sizeof(xml_path), "%s.xml", iso_path);
+    if (sa_stat(xml_path, &st) != 0) return;
+    if ((uint64_t)st.st_mtime > entry->mtime) entry->mtime = st.st_mtime;
+    if ((uint64_t)st.st_ctime > entry->ctime) entry->ctime = st.st_ctime;
+}
+
 int sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
                       sacd_overlay_entry_t *entry)
 {
@@ -242,6 +264,13 @@ int sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
         entry->type = SACD_OVERLAY_ENTRY_DIRECTORY;
         entry->source = SACD_OVERLAY_SOURCE_PASSTHROUGH;
         entry->mode = 0755;
+
+        struct stat st;
+        if (sa_stat(ctx->source_dir, &st) == 0) {
+            entry->mtime = st.st_mtime;
+            entry->atime = st.st_atime;
+            entry->ctime = st.st_ctime;
+        }
         return SACD_OVERLAY_OK;
     }
 
@@ -286,6 +315,8 @@ int sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
     iso_mount_t *mount = _overlay_find_iso_by_vpath(ctx, path);
     if (mount) {
         /* This is an ISO folder or something inside it */
+        _set_iso_times(entry, mount->iso_path);
+
         const char *rel_path = path + strlen(mount->parent_vpath);
         if (*rel_path == '/') rel_path++;
 
@@ -363,6 +394,7 @@ int sacd_overlay_stat(sacd_overlay_ctx_t *ctx, const char *path,
                     entry->type = SACD_OVERLAY_ENTRY_ISO_FOLDER;
                     entry->source = SACD_OVERLAY_SOURCE_VIRTUAL;
                     entry->mode = 0755;
+                    _set_iso_times(entry, iso_path);
                     return SACD_OVERLAY_OK;
                 }
             }
@@ -524,6 +556,7 @@ static int _readdir_source_callback(const char *name, int is_dir, void *userdata
             entry.type = SACD_OVERLAY_ENTRY_ISO_FOLDER;
             entry.source = SACD_OVERLAY_SOURCE_VIRTUAL;
             entry.mode = 0755;
+            _set_iso_times(&entry, full_path);
 
             if (rctx->callback(&entry, rctx->userdata) != 0) {
                 rctx->stopped = 1;
@@ -574,6 +607,7 @@ typedef struct {
     sacd_overlay_readdir_cb cb;
     void *ud;
     int count;
+    const char *iso_path;
 } vfs_readdir_cb_ctx_t;
 
 /** Adapter callback for VFS readdir to overlay readdir */
@@ -589,6 +623,7 @@ static int _vfs_readdir_cb(const sacd_vfs_entry_t *vfs_entry, void *ud)
     entry.size = vfs_entry->size;
     entry.mode = (entry.type == SACD_OVERLAY_ENTRY_DIRECTORY) ? 0755 : 0666;  /* 0666 for WinFSP write support */
     entry.writable = (entry.type == SACD_OVERLAY_ENTRY_FILE);
+    _set_iso_times(&entry, vctx->iso_path);
     vctx->count++;
     return vctx->cb(&entry, vctx->ud);
 }
@@ -617,7 +652,7 @@ int sacd_overlay_readdir(sacd_overlay_ctx_t *ctx, const char *path,
             return SACD_OVERLAY_ERROR_IO;
         }
 
-        vfs_readdir_cb_ctx_t vctx = { callback, userdata, 0 };
+        vfs_readdir_cb_ctx_t vctx = { callback, userdata, 0, mount->iso_path };
         int result = sacd_vfs_readdir(vfs, inner_path, _vfs_readdir_cb, &vctx);
         if (result < 0) {
             return SACD_OVERLAY_ERROR_IO;

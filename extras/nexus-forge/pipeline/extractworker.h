@@ -31,6 +31,7 @@ public:
     explicit ExtractWorker(QObject *parent = nullptr);
     ~ExtractWorker();
 
+    /** @brief Request cancellation, from any thread and also before run() */
     void cancel();
 
 signals:
@@ -46,6 +47,9 @@ public slots:
     void run(const QString &inputPath, const QString &outputPath);
 
 private:
+    /** @brief Extract the image; returns an error message, empty on success */
+    QString extract(const QString &inputPath, const QString &outputPath);
+
     std::atomic<bool> m_cancelled;
 };
 

@@ -125,11 +125,11 @@ bool DsdProbe::probe(const QString &path, int channelType)
     QVector<TrackInfo> tracks;
     tracks.reserve(track_count);
 
-    for (uint8_t i = 1; i <= track_count; ++i) {
+    for (int i = 1; i <= track_count; ++i) {
         dsdpipe_metadata_t track_meta;
         dsdpipe_metadata_init(&track_meta);
 
-        rc = dsdpipe_get_track_metadata(pipe, i, &track_meta);
+        rc = dsdpipe_get_track_metadata(pipe, static_cast<uint8_t>(i), &track_meta);
         if (rc != DSDPIPE_OK) {
             dsdpipe_metadata_free(&track_meta);
             dsdpipe_metadata_free(&album_meta);
@@ -138,7 +138,7 @@ bool DsdProbe::probe(const QString &path, int channelType)
         }
 
         TrackInfo info;
-        info.number = static_cast<int>(i);
+        info.number = i;
         info.title = track_meta.track_title
                          ? QString::fromUtf8(track_meta.track_title)
                          : QString();

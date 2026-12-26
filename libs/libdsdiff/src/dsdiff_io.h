@@ -64,7 +64,7 @@ typedef struct dsdiff_io_s dsdiff_io_t;
 /**
  * @brief Open file for writing
  *
- * @param io Pointer to I/O handle (will be allocated)
+ * @param io I/O handle to initialize (allocated by the caller)
  * @param filename File path
  * @return 0 on success, negative error code on failure
  */
@@ -73,7 +73,7 @@ int dsdiff_io_open_write(dsdiff_io_t *io, const char *filename);
 /**
  * @brief Open file for reading
  *
- * @param io Pointer to I/O handle (will be allocated)
+ * @param io I/O handle to initialize (allocated by the caller)
  * @param filename File path
  * @return 0 on success, negative error code on failure
  */
@@ -82,7 +82,7 @@ int dsdiff_io_open_read(dsdiff_io_t *io, const char *filename);
 /**
  * @brief Open file for modification (read/write metadata)
  *
- * @param io Pointer to I/O handle (will be allocated)
+ * @param io I/O handle to initialize (allocated by the caller)
  * @param filename File path
  * @return 0 on success, negative error code on failure
  */
@@ -159,13 +159,20 @@ int dsdiff_io_set_position(dsdiff_io_t *io, uint64_t position);
 int dsdiff_io_get_file_size(dsdiff_io_t *io, uint64_t *size);
 
 /**
- * @brief Pre-allocate extra space for file
+ * @brief Write buffered data to the file
  *
  * @param io I/O handle
- * @param extra_bytes Number of extra bytes to allocate
  * @return 0 on success, negative error code on failure
  */
-int dsdiff_io_preallocate(dsdiff_io_t *io, uint64_t extra_bytes);
+int dsdiff_io_flush(dsdiff_io_t *io);
+
+/**
+ * @brief End the file at the current position
+ *
+ * @param io I/O handle (open for writing or modification)
+ * @return 0 on success, negative error code on failure
+ */
+int dsdiff_io_truncate(dsdiff_io_t *io);
 
 /* =============================================================================
  * Chunk ID Operations
@@ -312,19 +319,19 @@ int dsdiff_io_write_pad_byte(dsdiff_io_t *io);
  * ===========================================================================*/
 
 /**
- * @brief Read Pascal string (length-prefixed string, 16-bit length)
+ * @brief Read Pascal string (8-bit length prefix, padded to even length)
  *
  * @param io I/O handle
- * @param length Pointer to receive string length
- * @param string Buffer to receive string
- * @param buffer_size Maximum buffer size
+ * @param length Pointer to receive the stored size: length byte, characters and pad byte
+ * @param string Buffer to receive the NUL-terminated string
+ * @param buffer_size Size of the buffer, including room for the NUL
  * @return 0 on success, negative error code on failure
  */
 int dsdiff_io_read_pstring(dsdiff_io_t *io, uint16_t *length,
                             char *string, size_t buffer_size);
 
 /**
- * @brief Write Pascal string (length-prefixed string, 16-bit length)
+ * @brief Write Pascal string (8-bit length prefix, padded to even length)
  *
  * @param io I/O handle
  * @param length String length

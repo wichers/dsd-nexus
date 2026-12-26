@@ -223,8 +223,7 @@ typedef struct {
  * @brief Opaque DSF file handle
  *
  * Internal structure is hidden from API users.
- * Create with dsf_create() or dsf_open().
- * Destroy with dsf_close().
+ * Allocate with dsf_alloc(), free with dsf_free().
  */
 typedef struct dsf_s dsf_t;
 
@@ -245,11 +244,10 @@ int DSF_API dsf_alloc(dsf_t **handle);
 /**
  * @brief Free DSF file handle
  *
- * Frees the memory allocated for a DSF file handle. The file should
- * already be closed with dsf_close() before calling this function.
+ * Closes the file if it is still open and frees the handle.
  *
- * @param handle File handle to free
- * @return 0 on success, negative error code on failure
+ * @param handle File handle to free; invalid afterwards, whatever the result
+ * @return 0 on success, otherwise the error of closing the file
  */
 int DSF_API dsf_free(dsf_t *handle);
 
@@ -292,6 +290,7 @@ int DSF_API dsf_open(dsf_t *handle,
  *
  * Opens an existing DSF file for reading and allows metadata modification.
  * Audio data cannot be modified, but ID3v2 metadata can be updated.
+ * The file only changes when dsf_finalize() is called.
  *
  * @param handle Pointer to file handle (must be allocated with dsf_alloc)
  * @param filename File path (UTF-8 encoded)
@@ -304,7 +303,8 @@ int DSF_API dsf_open_modify(dsf_t *handle,
  * @brief Finalize DSF file
  *
  * Finalizes the file by updating chunk sizes and writing metadata.
- * Must be called before closing when writing a new file.
+ * Must be called before closing a new or modified file. The metadata replaces
+ * everything behind the audio data. Can be called more than once.
  *
  * @param handle File handle
  * @return 0 on success, negative error code on failure
@@ -316,9 +316,10 @@ int DSF_API dsf_finalize(dsf_t *handle);
  *
  * Closes the file and frees internal resources. The handle remains valid
  * and can be reused with another dsf_open/dsf_create call, or freed with dsf_free().
+ * Does not finalize the file.
  *
- * @param handle File handle
- * @return 0 on success, negative error code on failure
+ * @param handle File handle; closed afterwards, whatever the result
+ * @return 0 on success, DSF_ERROR_WRITE if buffered data could not be written
  */
 int DSF_API dsf_close(dsf_t *handle);
 
@@ -455,8 +456,10 @@ int DSF_API dsf_get_duration(dsf_t *handle, double *duration);
  * @param handle File handle
  * @param buffer Buffer to receive byte-interleaved data
  * @param num_bytes Number of bytes to read
- * @param bytes_read Pointer to receive actual bytes read
- * @return 0 on success, negative error code on failure
+ * @param bytes_read Pointer to receive actual bytes read; fewer than requested
+ *                   when the audio data ends
+ * @return 0 on success, DSF_ERROR_END_OF_DATA if there is nothing left to read,
+ *         other negative error code on failure
  */
 int DSF_API dsf_read_audio_data(dsf_t *handle,
                         uint8_t *buffer,
@@ -472,7 +475,8 @@ int DSF_API dsf_read_audio_data(dsf_t *handle,
  *
  * Data is buffered until complete 4096-byte blocks can be written.
  * Call dsf_flush_audio_data() or dsf_finalize() to write any remaining
- * partial blocks with zero padding.
+ * partial blocks with zero padding. No audio can follow the padding.
+ * After a failed write, further writes and dsf_finalize() return the same error.
  *
  * @param handle File handle
  * @param buffer Buffer containing DSDIFF byte-interleaved data
@@ -511,7 +515,8 @@ int DSF_API dsf_seek_to_audio_start(dsf_t *handle);
 /**
  * @brief Seek within audio data
  *
- * Seeks to a specific position within the audio data.
+ * Positions are offsets in the byte-interleaved data that dsf_read_audio_data()
+ * returns. A target outside the audio data is moved to its start or end.
  *
  * @param handle File handle
  * @param byte_offset Offset in bytes from origin
@@ -526,7 +531,7 @@ int DSF_API dsf_seek_audio_data(dsf_t *handle,
  * @brief Get current position in audio data
  *
  * @param handle File handle
- * @param position Pointer to receive current position (bytes from start of audio data)
+ * @param position Pointer to receive current position, as used by dsf_seek_audio_data()
  * @return 0 on success, negative error code on failure
  */
 int DSF_API dsf_get_audio_position(dsf_t *handle, uint64_t *position);
@@ -556,7 +561,7 @@ int DSF_API dsf_get_metadata_size(dsf_t *handle, uint64_t *metadata_size);
 /**
  * @brief Read metadata
  *
- * Reads the ID3v2 metadata chunk. The caller must free the buffer.
+ * Returns a copy of the ID3v2 metadata. The caller must free it with sa_free().
  *
  * @param handle File handle
  * @param buffer Pointer to receive allocated buffer
@@ -568,8 +573,8 @@ int DSF_API dsf_read_metadata(dsf_t *handle, uint8_t **buffer, uint64_t *size);
 /**
  * @brief Write metadata
  *
- * Writes ID3v2 metadata to the file. Can only be called when creating
- * a new file or modifying an existing file.
+ * Sets the ID3v2 metadata that dsf_finalize() writes. Can only be called when
+ * creating a new file or modifying an existing file.
  *
  * @param handle File handle
  * @param buffer Metadata buffer
@@ -585,7 +590,8 @@ int DSF_API dsf_write_metadata(dsf_t *handle, const uint8_t *buffer, uint64_t si
 /**
  * @brief Validate DSF file
  *
- * Validates the file structure and format parameters.
+ * Validates the file structure and format parameters. The file must be open for
+ * reading or modification.
  *
  * @param handle File handle
  * @return 0 if valid, negative error code if invalid
@@ -616,8 +622,10 @@ DSF_API const char *dsf_error_string(int error_code);
  * so each byte is bit-reversed during conversion.
  *
  * @param dsdiff_data Source DSDIFF data (byte-interleaved, MSB-first)
- * @param dsf_data Destination DSF data buffer (block-interleaved, LSB-first)
- * @param dsdiff_size Size of source data in bytes (must be multiple of channel_count)
+ * @param dsf_data Destination DSF data buffer (block-interleaved, LSB-first), with room for
+ *                 dsdiff_size rounded up to a multiple of
+ *                 DSF_BLOCK_SIZE_PER_CHANNEL * channel_count; must not overlap the source
+ * @param dsdiff_size Size of source data in bytes (must be a multiple of channel_count)
  * @param channel_count Number of audio channels
  * @param dsf_size Pointer to receive actual DSF output size (padded to block boundary)
  * @return 0 on success, negative error code on failure
@@ -638,8 +646,13 @@ int DSF_API dsf_convert_dsd_to_block_interleaved(const uint8_t *dsdiff_data,
  * so each byte is bit-reversed during conversion.
  *
  * @param dsf_data Source DSF data (block-interleaved, LSB-first)
- * @param dsdiff_data Destination DSDIFF data buffer (byte-interleaved, MSB-first)
- * @param dsf_size Size of source data in bytes (should be multiple of block_size * channel_count)
+ * The padding of the last block is converted like audio; the sample count of the file tells
+ * where the audio ends.
+ *
+ * @param dsdiff_data Destination DSDIFF data buffer (byte-interleaved, MSB-first), dsf_size
+ *                    bytes; must not overlap the source
+ * @param dsf_size Size of source data in bytes (must be a multiple of
+ *                 DSF_BLOCK_SIZE_PER_CHANNEL * channel_count)
  * @param channel_count Number of audio channels
  * @param dsdiff_size Pointer to receive actual DSDIFF output size
  * @return 0 on success, negative error code on failure
@@ -649,6 +662,10 @@ int DSF_API dsf_convert_dsd_to_byte_interleaved(const uint8_t *dsf_data,
                           size_t dsf_size,
                           uint32_t channel_count,
                           size_t *dsdiff_size);
+
+/* =============================================================================
+ * Inline Helpers
+ * ===========================================================================*/
 
 /**
  * @brief Convert sample rate to string representation

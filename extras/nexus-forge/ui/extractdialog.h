@@ -41,6 +41,10 @@ public:
     explicit ExtractDialog(QWidget *parent = nullptr);
     ~ExtractDialog();
 
+public slots:
+    /** @brief Close the dialog; a running extraction is cancelled first */
+    void reject() override;
+
 private slots:
     void slotBrowseOutput();
     void slotStartExtract();
@@ -75,17 +79,20 @@ private:
     QPushButton *m_btnPair;
 #endif
 
-    // Worker
+    // Worker; at most one thread runs at a time
     QThread *m_thread;
     ExtractWorker *m_worker;
+    bool m_closeRequested;
 #ifndef SACD_NO_PS3DRIVE
-    QThread *m_driveThread;
     Ps3DriveWorker *m_driveWorker;
 #endif
 
+    void startWorkerThread(QObject *worker);
+    void endWorkerThread();
     void setupUi();
     void setExtracting(bool running);
 #ifndef SACD_NO_PS3DRIVE
+    void startDriveWorker(const QString &status);
     void setDriveOperationRunning(bool running);
     void updateDriveButtons();
 #endif
