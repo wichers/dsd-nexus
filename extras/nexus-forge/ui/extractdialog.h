@@ -13,90 +13,111 @@
 
 #include <QDialog>
 
+#include "pipeline/extractworker.h"
+#include "pipeline/progressstats.h"
+
 QT_BEGIN_NAMESPACE
-class QLineEdit;
+class QComboBox;
+class QGroupBox;
 class QLabel;
+class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QThread;
 QT_END_NAMESPACE
 
-class ExtractWorker;
+class DiscInfoWidget;
 #ifndef SACD_NO_PS3DRIVE
 class Ps3DriveWorker;
 #endif
 
 /**
- * @brief Dialog for extracting SACD disc images.
+ * @brief Copies a disc to an ISO file, from a drive, a network player or an image
  *
- * Input can be an ISO file path, device path, or network address.
- * The input type is auto-detected by sacd_input_open().
- *
- * Output is a raw ISO image file.
+ * Meant to stay open next to the main window. Runs one operation at a time.
  */
 class ExtractDialog : public QDialog
 {
     Q_OBJECT
 public:
     explicit ExtractDialog(QWidget *parent = nullptr);
+    /** @brief Cancels a running operation and waits for its end */
     ~ExtractDialog();
 
+    bool isCopying() const { return m_state == Copying; }
+
+signals:
+    /** @brief A copy ended without being cancelled */
+    void copyFinished(bool succeeded);
+    void addToQueueRequested(const QString &path);
+
 public slots:
-    /** @brief Close the dialog; a running extraction is cancelled first */
+    /** @brief Close the window; asks first during a copy */
     void reject() override;
 
 private slots:
-    void slotBrowseOutput();
-    void slotStartExtract();
-    void slotCancelExtract();
-    void slotProgressUpdated(uint32_t currentSector, uint32_t totalSectors,
-                             double speedMBs);
-    void slotFinished(int resultCode, const QString &errorMessage);
+    void browseSource();
+    void browseOutput();
+    void readDisc();
+    void startCopy();
+    void cancel();
+    void showDisc(const DiscInfo &disc);
+    void showProgress(quint64 bytesDone, quint64 bytesTotal, qint64 elapsedMs);
+    void operationFinished(ExtractWorker::Result result, const QString &errorMessage);
+    void sourceChanged();
 #ifndef SACD_NO_PS3DRIVE
-    void slotAuthenticateDrive();
-    void slotPairDrive();
-    void slotDriveOperationFinished(int resultCode, const QString &message);
+    void authenticateDrive();
+    void pairDrive();
+    void driveOperationFinished(int resultCode, const QString &message);
 #endif
 
 private:
-    // Input
-    QLineEdit *m_editDevicePath;
+    enum State { Idle, Reading, Copying, UsingDrive };
 
-    // Output
-    QLineEdit *m_editOutputPath;
-
-    // Progress
+    QComboBox *m_cboSource;
+    QPushButton *m_btnBrowseSource;
+    QPushButton *m_btnConnect;
+    QGroupBox *m_grpDisc;
+    DiscInfoWidget *m_disc;
+    QLineEdit *m_editOutput;
+    QPushButton *m_btnBrowseOutput;
     QProgressBar *m_progressBar;
     QLabel *m_lblStatus;
-    QLabel *m_lblSpeed;
-
-    // Buttons
+    QPushButton *m_btnOpenFolder;
+    QPushButton *m_btnAddToQueue;
     QPushButton *m_btnStart;
     QPushButton *m_btnCancel;
-    QPushButton *m_btnClose;
 #ifndef SACD_NO_PS3DRIVE
     QPushButton *m_btnAuthenticate;
     QPushButton *m_btnPair;
-#endif
-
-    // Worker; at most one thread runs at a time
-    QThread *m_thread;
-    ExtractWorker *m_worker;
-    bool m_closeRequested;
-#ifndef SACD_NO_PS3DRIVE
     Ps3DriveWorker *m_driveWorker;
 #endif
 
+    State m_state;
+    QThread *m_thread;              ///< At most one runs at a time
+    ExtractWorker *m_worker;
+    bool m_copyAfterReading;        ///< The copy waits for the suggested file name
+    QString m_suggestedOutput;
+    QString m_overwriteConfirmed;   ///< File that the user agreed to replace
+    QString m_copiedFile;           ///< Result of the last copy
+    QString m_copySummary;
+    RateMeter m_rate;
+
+    QWidget *createSource();
+    QWidget *createOutput();
+    QLayout *createButtons();
+    QString source() const;
+    QString output() const;
+    bool mayOverwrite(const QString &path);
+    void rememberSource();
+    void setState(State state);
+    void updateButtons();
+    void startWorker(State state);
     void startWorkerThread(QObject *worker);
     void endWorkerThread();
-    void setupUi();
-    void setExtracting(bool running);
 #ifndef SACD_NO_PS3DRIVE
-    void startDriveWorker(const QString &status);
-    void setDriveOperationRunning(bool running);
-    void updateDriveButtons();
+    void startDriveWorker(const char *operation, const QString &status);
 #endif
-    QString inputPath() const;
 };
 
 #endif // EXTRACTDIALOG_H

@@ -32,6 +32,7 @@
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
+#include <libsautil/time.h>
 
 /*============================================================================
  * Error String Table
@@ -745,6 +746,21 @@ int dsdpipe_set_pcm_quality(dsdpipe_t *pipe, dsdpipe_pcm_quality_t quality)
     return DSDPIPE_OK;
 }
 
+int dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (sample_rate < 0) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_INVALID_ARG,
+                          "Invalid sample rate %d", sample_rate);
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    pipe->pcm_sample_rate = sample_rate;
+    return DSDPIPE_OK;
+}
+
 int dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64)
 {
     if (!pipe) {
@@ -798,6 +814,59 @@ static int dsdpipe_report_progress(dsdpipe_t *pipe)
     }
 
     return pipe->progress_callback(&pipe->progress, pipe->progress_userdata);
+}
+
+static dsdpipe_activity_t *dsdpipe_add_activity(dsdpipe_t *pipe, dsdpipe_activity_type_t type)
+{
+    dsdpipe_activity_t *activity = &pipe->activities[pipe->progress.activity_count++];
+    activity->type = type;
+    return activity;
+}
+
+/**
+ * @brief Start the progress of a run, after its transforms and sinks were set up
+ */
+static void dsdpipe_init_progress(dsdpipe_t *pipe)
+{
+    dsdpipe_progress_t *progress = &pipe->progress;
+
+    memset(progress, 0, sizeof(*progress));
+    progress->track_total = (uint8_t)pipe->tracks.count;
+    progress->frame_rate = pipe->source.format.frame_rate;
+    pipe->earlier_frames = 0;
+
+    for (size_t i = 0; i < pipe->tracks.count; i++) {
+        uint64_t frames = 0;
+        pipe->source.ops->get_track_frames(pipe->source.ctx, pipe->tracks.tracks[i], &frames);
+        progress->all_frames_total += frames;
+    }
+
+    memset(pipe->activities, 0, sizeof(pipe->activities));
+    progress->activities = pipe->activities;
+    pipe->source_activity = dsdpipe_add_activity(pipe, DSDPIPE_ACTIVITY_SOURCE);
+    pipe->dst_activity = pipe->dst_decoder
+                         ? dsdpipe_add_activity(pipe, DSDPIPE_ACTIVITY_DST_DECODE) : NULL;
+    pipe->pcm_activity = pipe->dsd2pcm
+                         ? dsdpipe_add_activity(pipe, DSDPIPE_ACTIVITY_PCM_CONVERT) : NULL;
+    for (int i = 0; i < pipe->sink_count; i++) {
+        dsdpipe_sink_t *sink = pipe->sinks[i];
+        sink->activity = NULL;
+        if (sink->stage != DSDPIPE_STAGE_NONE) {
+            sink->activity = dsdpipe_add_activity(pipe, DSDPIPE_ACTIVITY_SINK);
+            sink->activity->sink_type = sink->type;
+        }
+    }
+}
+
+/**
+ * @brief Add the time since start_us to an activity
+ */
+static void dsdpipe_end_activity(dsdpipe_activity_t *activity, int64_t start_us, size_t frames)
+{
+    if (activity) {
+        activity->busy_us += (uint64_t)(sa_gettime_relative() - start_us);
+        activity->frames += frames;
+    }
 }
 
 /*============================================================================
@@ -922,7 +991,7 @@ static int dsdpipe_setup_run(dsdpipe_t *pipe)
     const bool source_is_dst = (source->type == DSDPIPE_FORMAT_DST);
     bool need_dsd = false;
     bool need_pcm = false;
-    int pcm_rate = 0;
+    int pcm_rate = pipe->pcm_sample_rate;
     int result = DSDPIPE_OK;
 
     for (int i = 0; i < pipe->sink_count; i++) {
@@ -1075,6 +1144,7 @@ static int dsdpipe_write_to_sinks(dsdpipe_t *pipe, dsdpipe_stage_t stage,
             continue;
         }
 
+        const int64_t start = sa_gettime_relative();
         for (size_t j = 0; j < count; j++) {
             if (frames[j]->size == 0) {
                 continue;
@@ -1085,6 +1155,7 @@ static int dsdpipe_write_to_sinks(dsdpipe_t *pipe, dsdpipe_stage_t stage,
                 return DSDPIPE_ERROR_WRITE;
             }
         }
+        dsdpipe_end_activity(sink->activity, start, count);
     }
 
     return DSDPIPE_OK;
@@ -1125,8 +1196,10 @@ static int dsdpipe_transform_frames(dsdpipe_t *pipe, dsdpipe_transform_t *transf
 static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
                                 dsdpipe_buffer_t **decoded, size_t count)
 {
+    const int64_t start = sa_gettime_relative();
     int result = dsdpipe_transform_frames(pipe, pipe->dst_decoder, pipe->dsd_pool,
                                           source, decoded, count);
+    dsdpipe_end_activity(pipe->dst_activity, start, count);
     if (result != DSDPIPE_OK) {
         return result;
     }
@@ -1168,8 +1241,10 @@ static int dsdpipe_process_step(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
     }
     if (result == DSDPIPE_OK && pipe->dsd2pcm) {
         dsdpipe_buffer_t *pcm[DSDPIPE_STEP_SIZE] = {NULL};
+        const int64_t start = sa_gettime_relative();
         result = dsdpipe_transform_frames(pipe, pipe->dsd2pcm, pipe->pcm_pool,
                                           dsd, pcm, count);
+        dsdpipe_end_activity(pipe->pcm_activity, start, count);
         if (result == DSDPIPE_OK) {
             result = dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, pcm, count);
         }
@@ -1178,6 +1253,7 @@ static int dsdpipe_process_step(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
 
     if (result == DSDPIPE_OK) {
         for (size_t i = 0; i < count; i++) {
+            pipe->progress.bytes_read += source[i]->size;
             pipe->progress.bytes_written += dsd[i]->size;
         }
     }
@@ -1223,9 +1299,14 @@ static bool dsdpipe_advance_progress(dsdpipe_t *pipe, size_t frames)
             progress->track_percent = 100.0f;
         }
     }
-    progress->total_percent =
-        ((float)pipe->tracks.current_idx * 100.0f + progress->track_percent) /
-        (float)pipe->tracks.count;
+    if (progress->all_frames_total > 0) {
+        /* A track with more frames than announced does not run into the next one */
+        const uint64_t track_frames = (progress->frames_done < progress->frames_total)
+                                      ? progress->frames_done : progress->frames_total;
+        progress->all_frames_done = pipe->earlier_frames + track_frames;
+        progress->total_percent = (float)((double)progress->all_frames_done /
+                                          (double)progress->all_frames_total * 100.0);
+    }
 
     return dsdpipe_report_progress(pipe) == 0;
 }
@@ -1295,7 +1376,9 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
 
     int result = DSDPIPE_OK;
     while (result == DSDPIPE_OK && !atomic_load(&pipe->cancelled)) {
+        const int64_t start = sa_gettime_relative();
         size_t count = dsdpipe_frame_queue_pop_batch(queue, frames, batch_size);
+        dsdpipe_end_activity(pipe->source_activity, start, count);
 
         if (count == 0) {
             result = dsdpipe_reader_thread_get_error(reader);
@@ -1364,7 +1447,9 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, uint8_t track_number)
 
     for (int i = 0; i < started; i++) {
         dsdpipe_sink_t *sink = pipe->sinks[i];
+        const int64_t start = sa_gettime_relative();
         int sink_result = sink->ops->track_end(sink->ctx, track_number);
+        dsdpipe_end_activity(sink->activity, start, 0);
         if (sink_result != DSDPIPE_OK && result == DSDPIPE_OK) {
             result = sink_result;
             dsdpipe_set_error(pipe, result, "Failed to finish track %u on sink: %s",
@@ -1372,6 +1457,7 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, uint8_t track_number)
         }
     }
 
+    pipe->earlier_frames += pipe->progress.frames_total;
     pipe->progress.track_title = NULL;
     dsdpipe_metadata_free(&track_meta);
     return result;
@@ -1392,8 +1478,7 @@ static int dsdpipe_run_tracks(dsdpipe_t *pipe, const dsdpipe_metadata_t *album_m
         return result;
     }
 
-    memset(&pipe->progress, 0, sizeof(pipe->progress));
-    pipe->progress.track_total = (uint8_t)pipe->tracks.count;
+    dsdpipe_init_progress(pipe);
 
     for (size_t i = 0; i < pipe->tracks.count && result == DSDPIPE_OK; i++) {
         pipe->tracks.current_idx = i;

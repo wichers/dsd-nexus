@@ -2,21 +2,18 @@
 <ui version="4.0">
  <class>MainWindow</class>
  <widget class="QMainWindow" name="MainWindow">
-  <property name="windowModality">
-   <enum>Qt::ApplicationModal</enum>
-  </property>
   <property name="geometry">
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>450</width>
-    <height>250</height>
+    <width>1080</width>
+    <height>700</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>450</width>
-    <height>250</height>
+    <width>600</width>
+    <height>360</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -91,9 +88,7 @@
     <addaction name="separator"/>
     <addaction name="actionOpenOutputFolder"/>
     <addaction name="actionSetParameters"/>
-    <addaction name="actionChangeOutputFilename"/>
     <addaction name="actionChangeOutputDirectory"/>
-    <addaction name="actionShowErrorMessage"/>
     <addaction name="separator"/>
     <addaction name="actionOpenSettingFolder"/>
    </widget>
@@ -104,7 +99,13 @@
     <addaction name="actionStartConversion"/>
     <addaction name="actionStopConversion"/>
     <addaction name="actionRetry"/>
-    <addaction name="actionRetryAll"/>
+    <addaction name="actionRetryFailed"/>
+   </widget>
+   <widget class="QMenu" name="menuView">
+    <property name="title">
+     <string>&amp;View</string>
+    </property>
+    <addaction name="actionShowDetails"/>
    </widget>
    <widget class="QMenu" name="menuAbout">
     <property name="title">
@@ -116,6 +117,7 @@
    <addaction name="menuFile"/>
    <addaction name="menuEdit"/>
    <addaction name="menuConvert"/>
+   <addaction name="menuView"/>
    <addaction name="menuAbout"/>
   </widget>
   <widget class="QStatusBar" name="statusBar"/>
@@ -304,19 +306,19 @@
     <string>Retry</string>
    </property>
    <property name="statusTip">
-    <string>Retry selected tasks.</string>
+    <string>Convert the selected tasks again.</string>
    </property>
   </action>
-  <action name="actionRetryAll">
+  <action name="actionRetryFailed">
    <property name="icon">
     <iconset resource="../images.qrc">
      <normaloff>:/actions/icons/retry_all.svg</normaloff>:/actions/icons/retry_all.svg</iconset>
    </property>
    <property name="text">
-    <string>Retry &amp;All</string>
+    <string>Retry &amp;Failed</string>
    </property>
    <property name="statusTip">
-    <string>Retry all tasks.</string>
+    <string>Convert the failed tasks again.</string>
    </property>
    <property name="shortcut">
     <string/>
@@ -346,18 +348,6 @@
     <string>About This Program</string>
    </property>
   </action>
-  <action name="actionChangeOutputFilename">
-   <property name="icon">
-    <iconset resource="../images.qrc">
-     <normaloff>:/actions/icons/edit_file_name.svg</normaloff>:/actions/icons/edit_file_name.svg</iconset>
-   </property>
-   <property name="text">
-    <string>Change Output &amp;Filename</string>
-   </property>
-   <property name="statusTip">
-    <string>Change the output filename of the selected item.</string>
-   </property>
-  </action>
   <action name="actionChangeOutputDirectory">
    <property name="icon">
     <iconset resource="../images.qrc">
@@ -370,15 +360,6 @@
     <string>Change the output directory of the selected items.</string>
    </property>
   </action>
-  <action name="actionShowErrorMessage">
-   <property name="icon">
-    <iconset resource="../images.qrc">
-     <normaloff>:/actions/icons/error.svg</normaloff>:/actions/icons/error.svg</iconset>
-   </property>
-   <property name="text">
-    <string>Show Error &amp;Message</string>
-   </property>
-  </action>
   <action name="actionOpenSettingFolder">
    <property name="icon">
     <iconset resource="../images.qrc">
@@ -388,16 +369,34 @@
     <string>Open Setting Folder</string>
    </property>
   </action>
+  <action name="actionShowDetails">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="icon">
+    <iconset resource="../images.qrc">
+     <normaloff>:/actions/icons/info.svg</normaloff>:/actions/icons/info.svg</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Details Panel</string>
+   </property>
+   <property name="statusTip">
+    <string>Show details of the selected or running task below the list.</string>
+   </property>
+   <property name="shortcut">
+    <string>F4</string>
+   </property>
+  </action>
   <action name="actionExtractSacd">
    <property name="icon">
     <iconset resource="../images.qrc">
-     <normaloff>:/actions/icons/add.svg</normaloff>:/actions/icons/add.svg</iconset>
+     <normaloff>:/actions/icons/disc.svg</normaloff>:/actions/icons/disc.svg</iconset>
    </property>
    <property name="text">
     <string>Extract &amp;SACD...</string>
    </property>
    <property name="statusTip">
-    <string>Extract SACD disc image from PS3 drive or network.</string>
+    <string>Copy a disc from a PS3 drive or network player to an ISO file.</string>
    </property>
   </action>
  </widget>

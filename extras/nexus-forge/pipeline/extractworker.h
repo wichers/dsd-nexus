@@ -15,6 +15,8 @@
 #include <QString>
 #include <atomic>
 
+#include "discinfo.h"
+
 /**
  * @brief Worker object that performs raw SACD extraction on a background thread.
  *
@@ -23,11 +25,16 @@
  *
  * Reads raw sectors from a PS3 drive (device path) or PS3 network server
  * (host:port) and writes them to an ISO file.
+ *
+ * Each call has a connection of its own that is closed before finished(),
+ * because the PS3 server cannot handle two.
  */
 class ExtractWorker : public QObject
 {
     Q_OBJECT
 public:
+    enum Result { Succeeded, Failed, Cancelled };
+
     explicit ExtractWorker(QObject *parent = nullptr);
     ~ExtractWorker();
 
@@ -35,18 +42,26 @@ public:
     void cancel();
 
 signals:
-    /** @brief Emitted periodically during extraction */
-    void progressUpdated(uint32_t currentSector, uint32_t totalSectors,
-                         double speedMBs);
+    /** @brief The disc was opened; nothing was copied yet */
+    void discRead(const DiscInfo &disc);
 
-    /** @brief Emitted when extraction completes or fails */
-    void finished(int resultCode, const QString &errorMessage);
+    /** @brief Sent a few times per second during a copy */
+    void progressUpdated(quint64 bytesDone, quint64 bytesTotal, qint64 elapsedMs);
+
+    /** @brief The end of either call */
+    void finished(ExtractWorker::Result result, const QString &errorMessage);
 
 public slots:
-    /** @brief Start extraction (call via QMetaObject::invokeMethod) */
+    /** @brief Only read what is on the disc */
+    void readDisc(const QString &inputPath);
+
+    /** @brief Copy the disc to an ISO file */
     void run(const QString &inputPath, const QString &outputPath);
 
 private:
+    /** @brief Do the work of one of the slots and report its end */
+    template<typename Function> void guarded(Function work);
+
     /** @brief Extract the image; returns an error message, empty on success */
     QString extract(const QString &inputPath, const QString &outputPath);
 

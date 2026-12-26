@@ -66,7 +66,7 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 | Print, XML, CUE, ID3 | metadata only | none |
 
 - The DST decoder supports 2822400 Hz only
-- There is one PCM converter. Its rate is the `sample_rate` of the WAV sinks, or 1/32 of the DSD rate if that is 0. WAV sinks that ask for different rates make the run fail with `DSDPIPE_ERROR_INVALID_ARG`
+- There is one PCM converter. Its rate is set with `dsdpipe_set_pcm_sample_rate()` or by the `sample_rate` of the WAV sinks, and is 1/32 of the DSD rate if both are 0. Asking for different rates makes the run fail with `DSDPIPE_ERROR_INVALID_ARG`
 - The converter supports DSD rates of the 44.1 kHz family. Others fail with `DSDPIPE_ERROR_UNSUPPORTED`, see `dsdpcm_init()` for the exact limits
 - Converter state carries over from one track to the next, so tracks that follow each other play without a gap
 
@@ -116,6 +116,21 @@ dsdpipe_run():
 A batch is `DSDPIPE_STEP_SIZE` frames, or with a DST decoder `DST_FRAMES_PER_THREAD` frames for each of its threads, so that they decode in groups. Up to three batches are in memory at a time: queued, being decoded, and decoded.
 
 A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning tells how many frames of a track this concerns. A track without any readable frame fails the run.
+
+## Progress
+
+The progress callback runs on the calling thread after every step. `dsdpipe_progress_t` is only valid during the call.
+
+| Information | Fields |
+|---|---|
+| Position | `track_*`, `frames_*` for the current track, `all_frames_*` and `total_percent` for all selected tracks, weighted by playing time |
+| Speed | `all_frames_done / frame_rate` seconds of audio were processed; `bytes_read` is their size in the source |
+| Where the time goes | `activities`: waiting for the source, DST decoding, PCM conversion, and one entry for each audio sink |
+
+- The activities run one after another on the calling thread, so their `busy_us` add up to nearly the whole run time. Reading overlaps with them; `DSDPIPE_ACTIVITY_SOURCE` only counts the time spent waiting for it
+- Encoding is part of its sink: the entry of a FLAC sink is FLAC encoding and writing
+- A DST batch is decoded before its first step is reported, so the frames of `DSDPIPE_ACTIVITY_DST_DECODE` are ahead of `all_frames_done`
+- Sinks that only take metadata have no entry
 
 ## Buffer Management
 
@@ -168,6 +183,10 @@ int dsdpipe_add_sink_flac(pipe, path, bit_depth, compression);
 int dsdpipe_add_sink_print(pipe, path);              // NULL = stdout
 int dsdpipe_add_sink_xml(pipe, path);
 int dsdpipe_add_sink_cue(pipe, path, audio_filename);
+
+// PCM conversion
+int dsdpipe_set_pcm_quality(pipe, quality);
+int dsdpipe_set_pcm_sample_rate(pipe, sample_rate);   // 0 = automatic
 
 // Execution
 int dsdpipe_set_progress_callback(pipe, callback, userdata);

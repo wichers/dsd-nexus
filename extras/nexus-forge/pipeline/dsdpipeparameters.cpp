@@ -9,7 +9,6 @@
  */
 
 #include "dsdpipeparameters.h"
-#include <QStringList>
 
 DsdPipeParameters::DsdPipeParameters()
     : sourceType(0)          // auto-detect
@@ -24,7 +23,6 @@ DsdPipeParameters::DsdPipeParameters()
     , writeId3(true)
     , trackFormat(2)         // DSDPIPE_TRACK_NUM_ARTIST_TITLE
     , albumFormat(1)         // DSDPIPE_ALBUM_ARTIST_TITLE
-    , trackCount(0)
 {
 }
 
@@ -39,9 +37,68 @@ void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
     writeId3 = other.writeId3;
     trackFormat = other.trackFormat;
     albumFormat = other.albumFormat;
+    outputDir = other.outputDir;
 }
 
-QString DsdPipeParameters::buildFormatSummary() const
+bool DsdPipeParameters::isTrackSelected(int number) const
+{
+    return trackSpec == QLatin1String("all")
+           || trackSpec.split(QLatin1Char(',')).contains(QString::number(number));
+}
+
+int DsdPipeParameters::selectedTrackCount() const
+{
+    int count = 0;
+    if (const AreaInfo *converted = area()) {
+        for (const TrackInfo &track : converted->tracks)
+            count += isTrackSelected(track.number);
+    }
+    return count;
+}
+
+double DsdPipeParameters::selectedSeconds() const
+{
+    double seconds = 0.0;
+    if (const AreaInfo *converted = area()) {
+        for (const TrackInfo &track : converted->tracks) {
+            if (isTrackSelected(track.number))
+                seconds += track.seconds;
+        }
+    }
+    return seconds;
+}
+
+DsdPipeParameters::OutputSize DsdPipeParameters::outputSize() const
+{
+    OutputSize size;
+    const AreaInfo *converted = area();
+    if (!converted)
+        return size;
+
+    const double samples = selectedSeconds() * converted->channels;
+    const double dsd = samples * converted->sampleRate / 8.0;
+    /* The rate that libdsdpipe chooses without one */
+    const double pcmRate = pcmSampleRate > 0 ? pcmSampleRate : converted->sampleRate / 32.0;
+    const double dst = converted->compression > 0.0 ? dsd / converted->compression : dsd;
+    double bytes = 0.0;
+
+    if (outputFormats & DSD_FORMAT_DSF)
+        bytes += dsd;
+    for (const uint32_t format : {DSD_FORMAT_DSDIFF, DSD_FORMAT_EDIT_MASTER}) {
+        if (outputFormats & format)
+            bytes += (writeDst && converted->dst) ? dst : dsd;
+    }
+    if (outputFormats & DSD_FORMAT_WAV)
+        bytes += samples * pcmRate * pcmBitDepth / 8.0;
+    if (outputFormats & DSD_FORMAT_FLAC) {
+        bytes += samples * pcmRate * flacBitDepth() / 8.0;
+        size.upperBound = true;
+    }
+    size.bytes = static_cast<quint64>(bytes);
+    return size;
+}
+
+QString DsdPipeParameters::formatSummary() const
 {
     QStringList parts;
 
@@ -54,7 +111,7 @@ QString DsdPipeParameters::buildFormatSummary() const
     if (outputFormats & DSD_FORMAT_WAV)
         parts << QStringLiteral("WAV %1-bit").arg(pcmBitDepth);
     if (outputFormats & DSD_FORMAT_FLAC)
-        parts << QStringLiteral("FLAC %1-bit").arg(pcmBitDepth);
+        parts << QStringLiteral("FLAC %1-bit").arg(flacBitDepth());
     if (outputFormats & DSD_FORMAT_XML)
         parts << QStringLiteral("XML");
     if (outputFormats & DSD_FORMAT_CUE)

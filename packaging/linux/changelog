@@ -1,3 +1,10 @@
+sacd-vfs (0.3.0-1) unstable; urgency=medium
+
+  * Build packages for arm64, and one package for several releases of Debian
+    and Ubuntu
+
+ -- Alexander Wichers <sander.wichers@gmail.com>  Sun, 27 Dec 2026 00:00:00 +0000
+
 sacd-vfs (0.2.0-1) unstable; urgency=medium
 
   * Report the time of the image for its tracks instead of the current time,

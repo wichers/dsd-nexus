@@ -13,49 +13,44 @@
 
 #include <QObject>
 
+#include "progressstats.h"
+
 class QThread;
 class DsdWorker;
 struct DsdPipeParameters;
 
 /**
- * @brief High-level DSD conversion controller
- *
- * Owns a worker thread that runs dsdpipe_run(). Provides start/stop/progress
- * interface for the ConvertList queue system.
+ * @brief Runs one conversion at a time on a worker thread
  */
 class DsdConverter : public QObject
 {
     Q_OBJECT
 public:
+    enum Result { Succeeded, Failed, Cancelled };
+
     explicit DsdConverter(QObject *parent = nullptr);
+    /** @brief Cancels a running conversion and waits for it */
     ~DsdConverter();
 
+    /** @return false if a conversion is still running */
     bool start(const DsdPipeParameters &param);
-    /** @brief Cancel and wait for the worker; finished() is not emitted */
-    void stop();
+
+    /** @brief Ask a running conversion to stop; finished() follows when it has */
+    void cancel();
     bool isRunning() const;
-    double progress() const;
-    QString errorMessage() const;
 
 signals:
-    void finished(int exitcode);
-    void progressRefreshed(int percentage);
-    void trackProgress(int trackNum, int trackTotal,
-                       float trackPct, float totalPct,
-                       const QString &title, const QString &sink);
+    void outputDirChosen(const QString &path);
+    void progressUpdated(const ConversionProgress &progress);
+    /** @param errorMessage Empty unless the conversion failed */
+    void finished(DsdConverter::Result result, const QString &errorMessage);
 
 private:
-    void onWorkerProgress(int trackNum, int trackTotal,
-                          float trackPct, float totalPct,
-                          const QString &title, const QString &sink);
-    void onWorkerFinished(int resultCode, const QString &errMsg);
+    void onWorkerFinished(int resultCode, const QString &errorMessage);
     void endWorkerThread();
 
     QThread *m_thread;
     DsdWorker *m_worker;
-    double m_progress;
-    QString m_errorMessage;
-    quint64 m_run;      ///< Identifies the current run; signals of others are stale
 };
 
 #endif // DSDCONVERTER_H

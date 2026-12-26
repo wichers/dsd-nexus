@@ -12,21 +12,23 @@
 #include "dsdworker.h"
 #include "dsdpipeparameters.h"
 
+#include <libdsdpipe/dsdpipe.h>
+
 #include <QThread>
-#include <QDebug>
 
 DsdConverter::DsdConverter(QObject *parent)
     : QObject(parent)
     , m_thread(nullptr)
     , m_worker(nullptr)
-    , m_progress(0.0)
-    , m_run(0)
 {
 }
 
 DsdConverter::~DsdConverter()
 {
-    stop();
+    if (m_thread) {
+        cancel();
+        endWorkerThread();
+    }
 }
 
 bool DsdConverter::start(const DsdPipeParameters &param)
@@ -34,48 +36,24 @@ bool DsdConverter::start(const DsdPipeParameters &param)
     if (m_thread)
         return false;
 
-    m_progress = 0.0;
-    m_errorMessage.clear();
-
-    /* Create worker and thread */
     m_thread = new QThread(this);
     m_worker = new DsdWorker(); /* no parent - will be moved to thread */
-
     m_worker->moveToThread(m_thread);
 
-    /* Queued signals still arrive after stop() has deleted their worker */
-    const quint64 run = ++m_run;
-    connect(m_worker, &DsdWorker::progressUpdated, this,
-            [this, run](int trackNum, int trackTotal, float trackPct, float totalPct,
-                        const QString &title, const QString &sink) {
-                if (run == m_run)
-                    onWorkerProgress(trackNum, trackTotal, trackPct, totalPct, title, sink);
-            }, Qt::QueuedConnection);
-    connect(m_worker, &DsdWorker::finished, this,
-            [this, run](int resultCode, const QString &errMsg) {
-                if (run == m_run)
-                    onWorkerFinished(resultCode, errMsg);
-            }, Qt::QueuedConnection);
+    connect(m_worker, &DsdWorker::outputDirChosen, this, &DsdConverter::outputDirChosen);
+    connect(m_worker, &DsdWorker::progressUpdated, this, &DsdConverter::progressUpdated);
+    connect(m_worker, &DsdWorker::finished, this, &DsdConverter::onWorkerFinished);
 
-    /* Start the thread */
     m_thread->start();
-
-    /* Invoke run() on the worker (in its thread) */
-    QMetaObject::invokeMethod(m_worker, "run",
-                              Qt::QueuedConnection,
+    QMetaObject::invokeMethod(m_worker, "run", Qt::QueuedConnection,
                               Q_ARG(DsdPipeParameters, param));
-
     return true;
 }
 
-void DsdConverter::stop()
+void DsdConverter::cancel()
 {
-    if (!m_thread)
-        return;
-
-    ++m_run;
-    m_worker->cancel();
-    endWorkerThread();
+    if (m_worker)
+        m_worker->cancel();
 }
 
 /* Waits without a limit: destroying a running thread ends the application */
@@ -95,29 +73,14 @@ bool DsdConverter::isRunning() const
     return m_thread != nullptr;
 }
 
-double DsdConverter::progress() const
+void DsdConverter::onWorkerFinished(int resultCode, const QString &errorMessage)
 {
-    return m_progress;
-}
-
-QString DsdConverter::errorMessage() const
-{
-    return m_errorMessage;
-}
-
-void DsdConverter::onWorkerProgress(int trackNum, int trackTotal,
-                                     float trackPct, float totalPct,
-                                     const QString &title, const QString &sink)
-{
-    m_progress = static_cast<double>(totalPct);
-    emit progressRefreshed(static_cast<int>(totalPct));
-    emit trackProgress(trackNum, trackTotal, trackPct, totalPct, title, sink);
-}
-
-void DsdConverter::onWorkerFinished(int resultCode, const QString &errMsg)
-{
-    m_errorMessage = errMsg;
     endWorkerThread();
 
-    emit finished(resultCode == 0 ? 0 : 1);
+    Result result = Failed;
+    if (resultCode == DSDPIPE_OK)
+        result = Succeeded;
+    else if (resultCode == DSDPIPE_ERROR_CANCELLED)
+        result = Cancelled;
+    emit finished(result, errorMessage);
 }

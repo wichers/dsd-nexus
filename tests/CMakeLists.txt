@@ -124,5 +124,9 @@ if(BUILD_PS3DRIVE AND NOT WIN32)
     target_link_libraries(test_network_input PRIVATE nanopb tinycsocket)
 endif()
 
+if(TARGET nexus-forge)
+    add_subdirectory(${CMAKE_SOURCE_DIR}/extras/nexus-forge/tests nexus-forge)
+endif()
+
 add_test_tool(test_dst_reader)
 add_test_tool(bench_overlay)
