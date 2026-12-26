@@ -37,6 +37,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <ctype.h>
 #include "sxmlc.h"
@@ -1976,6 +1977,23 @@ int _bgetc(DataSourceBuffer* ds)
 	return (int)(ds->buf[ds->cur_pos++]);
 }
 
+/* In proportion to the size, or long texts are copied over and over */
+static int grow_line(SXML_CHAR** line, int* sz_line)
+{
+	SXML_CHAR* pt;
+	int sz;
+
+	if (*sz_line > INT_MAX / 2 - (int)MEM_INCR_RLA)
+		return FALSE;
+	sz = *sz_line * 2 + (int)MEM_INCR_RLA;
+	pt = __realloc(*line, sz*sizeof(SXML_CHAR));
+	if (pt == NULL)
+		return FALSE;
+	*line = pt;
+	*sz_line = sz;
+	return TRUE;
+}
+
 /*
  * \brief Read a "line" from data source, eventually (re-)allocating a given buffer. A "line" is defined
  * as a portion starting with character `from` (usually `<`) ending at character `to` (usually `>`).
@@ -2005,7 +2023,7 @@ int _bgetc(DataSourceBuffer* ds)
 int read_line_alloc(void* in, DataSourceType in_type, SXML_CHAR** line, int* sz_line, int i0, SXML_CHAR from, SXML_CHAR to, int keep_fromto, SXML_CHAR interest, int* interest_count)
 {
 	int init_sz = 0;
-	SXML_CHAR ch, *pt;
+	SXML_CHAR ch;
 	int c;
 	int n, ret;
 	int (*mgetc)(void* ds) = (in_type == DATA_SOURCE_BUFFER ? (int(*)(void*))_bgetc : (int(*)(void*))sx_fgetc);
@@ -2054,14 +2072,8 @@ int read_line_alloc(void* in, DataSourceType in_type, SXML_CHAR** line, int* sz_
 	}
 	if (ch != from || keep_fromto) {
 		(*line)[n++] = ch;
-		if (n >= *sz_line) {
-			*sz_line += MEM_INCR_RLA;
-			pt = __realloc(*line, *sz_line*sizeof(SXML_CHAR));
-			if (pt == NULL) {
-				return 0;
-			} else
-				*line = pt;
-		}
+		if (n >= *sz_line && !grow_line(line, sz_line))
+			return 0;
 	}
 	(*line)[n] = NULC;
 	ret = 0;
@@ -2077,14 +2089,9 @@ int read_line_alloc(void* in, DataSourceType in_type, SXML_CHAR** line, int* sz_
 		(*line)[n] = ch;
 		if (ch != to || (keep_fromto && to != NULC && ch == to)) /* If we reached the 'to' character and we keep it, we still need to add the extra '\0' */
 			n++;
-		if (n >= *sz_line) { /* Too many characters for our line => realloc some more */
-			*sz_line += MEM_INCR_RLA;
-			pt = __realloc(*line, *sz_line*sizeof(SXML_CHAR));
-			if (pt == NULL) {
-				ret = 0;
-				break;
-			} else
-				*line = pt;
+		if (n >= *sz_line && !grow_line(line, sz_line)) { /* Too many characters for our line => realloc some more */
+			ret = 0;
+			break;
 		}
 		(*line)[n] = NULC; /* If we reached the 'to' character and we want to strip it, 'n' hasn't changed and 'line[n]' (which is 'to') will be replaced by '\0' */
 		if (ch == to) {
