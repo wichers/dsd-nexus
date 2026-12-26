@@ -157,8 +157,9 @@ typedef struct dsdpipe_source_ops_s {
      * @param ctx Source context
      * @param buffer Output buffer
      * @return DSDPIPE_OK on success, DSDPIPE_END_OF_TRACK after the last
-     *         frame, or error code. A frame is never empty and only the last
-     *         one of a track may be shorter than a full frame.
+     *         frame, or error code. Only the last frame of a track may be
+     *         shorter than a full frame. An empty frame is one that is missing
+     *         or damaged, and becomes silence.
      */
     int (*read_frame)(void *ctx, dsdpipe_buffer_t *buffer);
 

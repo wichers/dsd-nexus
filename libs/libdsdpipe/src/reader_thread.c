@@ -39,13 +39,16 @@ struct dsdpipe_reader_thread_s {
 };
 
 /**
- * @brief Make a DST frame of silence, stored uncompressed
+ * @brief Make a full frame of silence; a DST frame is stored uncompressed
  */
-static void fill_silent_dst_frame(dsdpipe_buffer_t *buffer)
+static void fill_silent_frame(dsdpipe_buffer_t *buffer)
 {
-    buffer->size = dsdpipe_dst_frame_capacity(&buffer->format);
-    buffer->data[0] = 0;
-    memset(buffer->data + 1, DSDPIPE_DSD_SILENCE, buffer->size - 1);
+    buffer->size = dsdpipe_dsd_frame_bytes(&buffer->format);
+    memset(buffer->data, DSDPIPE_DSD_SILENCE, buffer->size);
+    if (buffer->format.type == DSDPIPE_FORMAT_DST) {
+        buffer->data[buffer->size++] = DSDPIPE_DSD_SILENCE;
+        buffer->data[0] = 0;
+    }
 }
 
 static int read_track(dsdpipe_reader_thread_t *reader)
@@ -57,29 +60,26 @@ static int read_track(dsdpipe_reader_thread_t *reader)
         return result;
     }
 
-    for (unsigned long long frame_number = 0;
-         !atomic_load(&reader->cancelled) && !atomic_load(&pipe->cancelled);
-         frame_number++) {
+    unsigned long long frames = 0, unreadable = 0, first_unreadable = 0;
+    while (!atomic_load(&reader->cancelled) && !atomic_load(&pipe->cancelled)) {
         dsdpipe_buffer_t *buffer = dsdpipe_buffer_alloc(pipe->dsd_pool);
         if (!buffer) {
             return DSDPIPE_ERROR_OUT_OF_MEMORY;
         }
 
         result = pipe->source.ops->read_frame(pipe->source.ctx, buffer);
-        if (result == DSDPIPE_OK && buffer->size == 0) {
-            if (buffer->format.type == DSDPIPE_FORMAT_DST) {
-                sa_log(NULL, SA_LOG_WARNING,
-                       "Track %u: empty DST frame %llu replaced with silence\n",
-                       reader->track_number, frame_number);
-                fill_silent_dst_frame(buffer);
-            } else {
-                result = DSDPIPE_ERROR_READ;
-            }
-        }
         if (result != DSDPIPE_OK) {
             dsdpipe_buffer_unref(buffer);
-            return (result == DSDPIPE_END_OF_TRACK) ? DSDPIPE_OK : result;
+            break;
         }
+
+        if (buffer->size == 0) {
+            fill_silent_frame(buffer);
+            if (unreadable++ == 0) {
+                first_unreadable = frames;
+            }
+        }
+        frames++;
 
         if (dsdpipe_frame_queue_push(reader->output_queue, buffer) != 0) {
             dsdpipe_buffer_unref(buffer);
@@ -87,7 +87,16 @@ static int read_track(dsdpipe_reader_thread_t *reader)
         }
     }
 
-    return DSDPIPE_OK;
+    if (unreadable > 0) {
+        sa_log(NULL, SA_LOG_WARNING,
+               "Track %u: %llu of %llu frames cannot be read and are silent, the first is frame %llu\n",
+               reader->track_number, unreadable, frames, first_unreadable);
+        /* Not a damaged spot but a source that is gone */
+        if (result == DSDPIPE_END_OF_TRACK && unreadable == frames) {
+            return DSDPIPE_ERROR_READ;
+        }
+    }
+    return (result == DSDPIPE_END_OF_TRACK) ? DSDPIPE_OK : result;
 }
 
 static int reader_thread_func(void *arg)
