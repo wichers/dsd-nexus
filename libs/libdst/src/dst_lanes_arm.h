@@ -56,29 +56,46 @@ typedef uint8x16_t vec;
 #define HI8(a, b) (vzipq_u8(a, b).val[1])
 #endif
 
+typedef struct {
+    vec index_max;      /* largest result of table_index() */
+} constants_t;
+
+/** Whether an index into a table of this length is scaled by 8. */
+#define SCALED(length) ((length) <= 16)
+
+static void set_constants(constants_t *k, int length)
+{
+    k->index_max = SPLAT8(length * (SCALED(length) ? 8 : 1) - 1);
+}
+
 /*============================================================================
  * Prediction
  *============================================================================*/
 
 #define UNBIAS(bias) (-2 * (bias))
-#define DOUBLE_LO(sum, unbias) ADD16(FROM_U16(vshll_n_u8(vget_low_u8(sum), 1)), unbias)
-#define DOUBLE_HI(sum, unbias) ADD16(FROM_U16(vshll_n_u8(vget_high_u8(sum), 1)), unbias)
+#define DOUBLE_LO(k, sum, unbias) ADD16(FROM_U16(vshll_n_u8(vget_low_u8(sum), 1)), unbias)
+#define DOUBLE_HI(k, sum, unbias) ADD16(FROM_U16(vshll_n_u8(vget_high_u8(sum), 1)), unbias)
 
-static sa_always_inline vec table_index(vec p0, vec p1, int length, int scaled)
+static sa_always_inline vec table_index(const constants_t *k, vec p0, vec p1, int scaled)
 {
     if (scaled) {
         /* saturation is harmless: it lands beyond the last entry */
         const int8x16_t p = vcombine_s8(vqmovn_s16(S16(p0)), vqmovn_s16(S16(p1)));
 
-        return vminq_u8(vreinterpretq_u8_s8(vabsq_s8(p)), SPLAT8((length - 1) * 8 + 7));
+        return vminq_u8(vreinterpretq_u8_s8(vabsq_s8(p)), k->index_max);
     }
     return vminq_u8(vcombine_u8(vqshrn_n_u16(vreinterpretq_u16_s16(vabsq_s16(S16(p0))), 3),
                                 vqshrn_n_u16(vreinterpretq_u16_s16(vabsq_s16(S16(p1))), 3)),
-                    SPLAT8(length - 1));
+                    k->index_max);
 }
 
-static sa_always_inline vec index_bit(vec index, int bit, int scaled)
+#define LOOKUP_XOR_FORM 0
+#define LOOKUP8 BLEND8
+
+static sa_always_inline vec index_bit(const constants_t *k, vec index, int bit, int length, int scaled)
 {
+    (void)k;
+    (void)length;
     return vtstq_u8(index, SPLAT8(1 << (bit + (scaled ? 3 : 0))));
 }
 
@@ -86,16 +103,18 @@ static sa_always_inline vec index_bit(vec index, int bit, int scaled)
  * Arithmetic decoding
  *============================================================================*/
 
-static sa_always_inline vec interval(vec range, vec prob)
+static sa_always_inline vec interval(const constants_t *k, vec range, vec prob)
 {
+    (void)k;
     return MUL16(prob, OR(SHR16(range, 8), AND(SHR16(range, 7), SPLAT16(1))));
 }
 
 #define SHIFT_UP(x, count) FROM_U16(vshlq_u16(U16(x), S16(count)))
 #define SHIFT_IN SHIFT_UP       /* with the negative counts in `in` */
 
-static sa_always_inline void shift_counts(vec r0, vec r1, vec up[2], vec in[2])
+static sa_always_inline void shift_counts(const constants_t *k, vec r0, vec r1, vec up[2], vec in[2])
 {
+    (void)k;
     up[0] = SUB16(FROM_U16(vclzq_u16(U16(r0))), SPLAT16(4));
     up[1] = SUB16(FROM_U16(vclzq_u16(U16(r1))), SPLAT16(4));
     in[0] = SUB16(up[0], SPLAT16(16));
@@ -123,7 +142,13 @@ static sa_always_inline void split_words(const uint64_t w[LANES / 4], vec *high,
  * Data layout
  *============================================================================*/
 
+typedef vec part_t;
+#define PART_LOADU LOADU
+#define PART_ADD8 ADD8
+
 #define LOAD_PARTS(p, stride) LOADU(p)
+#define LOAD_ROW LOADU
+#define SKIP4(x, y) vextq_u8(x, y, 4)
 #define WIDEN_FIRST WIDEN_LO
 #define WIDEN_LAST WIDEN_HI
 

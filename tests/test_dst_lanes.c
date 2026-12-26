@@ -176,7 +176,7 @@ static void require_simd(void)
  * ordered by table length, so that the groups differ in their longest table. */
 static void test_mixed_groups(void **state)
 {
-    static const int prob_lengths[] = { 1, 2, 3, 4, 5, 7, 8, 11, 16, 23, 37, 64 };
+    static const int prob_lengths[] = { 1, 2, 3, 4, 5, 6, 7, 8, 11, 16, 23, 31, 37, 64 };
     enum { POOL = sizeof(prob_lengths) / sizeof(prob_lengths[0]) };
     encoded_t *pool = malloc(2 * POOL * sizeof(*pool));
     encoded_t *encoded = malloc(DST_LANES_MAX_WIDTH * sizeof(*encoded));
