@@ -40,37 +40,11 @@ extern "C" {
 #endif
 
 typedef enum {
-
-	SACD_MASTER_TOC_OK = 0,
-	/**< Operation completed successfully. */
-
-	SACD_MASTER_TOC_UNINITIALIZED,
-	/**< Master TOC context is uninitialized. Call sacd_master_toc_init() and
-	 * sacd_master_toc_read() before using other operations.
-	 */
-
+    SACD_MASTER_TOC_OK = 0,
     SACD_MASTER_TOC_IO_ERROR,
-	/**< An I/O error occurred while reading disc sectors. */
-
-	SACD_MASTER_TOC_MEMORY_ALLOCATION_ERROR,
-	/**< Memory allocation failed during initialization or parsing. */
-
-    SACD_MASTER_TOC_NO_DATA,
-    /**< Incomplete or missing TOC data on disc.
-     */
-
+    SACD_MASTER_TOC_MEMORY_ALLOCATION_ERROR,
     SACD_MASTER_TOC_INVALID_SIGNATURE,
-    /**< Invalid signature found in Master TOC structures.
-     */
-
-    SACD_MASTER_TOC_INVALID_AREA_POINTER,
-    /**< Inconsistent Area TOC pointer values.
-     */
-
     SACD_MASTER_TOC_INVALID_ARGUMENT
-    /**< An invalid argument was provided to a function.
-     */
-
 } master_toc_state_t;
 
 /**
@@ -108,7 +82,7 @@ typedef struct {
      * @brief Text strings organized by text channel and text type.
      * - First dimension: Text channel (0 to MAX_TEXT_CHANNEL_COUNT-1)
      * - Second dimension: Text type (title, artist, publisher, copyright, and phonetic variants)
-     * Each string is dynamically allocated and converted to UTF-8.
+     * Each string is allocated UTF-8, or NULL if the disc does not have it.
      */
     char* text[MAX_TEXT_CHANNEL_COUNT][MAX_TEXT_TYPE_COUNT];
 
@@ -135,11 +109,6 @@ typedef struct {
      * Each text channel can have a different language and character set.
      */
     uint32_t text_channel_count;
-
-    /**
-     * @brief Current text channel index (0-based).
-     */
-    uint32_t cur_text_channel;
 
     /**
      * @brief Language and character set information for each text channel.
@@ -222,96 +191,23 @@ typedef struct {
      * All fields are 0 if date is not available.
      */
     date_sacd_t date;
-
-    /**
-     * @brief URL pointing to a web page with disc information, null-terminated.
-     */
-    char web_link_info[MAX_DISC_WEB_LINK_INFO + 1];
-
-    /**
-     * @brief Indicates whether this context has been successfully initialized.
-     * - true: Context has been initialized and TOC has been read successfully
-     * - false: Context is uninitialized or has been closed
-     */
-    bool initialized;
 } master_toc_t;
 
 /* Lifecycle Management */
 
 /**
- * @brief Initializes a master_toc_t context structure.
+ * @brief Read and parse one copy of the master TOC
  *
- * Clears all disc and album information fields to zero. Must be called before using the context.
- *
- * @param ctx Pointer to the master_toc_t context to initialize.
+ * @param[out] out      The master TOC, or NULL on failure. Free with sacd_master_toc_destroy().
+ * @param[in]  toc_lsn  MASTER_TOC1_START, MASTER_TOC2_START or MASTER_TOC3_START
+ * @return SACD_MASTER_TOC_OK or a master_toc_state_t
  */
-void sacd_master_toc_init(master_toc_t* ctx);
+int sacd_master_toc_read(master_toc_t **out, uint32_t toc_lsn, sacd_input_t *input);
 
-/**
- * @brief Destroys a master_toc_t context and frees all allocated resources.
- *
- * Calls sacd_master_toc_close() to free dynamically allocated text strings.
- *
- * @param ctx Pointer to the master_toc_t context to destroy.
- */
-void sacd_master_toc_destroy(master_toc_t* ctx);
-
-/**
- * @brief Reads and parses the Master TOC from the SACD disc.
- *
- * Reads 10 sectors from the specified Master TOC copy location (510, 520, or 530), validates
- * signatures, extracts metadata from master_toc_0_t, master_text_t, and manuf_info_t structures,
- * and populates the context. Text strings are converted from their native character sets to UTF-8.
- *
- * The Master TOC consists of:
- * - Sector 0: master_toc_0_t (general disc/album metadata)
- * - Sectors 1-8: master_text_t[0-7] (text strings for each text channel)
- * - Sector 9: manuf_info_t (manufacturer information)
- *
- * @param ctx Pointer to the master_toc_t context to populate.
- * @param toc_copy_index Master TOC copy number (1, 2, or 3).
- *                       - 1 (default): Read from sector 510 (MASTER_TOC1_START)
- *                       - 2: Read from sector 530 (MASTER_TOC3_START)
- *                       - 3: Read from sector 520 (MASTER_TOC2_START)
- * @param input Pointer to the input device for accessing disc sectors.
- * @return SACD_MASTER_TOC_OK on success, or an error code:
- *         - SACD_MASTER_TOC_MEMORY_ALLOCATION_ERROR: Memory allocation failed
- *         - SACD_MASTER_TOC_IO_ERROR: Failed to read sectors
- *         - SACD_MASTER_TOC_NO_DATA: Did not read expected 10 sectors
- *         - SACD_MASTER_TOC_INVALID_SIGNATURE: Invalid signature in Master TOC structures
- *         - SACD_MASTER_TOC_INVALID_AREA_POINTER: Inconsistent TOC pointer values
- */
-int sacd_master_toc_read(master_toc_t* ctx, uint32_t toc_copy_index,
-                            sacd_input_t* input);
-
-/**
- * @brief Frees all dynamically allocated text strings in the context.
- *
- * Frees all album and disc text strings for all text channels and text types.
- * Does not free the context itself.
- *
- * @param ctx Pointer to the master_toc_t context to clear.
- */
-void sacd_master_toc_close(master_toc_t* ctx);
+/** @brief Free a master TOC. NULL is allowed. */
+void sacd_master_toc_destroy(master_toc_t *ctx);
 
 /* Area TOC Access */
-
-/**
- * @brief Retrieves the sector numbers and length of a Track Area TOC.
- *
- * Returns the LSN locations of both TOC copies (TOC-1 and TOC-2) and the length in sectors
- * for the specified area type (2-Channel Stereo or Multi Channel).
- *
- * @param ctx Pointer to the master_toc_t context.
- * @param area_type Area type (TWO_CHANNEL or MULTI_CHANNEL).
- * @param out_area1_start Output: LSN of first Area TOC copy (Area TOC-1).
- * @param out_area2_start Output: LSN of second Area TOC copy (Area TOC-2).
- * @param out_area_length Output: Length of Area TOC in sectors.
- * @return true on success, false if area_type is invalid.
- */
-bool sacd_master_toc_get_area_toc_sector_range(master_toc_t* ctx, channel_t area_type,
-                                    uint32_t* out_area1_start, uint32_t* out_area2_start,
-                                    uint16_t* out_area_length);
 
 /* General Information Accessors */
 
@@ -451,72 +347,6 @@ void sacd_master_toc_get_disc_date(master_toc_t* ctx, uint16_t* out_year, uint8_
  */
 char* sacd_master_toc_get_disc_text(master_toc_t* ctx, uint8_t channel_number,
                             album_text_type_t text_type);
-
-/**
- * @brief Gets the disc web link URL.
- *
- * @param ctx Pointer to the master_toc_t context.
- * @return Pointer to null-terminated URL string pointing to a web page with disc information.
- */
-char* sacd_master_toc_get_disc_web_link_info(master_toc_t* ctx);
-
-/* ========================================================================
- * Path Generation Helpers
- * ======================================================================== */
-
-/**
- * @brief Options for album directory name generation.
- */
-typedef enum {
-    MASTER_TOC_PATH_TITLE_ONLY = 0,       /**< Only include album/disc title */
-    MASTER_TOC_PATH_ARTIST_TITLE = 1,     /**< Include "Artist - Title" format */
-    MASTER_TOC_PATH_YEAR_ARTIST_TITLE = 2 /**< Include "Year - Artist - Title" format */
-} master_toc_path_format_t;
-
-/**
- * @brief Generates an album directory name from disc metadata.
- *
- * Creates a sanitized directory name suitable for filesystem use.
- * For multi-disc albums, appends "(Disc N of M)" to the name.
- *
- * @param[in] ctx          Master TOC context (must be initialized)
- * @param[in] format       Path format option controlling included fields
- * @param[in] text_channel Text channel number (1-based) for metadata lookup
- *
- * @return Newly allocated string with the album directory name, or NULL on error.
- *         Caller must free with sa_free().
- *
- * @note Characters invalid for filenames are replaced with underscores.
- *
- * Example outputs:
- * - MASTER_TOC_PATH_TITLE_ONLY: "Album Title"
- * - MASTER_TOC_PATH_ARTIST_TITLE: "Artist Name - Album Title"
- * - Multi-disc: "Album Title (Disc 1 of 3)"
- */
-char *sacd_master_toc_get_album_dir(master_toc_t *ctx,
-                                    master_toc_path_format_t format,
-                                    uint8_t text_channel);
-
-/**
- * @brief Generates a full album path with optional disc subdirectory.
- *
- * Similar to sacd_master_toc_get_album_dir(), but for multi-disc albums creates
- * a path with a "Disc N" subdirectory.
- *
- * @param[in] ctx          Master TOC context (must be initialized)
- * @param[in] format       Path format option controlling included fields
- * @param[in] text_channel Text channel number (1-based) for metadata lookup
- *
- * @return Newly allocated string with the path, or NULL on error.
- *         Caller must free with sa_free().
- *
- * Example outputs:
- * - Single disc: "Artist - Album Title"
- * - Multi-disc: "Artist - Album Title/Disc 1"
- */
-char *sacd_master_toc_get_album_path(master_toc_t *ctx,
-                                     master_toc_path_format_t format,
-                                     uint8_t text_channel);
 
 #ifdef __cplusplus
 }

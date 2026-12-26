@@ -259,13 +259,11 @@ target_compile_definitions(sautil PRIVATE
 # FFmpeg-style POSIX and feature test macros
 if(APPLE)
     target_compile_definitions(sautil PRIVATE
-        _FILE_OFFSET_BITS=64    # Large file support
         PIC                     # Position-independent code
     )
 elseif(UNIX)
     target_compile_definitions(sautil PRIVATE
         _ISOC11_SOURCE          # ISO C11 features
-        _FILE_OFFSET_BITS=64    # Large file support
         _LARGEFILE_SOURCE       # Large file support
         _POSIX_C_SOURCE=200112  # POSIX.1-2001 features
         _XOPEN_SOURCE=600       # X/Open 6 features

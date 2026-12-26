@@ -6,9 +6,11 @@
 set(LIBSACD_BASE_SOURCES
     src/sacd_charset.c
     src/sacd_genre_tables.c
+    src/sacd_names.c
     src/sacd_dst_reader.c
     src/sacd.c
-    src/sacd_helpers.c
+    src/sacd_frame_reader.c
+    src/sacd_sector_window.c
     src/sacd_dsd_reader.c
     src/sacd_area_toc.c
     src/sacd_master_toc.c
@@ -35,7 +37,7 @@ set(LIBSACD_PUBLIC_HEADERS
 set(LIBSACD_PRIVATE_HEADERS
     src/sacd_input.h
     src/sacd_specification.h
-    src/sacd_sector_reader.h
+    src/sacd_sector_window.h
     src/sacd_charset.h
     src/sacd_master_toc.h
     src/sacd_dsd_reader.h

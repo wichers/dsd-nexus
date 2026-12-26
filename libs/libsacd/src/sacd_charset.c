@@ -24,6 +24,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <libsautil/log.h>
 #include <libsautil/mem.h>
 
 /* Maximum number of supported codepage indices (0-7) */
@@ -57,82 +58,42 @@
 static const uint32_t codepage_ids[CODEPAGE_COUNT] = {
     CP_ACP,     /* 0: System default (ISO 646 approximation) */
     20127,      /* 1: US-ASCII */
-    28591,      /* 2: ISO 8859-1 */
+    0,          /* 2: Latin-1, see latin1_to_utf8() */
     932,        /* 3: Shift-JIS (Japanese) */
     949,        /* 4: KSC 5601 / EUC-KR (Korean) */
     936,        /* 5: GB 2312 / GBK (Simplified Chinese) */
     950,        /* 6: Big5 (Traditional Chinese) */
-    28591,      /* 7: ISO 8859-1 (fallback) */
+    0,          /* 7: Latin-1 */
 };
 
-char *sacd_special_string_to_utf8(const char *str, uint8_t codepage_index)
+static char *convert(const char *str, size_t length, uint8_t index)
 {
-    uint32_t codepage;
-    wchar_t *widestr = NULL;
-    char *utf8str = NULL;
-    int widelen, utf8len;
+    const UINT codepage = codepage_ids[index];
+    const int wide_length = MultiByteToWideChar(codepage, 0, str, (int)length, NULL, 0);
+    wchar_t *wide;
+    char *utf8 = NULL;
+    int utf8_length;
 
-    if (!str) {
+    if (wide_length <= 0) {
+        return NULL;
+    }
+    wide = (wchar_t *)sa_malloc((size_t)wide_length * sizeof(*wide));
+    if (!wide) {
         return NULL;
     }
 
-    codepage = codepage_ids[codepage_index & CODEPAGE_INDEX_MASK];
-
-    /* Convert source encoding to UTF-16 */
-    widelen = MultiByteToWideChar(codepage, 0, str, -1, NULL, 0);
-    if (widelen == 0) {
-        return NULL;
+    MultiByteToWideChar(codepage, 0, str, (int)length, wide, wide_length);
+    utf8_length = WideCharToMultiByte(CP_UTF8, 0, wide, wide_length, NULL, 0, NULL, NULL);
+    if (utf8_length > 0) {
+        utf8 = (char *)sa_malloc((size_t)utf8_length + 1);
+    }
+    if (utf8) {
+        WideCharToMultiByte(CP_UTF8, 0, wide, wide_length, utf8, utf8_length, NULL, NULL);
+        utf8[utf8_length] = '\0';
     }
 
-    widestr = (wchar_t *)sa_malloc((size_t)widelen * sizeof(wchar_t));
-    if (!widestr) {
-        return NULL;
-    }
-
-    if (MultiByteToWideChar(codepage, 0, str, -1, widestr, widelen) == 0) {
-        sa_free(widestr);
-        return NULL;
-    }
-
-    /* Convert UTF-16 to UTF-8 */
-    utf8len = WideCharToMultiByte(CP_UTF8, 0, widestr, -1, NULL, 0, NULL, NULL);
-    if (utf8len == 0) {
-        sa_free(widestr);
-        return NULL;
-    }
-
-    utf8str = (char *)sa_malloc((size_t)utf8len);
-    if (!utf8str) {
-        sa_free(widestr);
-        return NULL;
-    }
-
-    if (WideCharToMultiByte(CP_UTF8, 0, widestr, -1, utf8str, utf8len,
-                            NULL, NULL) == 0) {
-        sa_free(widestr);
-        sa_free(utf8str);
-        return NULL;
-    }
-
-    sa_free(widestr);
-    return utf8str;
-}
-
-uint16_t sacd_special_string_len(const char *str, uint8_t codepage_index)
-{
-    uint32_t codepage;
-    uint16_t len;
-
-    if (!str) {
-        return 0;
-    }
-
-    codepage = codepage_ids[codepage_index & CODEPAGE_INDEX_MASK];
-    len = (uint16_t) MultiByteToWideChar(codepage, 0, str, -1, NULL, 0);
-    if (len == 0) {
-        return 0;
-    }
-    return len;
+    sa_free(wide);
+    return utf8;
 }
 
 #else
@@ -140,205 +101,117 @@ uint16_t sacd_special_string_len(const char *str, uint8_t codepage_index)
  * POSIX Implementation (iconv)
  * ============================================================================ */
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <iconv.h>
 #include <errno.h>
 
 /**
- * iconv charset names corresponding to SACD character set codes.
+ * iconv charset names corresponding to SACD character set codes. The names of
+ * the bare standards are not known to every iconv, those of their supersets are.
  */
 static const char *iconv_charsets[CODEPAGE_COUNT] = {
     "US-ASCII",     /* 0: ISO 646 */
     "US-ASCII",     /* 1: ISO 646 */
-    "ISO-8859-1",   /* 2: Latin-1 */
-    "SJIS",         /* 3: Shift-JIS (Japanese) */
-    "KSC_5601",     /* 4: Korean */
-    "GB_2312-80",   /* 5: Simplified Chinese */
+    NULL,           /* 2: Latin-1, see latin1_to_utf8() */
+    "CP932",        /* 3: Shift-JIS (Japanese) */
+    "CP949",        /* 4: Korean */
+    "GBK",          /* 5: Simplified Chinese */
     "BIG5",         /* 6: Traditional Chinese */
-    "ISO-8859-1",   /* 7: Latin-1 (fallback) */
+    NULL,           /* 7: Latin-1 */
 };
 
-/**
- * Character width for each encoding (1 = single-byte, 2 = multi-byte).
- */
-static const uint8_t charset_widths[CODEPAGE_COUNT] = {
-    1,  /* US-ASCII */
-    1,  /* US-ASCII */
-    1,  /* ISO-8859-1 */
-    2,  /* SJIS */
-    2,  /* KSC_5601 */
-    2,  /* GB_2312 */
-    2,  /* BIG5 */
-    1,  /* ISO-8859-1 */
-};
-
-/**
- * @brief Calculate length of a double-byte null-terminated string.
- *
- * Multi-byte Asian encodings use two-byte characters with a double-null
- * terminator. This function finds the length up to (but not including)
- * the terminating double-null.
- *
- * @param[in] str  Pointer to double-byte string
- * @return         Length in bytes (not including terminator)
- */
-static uint16_t _multibyte_strlen(const uint8_t *str)
+static char *convert(const char *str, size_t length, uint8_t index)
 {
-    uint16_t len = 0;
-
-    if (!str) {
-        return 0;
-    }
-
-    /* Scan for double-null terminator (0x00 0x00) */
-    while (str[len] != 0 || str[len + 1] != 0) {
-        len += 2;
-    }
-
-    return len;
-}
-
-/**
- * @brief Convert string between character sets using iconv.
- *
- * @param[in] input   Input string
- * @param[in] insize  Input string length in bytes
- * @param[in] from    Source charset name
- * @param[in] to      Destination charset name
- * @return            Newly allocated converted string, or NULL on error
- */
-static char *_charset_convert(const char *input, size_t insize,
-                              const char *from, const char *to)
-{
+    /* No character set used on discs has a byte that takes more than three in UTF-8 */
+    const size_t utf8_size = length * 3 + 1;
+    char *utf8 = (char *)sa_malloc(utf8_size);
+    char *input = (char *)str;
+    char *output = utf8;
+    size_t input_left = length;
+    size_t output_left = utf8_size - 1;
     iconv_t cd;
-    char *out = NULL;
-    char *outptr;
-    size_t outsize, outleft;
-    size_t result;
-    const char *inptr;
-    size_t inleft;
 
-    if (!input || !from || !to) {
+    if (!utf8) {
         return NULL;
     }
-
-    cd = iconv_open(to, from);
+    cd = iconv_open("UTF-8", iconv_charsets[index]);
     if (cd == (iconv_t)-1) {
-        /* Conversion not supported, return copy of input */
-        return sa_strdup(input);
-    }
-
-    /*
-     * Allocate output buffer.
-     * Round up to multiple of 4 due to GLIBC quirks, plus 4 for null terminator.
-     */
-    outsize = ((insize + 3) & ~3) + 4;
-    out = (char *)sa_malloc(outsize);
-    if (!out) {
-        iconv_close(cd);
+        sa_log(NULL, SA_LOG_WARNING, "sacd: this system cannot convert %s, text left out\n",
+               iconv_charsets[index]);
+        sa_free(utf8);
         return NULL;
     }
 
-    inptr = input;
-    inleft = insize;
-    outptr = out;
-    outleft = outsize - 4;  /* Reserve space for null terminator */
-
-    /* Convert with automatic buffer expansion */
-    while (inleft > 0) {
-        result = iconv(cd, (char **)&inptr, &inleft, &outptr, &outleft);
-
-        if (result == (size_t)-1) {
-            switch (errno) {
-            case E2BIG:
-                /* Output buffer full - expand and continue */
-                {
-                    size_t used = (size_t)(outptr - out);
-                    size_t newsize = ((outsize - 4) * 2) + 4;
-                    char *newbuf = (char *)sa_realloc(out, newsize);
-                    if (!newbuf) {
-                        sa_free(out);
-                        iconv_close(cd);
-                        return NULL;
-                    }
-                    out = newbuf;
-                    outptr = out + used;
-                    outleft = newsize - 4 - used;
-                    outsize = newsize;
-                }
-                break;
-
-            case EILSEQ:
-                /* Invalid input sequence - skip and continue */
-                if (inleft > 0) {
-                    inptr++;
-                    inleft--;
-                }
-                break;
-
-            case EINVAL:
-                /* Incomplete input sequence - stop processing */
-                inleft = 0;
-                break;
-
-            default:
-                /* Other error - stop processing */
-                inleft = 0;
-                break;
-            }
+    while (input_left > 0 &&
+           iconv(cd, &input, &input_left, &output, &output_left) == (size_t)-1) {
+        if (errno != EILSEQ) {
+            break;
         }
+        /* Leave out what is not valid */
+        input++;
+        input_left--;
     }
-
-    /* Null-terminate (up to 4 bytes for UTF-32 safety) */
-    memset(outptr, 0, 4);
 
     iconv_close(cd);
-    return out;
-}
-
-char *sacd_special_string_to_utf8(const char *str, uint8_t codepage_index)
-{
-    uint8_t index;
-    size_t len;
-    const char *charset;
-
-    if (!str) {
-        return NULL;
-    }
-
-    index = codepage_index & CODEPAGE_INDEX_MASK;
-    charset = iconv_charsets[index];
-
-    /* Determine string length based on encoding width */
-    if (charset_widths[index] == 2) {
-        len = _multibyte_strlen((const uint8_t *)str);
-    } else {
-        len = strlen(str);
-    }
-
-    return _charset_convert(str, len, charset, "UTF-8");
-}
-
-uint16_t sacd_special_string_len(const char *str, uint8_t codepage_index)
-{
-    uint8_t index;
-    uint16_t len;
-
-    if (!str) {
-        return 0;
-    }
-
-    index = codepage_index & CODEPAGE_INDEX_MASK;
-
-    /* Determine string length based on encoding width */
-    if (charset_widths[index] == 2) {
-        len = _multibyte_strlen((const uint8_t *)str);
-    } else {
-        len = strlen(str);
-    }
-
-    return len;
+    *output = '\0';
+    return utf8;
 }
 
 #endif /* _WIN32 */
+
+static int is_ascii(const char *str, size_t length)
+{
+    size_t i;
+
+    for (i = 0; i < length; i++) {
+        if ((uint8_t)str[i] >= 0x80) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/** Covers nearly every disc without the conversion tables, which small systems lack. */
+static char *latin1_to_utf8(const char *str, size_t length)
+{
+    char *utf8 = (char *)sa_malloc(length * 2 + 1);
+    char *output = utf8;
+    size_t i;
+
+    if (!utf8) {
+        return NULL;
+    }
+    for (i = 0; i < length; i++) {
+        const uint8_t c = (uint8_t)str[i];
+
+        if (c < 0x80) {
+            *output++ = (char)c;
+        } else {
+            *output++ = (char)(0xC0 | (c >> 6));
+            *output++ = (char)(0x80 | (c & 0x3F));
+        }
+    }
+    *output = '\0';
+    return utf8;
+}
+
+char *sacd_special_string_to_utf8(const char *str, size_t max_len, uint8_t codepage_index)
+{
+    const uint8_t index = codepage_index & CODEPAGE_INDEX_MASK;
+    const char *end;
+    size_t length;
+    char *utf8;
+
+    if (!str || max_len == 0) {
+        return NULL;
+    }
+    end = (const char *)memchr(str, 0, max_len);
+    length = end ? (size_t)(end - str) : max_len;
+    /* ASCII is the same in every character set used on discs */
+    utf8 = index == 2 || index == 7 || is_ascii(str, length) ? latin1_to_utf8(str, length)
+                                                             : convert(str, length, index);
+    if (utf8 && utf8[0] == '\0') {
+        sa_free(utf8);
+        return NULL;
+    }
+    return utf8;
+}

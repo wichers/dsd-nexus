@@ -332,16 +332,10 @@ int sacd_id3_tag_render(sacd_t *ctx, uint8_t *buffer, uint8_t track_num)
         uint16_t genre_index = 0;
 
         result = sacd_get_track_genre(ctx, track_num, &genre_table_id, &genre_index);
-        if (result == SACD_OK && genre_table_id)
+        const char *genre = (result == SACD_OK) ? sacd_genre_string(genre_table_id, genre_index) : NULL;
+        if (genre)
         {
-            switch (genre_table_id) {
-                case CATEGORY_GENERAL:
-                    id3v2InsertTextFrame("TCON", ID3V2_ENCODING_UTF8, album_genre_general[SAMIN(genre_index, 29)], tag);
-                    break;
-                case CATEGORY_JAPANESE:
-                    id3v2InsertTextFrame("TCON", ID3V2_ENCODING_UTF8, album_genre_japanese[SAMIN(genre_index, 24)], tag);
-                    break;
-            }
+            id3v2InsertTextFrame("TCON", ID3V2_ENCODING_UTF8, genre, tag);
         }
     }
 

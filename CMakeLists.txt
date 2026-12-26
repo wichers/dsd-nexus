@@ -120,6 +120,12 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# Files over 2 GB on systems with a 32-bit off_t. Set for everything, because the
+# size of struct stat depends on it.
+if(UNIX)
+    add_compile_definitions(_FILE_OFFSET_BITS=64)
+endif()
+
 # Compiler flags
 if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
