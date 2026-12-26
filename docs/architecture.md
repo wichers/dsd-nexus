@@ -64,3 +64,28 @@ To add an architecture: write a header with the operations listed in
 - `tests/dst_encoder.c` produces the frames.
 - To cover a variant the build machine lacks, run the test under a CPU emulator, such as
   `qemu-x86_64 -cpu phenom` or `qemu-aarch64`.
+
+## Continuous integration
+
+`.github/workflows/build.yml` builds, tests and packages every pull request and every push to
+`main`. The packages are artifacts of the run.
+
+| Job | Does |
+|---|---|
+| `linux` | Builds and tests on the oldest supported Debian and CentOS Stream, and makes the packages |
+| `linux-packages` | Installs the packages in clean containers of each supported distribution, starts the programs and mounts a directory |
+| `windows` | Builds and tests natively on x64 and Arm64, and makes the installers |
+| `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
+| `release` | Tags only: creates a draft release with all packages |
+
+- The Debian job does not install the development packages of libraries that CMake can fetch, and sets
+  `FUSE_STATIC`. This builds the libraries in. The names of their packages differ between releases of
+  Debian, so packages that depend on them install on one release only.
+- CI does not mount anything on Windows and macOS. The installers are not signed.
+- To test Linux packages locally: `.github/scripts/test-linux-packages.sh debian:trixie <directory>`.
+
+### Making a release
+
+1. Set the version in `project()` in `CMakeLists.txt`, in `packaging/linux/changelog` and in `packaging/arch/PKGBUILD`.
+2. Push a tag that is exactly that version, without a prefix. The `release` job fails if they differ.
+3. Check the draft on GitHub and publish it.
