@@ -370,6 +370,7 @@ static void test_no_way_out(void **state)
     remove("outside.txt");
 }
 
+#ifndef _WIN32 /* A whole path is limited to 260 characters there */
 static void test_long_names(void **state)
 {
     sacd_overlay_ctx_t *ctx = *state;
@@ -394,6 +395,7 @@ static void test_long_names(void **state)
     huge[0] = '/';
     assert_missing(ctx, huge);
 }
+#endif
 
 /* =============================================================================
  * Changes
@@ -631,9 +633,9 @@ int main(void)
         TEST(test_same_names),
 #ifndef _WIN32
         TEST(test_images_that_differ_in_case),
+        TEST(test_long_names),
 #endif
         TEST(test_no_way_out),
-        TEST(test_long_names),
         TEST(test_images_come_and_go),
         TEST(test_times_are_those_of_the_image),
         TEST(test_tag_edit),

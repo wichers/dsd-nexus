@@ -120,7 +120,8 @@ target_include_directories(libsacd_lite
 )
 
 target_link_libraries(libsacd_lite PUBLIC sautil)
-target_compile_definitions(libsacd_lite PRIVATE SACD_NO_PS3DRIVE)
+# Only linked statically, so its functions are never imported from a DLL
+target_compile_definitions(libsacd_lite PRIVATE SACD_NO_PS3DRIVE SACD_NO_DLL)
 
 # Share the same version header as libsacd
 target_include_directories(libsacd_lite PUBLIC

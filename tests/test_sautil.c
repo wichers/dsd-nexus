@@ -19,9 +19,9 @@
  */
 
 #include <libsautil/base64.h>
-#include <libsautil/c11threads.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
+#include <libsautil/sa_threads.h>
 #include <libsautil/sa_tpool.h>
 #include <libsautil/sxmlc.h>
 
@@ -287,6 +287,7 @@ static void write_file(const char *path)
     fclose(f);
 }
 
+#ifndef _WIN32 /* A whole path is limited to 260 characters there */
 static void test_unique_path_numbers_existing_names(void **state)
 {
     char name[SA_FILENAME_MAX + 1];
@@ -311,6 +312,7 @@ static void test_unique_path_numbers_existing_names(void **state)
     sa_free(first);
     sa_free(second);
 }
+#endif
 
 static void test_same_file(void **state)
 {
@@ -568,7 +570,9 @@ int main(void)
         cmocka_unit_test(test_make_path_components),
         cmocka_unit_test(test_make_path_shortens_names_between_characters),
         cmocka_unit_test(test_sanitize_filepath),
+#ifndef _WIN32
         cmocka_unit_test(test_unique_path_numbers_existing_names),
+#endif
         cmocka_unit_test(test_same_file),
         cmocka_unit_test(test_mkdir_p_reports_failure),
 #ifndef _WIN32

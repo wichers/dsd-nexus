@@ -53,7 +53,7 @@
 #include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
 #include <libsautil/time.h>
-#include <getopt.h>
+#include <libsautil/getopt.h>
 
 /*============================================================================
  * Input Source Types

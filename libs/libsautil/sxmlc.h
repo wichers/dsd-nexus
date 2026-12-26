@@ -251,12 +251,9 @@ typedef struct _XMLNode {
 	int init_value;	/**< Initialized to 'XML_INIT_DONE' to indicate that node has been initialized properly. */
 } XMLNode;
 
+/* Part of the size of XMLDoc, so it may not depend on what is included before this header */
 #ifndef SXMLC_MAX_PATH
-#ifdef _MAX_PATH
-#define SXMLC_MAX_PATH _MAX_PATH
-#else
 #define SXMLC_MAX_PATH 256
-#endif
 #endif
 
 /**
