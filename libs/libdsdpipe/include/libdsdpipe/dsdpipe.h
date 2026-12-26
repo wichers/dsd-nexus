@@ -273,6 +273,7 @@ void DSDPIPE_API dsdpipe_destroy(dsdpipe_t *pipe);
  * @brief Reset pipeline to initial state (keeps source, clears sinks and tracks)
  *
  * Useful for processing multiple track selections from the same source.
+ * Also clears a cancellation, after which the pipeline can run again.
  *
  * @param pipe Pipeline handle
  * @return DSDPIPE_OK on success, error code otherwise
@@ -281,6 +282,9 @@ int DSDPIPE_API dsdpipe_reset(dsdpipe_t *pipe);
 
 /*============================================================================
  * Source Configuration Functions
+ *
+ * A source needs 1 to 6 channels and a sample rate that gives a whole number of
+ * bytes per 1/75 second frame, or it is refused with DSDPIPE_ERROR_UNSUPPORTED.
  *============================================================================*/
 
 /**
@@ -387,6 +391,9 @@ int DSDPIPE_API dsdpipe_select_all_tracks(dsdpipe_t *pipe);
 /**
  * @brief Get the list of currently selected tracks
  *
+ * The list is empty if nothing was selected. dsdpipe_run() then processes all
+ * tracks without changing the selection.
+ *
  * @param pipe Pipeline handle
  * @param tracks Output array (caller-allocated)
  * @param max_count Maximum tracks to return
@@ -438,7 +445,10 @@ int DSDPIPE_API dsdpipe_add_sink_dsdiff(dsdpipe_t *pipe,
  * @param pipe Pipeline handle
  * @param output_path Output path
  * @param bit_depth PCM bit depth (16, 24, or 32)
- * @param sample_rate Output sample rate in Hz (0 = auto, typically 88200 or 176400)
+ * @param sample_rate Output sample rate in Hz (0 = 1/32 of the DSD rate, 88200
+ *                    for DSD64). There is one converter, so this is the rate of
+ *                    all PCM sinks; dsdpipe_run() refuses sinks that ask for
+ *                    different ones and rates the converter does not support.
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_add_sink_wav(dsdpipe_t *pipe,
@@ -448,6 +458,9 @@ int DSDPIPE_API dsdpipe_add_sink_wav(dsdpipe_t *pipe,
 
 /**
  * @brief Add FLAC output sink (requires DSD-to-PCM conversion)
+ *
+ * The sample rate is that of a WAV sink on the same pipeline, if it sets one,
+ * or else 1/32 of the DSD rate.
  *
  * @param pipe Pipeline handle
  * @param output_path Output path
@@ -502,8 +515,9 @@ int DSDPIPE_API dsdpipe_add_sink_cue(dsdpipe_t *pipe,
 /**
  * @brief Add an ID3v2.4 tag sink
  *
- * Generates ID3v2.4 tag files that can be embedded in DSF/DSDIFF files.
- * In per_track mode, generates one .id3 file per track.
+ * Writes the tags that DSF and DSDIFF files would get as separate files. Per
+ * track, the file has the name of the track (see dsdpipe_set_track_filename_format())
+ * and the extension .id3. A single file gets the tag of the first track.
  *
  * @param pipe Pipeline handle
  * @param output_path Output path (file for single mode, directory for per-track)
@@ -611,7 +625,9 @@ int DSDPIPE_API dsdpipe_set_progress_callback(dsdpipe_t *pipe,
 /**
  * @brief Run the pipeline synchronously
  *
- * Blocks until all tracks are processed or an error occurs.
+ * Blocks until all tracks are processed or an error occurs. Tracks are written
+ * in the order they were selected. A failure to write or complete an output is
+ * an error. The pipeline can run again afterwards.
  *
  * @param pipe Pipeline handle
  * @return DSDPIPE_OK on success, error code otherwise
@@ -621,7 +637,9 @@ int DSDPIPE_API dsdpipe_run(dsdpipe_t *pipe);
 /**
  * @brief Cancel a running pipeline
  *
- * Thread-safe. Can be called from progress callback or another thread.
+ * Can be called from the progress callback, another thread or a signal handler.
+ * Stays in effect until dsdpipe_reset(): a run that starts later returns
+ * DSDPIPE_ERROR_CANCELLED without processing anything.
  *
  * @param pipe Pipeline handle
  */

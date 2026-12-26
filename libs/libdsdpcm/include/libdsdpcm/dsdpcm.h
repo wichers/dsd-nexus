@@ -261,6 +261,13 @@ DSDPCM_API int dsdpcm_init_user_fir(dsdpcm_decoder_t *decoder,
 /**
  * @brief Generic initialization function
  *
+ * One frame is dsd_samplerate / 8 / framerate bytes per channel. A frame must
+ * hold a whole number of bytes and of PCM samples, and be at least as long as
+ * the first filter. pcm_samplerate must be dsd_samplerate divided by a power of
+ * two of at least 8; for a 44.1 kHz based DSD rate the matching multiple of
+ * 48 kHz is accepted too (e.g. 2822400 to 96000). The rate-specific initializers
+ * above share these limits.
+ *
  * @param decoder         Decoder instance
  * @param channels        Number of audio channels
  * @param framerate       Frame rate
@@ -268,9 +275,11 @@ DSDPCM_API int dsdpcm_init_user_fir(dsdpcm_decoder_t *decoder,
  * @param pcm_samplerate  Target PCM sample rate
  * @param conv_type       Conversion type
  * @param precision       Floating point precision
- * @param fir             FIR data (required for USER type, NULL otherwise)
+ * @param fir             FIR data with an explicit decimation (required for USER
+ *                        type, NULL otherwise)
  *
- * @return DSDPCM_OK on success, negative error code on failure
+ * @return DSDPCM_OK on success, DSDPCM_ERR_UNSUPPORTED for a rate combination
+ *         outside these limits, another negative error code on failure
  */
 DSDPCM_API int dsdpcm_init(dsdpcm_decoder_t *decoder,
                            size_t channels,
@@ -345,7 +354,7 @@ DSDPCM_API int dsdpcm_is_initialized(dsdpcm_decoder_t *decoder);
  *
  * @param decoder     Decoder instance
  * @param dsd_data    Input DSD data (interleaved by channel)
- * @param dsd_size    Size of DSD data in bytes
+ * @param dsd_size    Size of DSD data in bytes, a whole number of frames
  * @param pcm_data    Output PCM buffer (interleaved by channel)
  * @param pcm_samples Pointer to receive total samples written (all channels)
  *
@@ -368,7 +377,7 @@ DSDPCM_API int dsdpcm_convert(dsdpcm_decoder_t *decoder,
  *
  * @param decoder     Decoder instance
  * @param dsd_data    Input DSD data (interleaved by channel)
- * @param dsd_size    Size of DSD data in bytes
+ * @param dsd_size    Size of DSD data in bytes, a whole number of frames
  * @param pcm_data    Output PCM buffer (interleaved by channel)
  * @param pcm_samples Pointer to receive total samples written (all channels)
  *
@@ -387,7 +396,7 @@ DSDPCM_API int dsdpcm_convert_fp32(dsdpcm_decoder_t *decoder,
  *
  * @param decoder     Decoder instance
  * @param dsd_data    Input DSD data (interleaved by channel)
- * @param dsd_size    Size of DSD data in bytes
+ * @param dsd_size    Size of DSD data in bytes, a whole number of frames
  * @param pcm_data    Output PCM buffer (interleaved by channel)
  * @param pcm_samples Pointer to receive total samples written (all channels)
  *

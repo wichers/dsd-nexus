@@ -51,41 +51,16 @@ typedef struct dsdpipe_source_dsf_ctx_s {
     /* Cached format info */
     dsdpipe_format_t format;       /**< Audio format */
     uint64_t sample_count;          /**< Total samples per channel */
-    uint64_t audio_data_size;       /**< Total audio data size in bytes */
-
-    /* Derived info */
-    uint64_t bytes_per_frame;       /**< Bytes per DSD frame */
-    uint64_t total_frames;          /**< Total frames in file */
+    uint64_t audio_bytes;           /**< Audio size without the block padding */
+    uint64_t total_frames;          /**< Total frames in file, rounded up */
 
     /* Playback state */
     uint8_t current_track;          /**< Current track (always 1 for DSF) */
-    uint64_t current_frame;         /**< Current frame number within track */
     uint64_t audio_position;        /**< Current position in audio data (bytes) */
 
     /* State flags */
     bool is_open;                   /**< Whether source is open */
 } dsdpipe_source_dsf_ctx_t;
-
-/*============================================================================
- * Helper Functions
- *============================================================================*/
-
-/**
- * @brief Calculate frame size for DSD data
- *
- * For SACD-compatible frame rate (75 fps), each frame contains:
- *   samples_per_frame = sample_rate / 75
- *   bytes_per_channel_per_frame = samples_per_frame / 8
- *   bytes_per_frame = bytes_per_channel_per_frame * channel_count
- *
- * For DSD64 stereo: (2822400 / 75) / 8 * 2 = 9408 bytes/frame
- */
-static uint64_t calc_bytes_per_frame(uint32_t sample_rate, uint32_t channel_count)
-{
-    uint64_t samples_per_frame = sample_rate / DSF_SOURCE_FRAME_RATE;
-    uint64_t bytes_per_channel = samples_per_frame / 8;
-    return bytes_per_channel * channel_count;
-}
 
 /*============================================================================
  * Source Operations
@@ -155,22 +130,20 @@ static int dsf_source_open(void *ctx, const char *path)
 
     /* Store file info */
     dsf_ctx->sample_count = info.sample_count;
-    dsf_ctx->audio_data_size = info.audio_data_size;
+    dsf_ctx->audio_bytes = (info.sample_count / 8 + (info.sample_count % 8 != 0)) *
+                           info.channel_count;
+    if (dsf_ctx->audio_bytes > info.audio_data_size) {
+        dsf_ctx->audio_bytes = info.audio_data_size;
+    }
 
-    /* Calculate frame info */
-    dsf_ctx->bytes_per_frame = calc_bytes_per_frame(info.sampling_frequency,
-                                                     info.channel_count);
-
-    /* Calculate total frames */
-    if (dsf_ctx->bytes_per_frame > 0) {
-        dsf_ctx->total_frames = dsf_ctx->audio_data_size / dsf_ctx->bytes_per_frame;
-    } else {
-        dsf_ctx->total_frames = 0;
+    uint64_t frame_bytes = dsdpipe_dsd_frame_bytes(&dsf_ctx->format);
+    dsf_ctx->total_frames = 0;
+    if (frame_bytes > 0) {
+        dsf_ctx->total_frames = (dsf_ctx->audio_bytes + frame_bytes - 1) / frame_bytes;
     }
 
     /* Initialize playback state */
     dsf_ctx->current_track = 0;
-    dsf_ctx->current_frame = 0;
     dsf_ctx->audio_position = 0;
     dsf_ctx->is_open = true;
 
@@ -257,7 +230,6 @@ static int dsf_source_seek_track(void *ctx, uint8_t track_number)
     }
 
     dsf_ctx->current_track = track_number;
-    dsf_ctx->current_frame = 0;
     dsf_ctx->audio_position = 0;
 
     return DSDPIPE_OK;
@@ -283,62 +255,28 @@ static int dsf_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
         return DSDPIPE_ERROR_TRACK_NOT_FOUND;
     }
 
-    /* Check for end of track */
-    if (dsf_ctx->audio_position >= dsf_ctx->audio_data_size) {
-        buffer->flags = DSDPIPE_BUF_FLAG_TRACK_END | DSDPIPE_BUF_FLAG_EOF;
-        buffer->size = 0;
-        return 1;  /* EOF indicator */
+    if (dsf_ctx->audio_position >= dsf_ctx->audio_bytes) {
+        return DSDPIPE_END_OF_TRACK;
     }
 
-    /* Calculate how many bytes to read this frame */
-    bytes_to_read = (size_t)dsf_ctx->bytes_per_frame;
-    if (bytes_to_read > buffer->capacity) {
-        bytes_to_read = buffer->capacity;
-    }
-
-    /* Don't read past end of audio data */
-    remaining = dsf_ctx->audio_data_size - dsf_ctx->audio_position;
+    bytes_to_read = dsdpipe_dsd_frame_bytes(&dsf_ctx->format);
+    remaining = dsf_ctx->audio_bytes - dsf_ctx->audio_position;
     if (bytes_to_read > remaining) {
         bytes_to_read = (size_t)remaining;
     }
+    if (bytes_to_read > buffer->capacity) {
+        return DSDPIPE_ERROR_INTERNAL;
+    }
 
-    /* Read audio data - dsf_read_audio_data returns byte-interleaved DSDIFF format */
+    /* Returns DSDIFF order: MSB first, channels interleaved per byte */
     result = dsf_read_audio_data(dsf_ctx->dsf, buffer->data, bytes_to_read, &bytes_read);
-    if (result != DSF_SUCCESS && result != DSF_ERROR_END_OF_DATA) {
+    if (result != DSF_SUCCESS || bytes_read != bytes_to_read) {
         return DSDPIPE_ERROR_READ;
     }
 
-    if (bytes_read == 0) {
-        buffer->flags = DSDPIPE_BUF_FLAG_TRACK_END | DSDPIPE_BUF_FLAG_EOF;
-        buffer->size = 0;
-        return 1;  /* EOF indicator */
-    }
-
-    /* Fill in buffer metadata */
     buffer->size = bytes_read;
     buffer->format = dsf_ctx->format;
-    buffer->track_number = dsf_ctx->current_track;
-    buffer->frame_number = dsf_ctx->current_frame;
-    buffer->flags = 0;
-
-    /* Calculate sample offset */
-    buffer->sample_offset = dsf_ctx->current_frame *
-                            (dsf_ctx->format.sample_rate / DSF_SOURCE_FRAME_RATE);
-
-    /* Set track start flag for first frame */
-    if (dsf_ctx->current_frame == 0) {
-        buffer->flags |= DSDPIPE_BUF_FLAG_TRACK_START;
-    }
-
-    /* Update position tracking */
     dsf_ctx->audio_position += bytes_read;
-    dsf_ctx->current_frame++;
-
-    /* Set track end flag for last frame */
-    if (dsf_ctx->audio_position >= dsf_ctx->audio_data_size ||
-        result == DSF_ERROR_END_OF_DATA) {
-        buffer->flags |= DSDPIPE_BUF_FLAG_TRACK_END;
-    }
 
     return DSDPIPE_OK;
 }

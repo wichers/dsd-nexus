@@ -63,11 +63,9 @@ typedef struct dsdpipe_sink_flac_ctx_s {
     char *base_path;            /**< Base output path (without extension) */
     int bit_depth;              /**< Requested output bit depth (16, 24) */
     int compression;            /**< FLAC compression level (0-8) */
-    int sample_rate;            /**< Output sample rate (derived from format) */
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
 
-    /* Source format */
-    dsdpipe_format_t format;   /**< Source audio format */
+    dsdpipe_format_t format;   /**< Format of the PCM frames to write */
 
     /* Track state */
     uint8_t current_track;      /**< Current track number */
@@ -363,11 +361,15 @@ static FLAC__StreamMetadata *build_vorbis_comments(
  * Helper: Close encoder if active
  *============================================================================*/
 
-static void close_encoder(dsdpipe_sink_flac_ctx_t *ctx)
+static int close_encoder(dsdpipe_sink_flac_ctx_t *ctx)
 {
+    int result = DSDPIPE_OK;
+
     if (ctx->encoder) {
         if (ctx->encoder_active) {
-            FLAC__stream_encoder_finish(ctx->encoder);
+            if (!FLAC__stream_encoder_finish(ctx->encoder)) {
+                result = DSDPIPE_ERROR_FILE_WRITE;
+            }
             ctx->encoder_active = false;
         }
         FLAC__stream_encoder_delete(ctx->encoder);
@@ -378,6 +380,8 @@ static void close_encoder(dsdpipe_sink_flac_ctx_t *ctx)
         FLAC__metadata_object_delete(ctx->vorbis_comment);
         ctx->vorbis_comment = NULL;
     }
+
+    return result;
 }
 
 /*============================================================================
@@ -413,14 +417,6 @@ static int flac_sink_open(void *ctx, const char *path,
     flac_ctx->encoder_active = false;
     flac_ctx->encoder = NULL;
     flac_ctx->vorbis_comment = NULL;
-
-    /* Determine output sample rate */
-    if (format->sample_rate > 100000) {
-        /* Likely DSD rate, convert to typical PCM rate */
-        flac_ctx->sample_rate = (int)(format->sample_rate / 32);
-    } else {
-        flac_ctx->sample_rate = (int)format->sample_rate;
-    }
 
     /* Validate bit depth - FLAC supports up to 24-bit */
     if (flac_ctx->bit_depth != 16 && flac_ctx->bit_depth != 24) {
@@ -498,7 +494,10 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
     FLAC__stream_encoder_set_bits_per_sample(flac_ctx->encoder,
                                               (unsigned)flac_ctx->bit_depth);
     FLAC__stream_encoder_set_sample_rate(flac_ctx->encoder,
-                                          (unsigned)flac_ctx->sample_rate);
+                                          flac_ctx->format.sample_rate);
+    if (!FLAC__format_sample_rate_is_subset(flac_ctx->format.sample_rate)) {
+        FLAC__stream_encoder_set_streamable_subset(flac_ctx->encoder, false);
+    }
     FLAC__stream_encoder_set_compression_level(flac_ctx->encoder,
                                                 (unsigned)flac_ctx->compression);
 
@@ -543,24 +542,12 @@ static int flac_sink_track_end(void *ctx, uint8_t track_number)
 
     (void)track_number;
 
-    /* Finalize and close the encoder for this track */
-    if (flac_ctx->encoder && flac_ctx->encoder_active) {
-        FLAC__bool ok = FLAC__stream_encoder_finish(flac_ctx->encoder);
-        flac_ctx->encoder_active = false;
-
-        if (!ok) {
-            /* Check encoder state for error details */
-            close_encoder(flac_ctx);
-            return DSDPIPE_ERROR_FILE_WRITE;
-        }
-
+    int result = close_encoder(flac_ctx);
+    if (result == DSDPIPE_OK) {
         flac_ctx->tracks_written++;
     }
 
-    /* Clean up encoder resources */
-    close_encoder(flac_ctx);
-
-    return DSDPIPE_OK;
+    return result;
 }
 
 static int flac_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
@@ -700,10 +687,7 @@ static int flac_sink_finalize(void *ctx)
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    /* Close any remaining active encoder */
-    close_encoder(flac_ctx);
-
-    return DSDPIPE_OK;
+    return close_encoder(flac_ctx);
 }
 
 static uint32_t flac_sink_get_capabilities(void *ctx)
@@ -787,8 +771,12 @@ int dsdpipe_sink_flac_create(dsdpipe_sink_t **sink,
     new_sink->ctx = ctx;
     new_sink->config = *config;
     new_sink->config.path = dsdpipe_strdup(config->path);
-    new_sink->caps = flac_sink_get_capabilities(ctx);
     new_sink->is_open = false;
+    if (!new_sink->config.path) {
+        sa_free(ctx);
+        sa_free(new_sink);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
 
     *sink = new_sink;
     return DSDPIPE_OK;

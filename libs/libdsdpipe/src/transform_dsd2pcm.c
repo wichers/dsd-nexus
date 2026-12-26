@@ -28,64 +28,31 @@
 
 #include "dsdpipe_internal.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #include <libdsdpcm/dsdpcm.h>
 #include <libsautil/mem.h>
 
-/*============================================================================
- * Constants
- *============================================================================*/
-
-/** Default PCM sample rate when not specified (DSD64 / 32 = 88200 Hz) */
+/** Ratio of the DSD rate to the default PCM rate (DSD64 to 88200 Hz) */
 #define DSD2PCM_DEFAULT_DECIMATION 32
 
-/** DSD64 sample rate */
-#define DSD64_SAMPLE_RATE 2822400
-
-/** SACD frame rate */
-#define SACD_FRAME_RATE 75
-
-/** Maximum batch size for concatenated DSD data */
-#define DSD2PCM_MAX_BATCH_SIZE 32
-
-/** DSD bytes per channel per SACD frame (588 samples * 8 bits = 4704) */
-#define DSD_BYTES_PER_CHANNEL_FRAME 4704
-
-/*============================================================================
- * DSD2PCM Transform Context
- *============================================================================*/
-
 typedef struct dsdpipe_transform_dsd2pcm_ctx_s {
-    /* libdsdpcm decoder handle */
     dsdpcm_decoder_t *decoder;
 
     /* Configuration */
     dsdpipe_pcm_quality_t quality;
     bool use_fp64;
-    int pcm_sample_rate;
+    int pcm_sample_rate;            /**< Requested output rate, 0 = default */
 
-    /* Format information */
+    /* Set by init */
     dsdpipe_format_t input_format;
     dsdpipe_format_t output_format;
-    bool is_initialized;
+    size_t dsd_frame_bytes;         /**< Input bytes per frame, all channels */
+    size_t pcm_frame_bytes;         /**< Output bytes per frame, all channels */
 
-    /* Cached conversion parameters */
-    dsdpcm_conv_type_t conv_type;
-    dsdpcm_precision_t precision;
-
-    /* Batch processing buffers (allocated on first batch call) */
-    uint8_t *batch_dsd_buffer;        /**< Concatenated DSD input */
-    uint8_t *batch_pcm_buffer;        /**< Concatenated PCM output */
-    size_t batch_dsd_capacity;        /**< Capacity of DSD buffer */
-    size_t batch_pcm_capacity;        /**< Capacity of PCM buffer */
-
-    /* Statistics */
-    uint64_t frames_processed;
-    uint64_t samples_out;
-    uint64_t bytes_in;
-    uint64_t bytes_out;
+    /* The converter takes whole frames only; shorter input waits here */
+    uint8_t *pending;
+    size_t pending_size;
 } dsdpipe_transform_dsd2pcm_ctx_t;
 
 /*============================================================================
@@ -109,359 +76,166 @@ static dsdpcm_conv_type_t quality_to_conv_type(dsdpipe_pcm_quality_t quality)
  *============================================================================*/
 
 static int dsd2pcm_transform_init(void *ctx, const dsdpipe_format_t *input_format,
-                                  dsdpipe_format_t *output_format)
+                                  dsdpipe_format_t *output_format, size_t *batch_size)
 {
     dsdpipe_transform_dsd2pcm_ctx_t *dsd2pcm_ctx =
         (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
-    int ret;
 
-    if (!dsd2pcm_ctx || !input_format || !output_format) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    /* Input must be DSD */
     if (input_format->type != DSDPIPE_FORMAT_DSD_RAW) {
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    /* Validate channel count */
-    if (input_format->channel_count < 1 || input_format->channel_count > 6) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
+    uint32_t pcm_rate = (dsd2pcm_ctx->pcm_sample_rate != 0)
+                        ? (uint32_t)dsd2pcm_ctx->pcm_sample_rate
+                        : input_format->sample_rate / DSD2PCM_DEFAULT_DECIMATION;
 
-    dsd2pcm_ctx->input_format = *input_format;
-
-    /* Calculate output sample rate if not specified */
-    if (dsd2pcm_ctx->pcm_sample_rate == 0) {
-        /* Default: DSD rate / 32 (e.g., 88200 for DSD64) */
-        dsd2pcm_ctx->pcm_sample_rate = (int)(input_format->sample_rate / DSD2PCM_DEFAULT_DECIMATION);
-    }
-
-    /* Determine conversion type and precision */
-    dsd2pcm_ctx->conv_type = quality_to_conv_type(dsd2pcm_ctx->quality);
-    dsd2pcm_ctx->precision = dsd2pcm_ctx->use_fp64
-                             ? DSDPCM_PRECISION_FP64
-                             : DSDPCM_PRECISION_FP32;
-
-    /* Create libdsdpcm decoder if not already created */
+    dsd2pcm_ctx->decoder = dsdpcm_create();
     if (!dsd2pcm_ctx->decoder) {
-        dsd2pcm_ctx->decoder = dsdpcm_create();
-        if (!dsd2pcm_ctx->decoder) {
-            return DSDPIPE_ERROR_OUT_OF_MEMORY;
-        }
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    /* Initialize the decoder */
-    ret = dsdpcm_init(
-        dsd2pcm_ctx->decoder,
-        input_format->channel_count,
-        input_format->frame_rate > 0 ? input_format->frame_rate : SACD_FRAME_RATE,
-        input_format->sample_rate,
-        (size_t)dsd2pcm_ctx->pcm_sample_rate,
-        dsd2pcm_ctx->conv_type,
-        dsd2pcm_ctx->precision,
-        NULL  /* No custom FIR filter */
-    );
-
+    int ret = dsdpcm_init(dsd2pcm_ctx->decoder,
+                          input_format->channel_count,
+                          input_format->frame_rate,
+                          input_format->sample_rate,
+                          pcm_rate,
+                          quality_to_conv_type(dsd2pcm_ctx->quality),
+                          dsd2pcm_ctx->use_fp64 ? DSDPCM_PRECISION_FP64
+                                                : DSDPCM_PRECISION_FP32,
+                          NULL);
+    if (ret == DSDPCM_ERR_UNSUPPORTED) {
+        return DSDPIPE_ERROR_UNSUPPORTED;
+    }
+    if (ret == DSDPCM_ERR_ALLOC_FAILED) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
     if (ret != DSDPCM_OK) {
         return DSDPIPE_ERROR_PCM_CONVERT;
     }
 
-    /* Setup output format */
+    dsd2pcm_ctx->input_format = *input_format;
     dsd2pcm_ctx->output_format.type = dsd2pcm_ctx->use_fp64
                                       ? DSDPIPE_FORMAT_PCM_FLOAT64
                                       : DSDPIPE_FORMAT_PCM_FLOAT32;
-    dsd2pcm_ctx->output_format.sample_rate = (uint32_t)dsd2pcm_ctx->pcm_sample_rate;
+    dsd2pcm_ctx->output_format.sample_rate = pcm_rate;
     dsd2pcm_ctx->output_format.channel_count = input_format->channel_count;
     dsd2pcm_ctx->output_format.bits_per_sample = dsd2pcm_ctx->use_fp64 ? 64 : 32;
     dsd2pcm_ctx->output_format.frame_rate = input_format->frame_rate;
 
+    dsd2pcm_ctx->dsd_frame_bytes = dsdpipe_dsd_frame_bytes(input_format);
+    dsd2pcm_ctx->pcm_frame_bytes = dsdpipe_pcm_frame_bytes(&dsd2pcm_ctx->output_format);
+
+    dsd2pcm_ctx->pending = (uint8_t *)sa_malloc(dsd2pcm_ctx->dsd_frame_bytes);
+    if (!dsd2pcm_ctx->pending) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
     *output_format = dsd2pcm_ctx->output_format;
-
-    /* Reset statistics */
-    dsd2pcm_ctx->frames_processed = 0;
-    dsd2pcm_ctx->samples_out = 0;
-    dsd2pcm_ctx->bytes_in = 0;
-    dsd2pcm_ctx->bytes_out = 0;
-
-    dsd2pcm_ctx->is_initialized = true;
-    return DSDPIPE_OK;
-}
-
-static int dsd2pcm_transform_process(void *ctx, const dsdpipe_buffer_t *input,
-                                     dsdpipe_buffer_t *output)
-{
-    dsdpipe_transform_dsd2pcm_ctx_t *dsd2pcm_ctx =
-        (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
-    int ret;
-    size_t pcm_samples = 0;
-
-    if (!dsd2pcm_ctx || !input || !output) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    if (!dsd2pcm_ctx->is_initialized || !dsd2pcm_ctx->decoder) {
-        return DSDPIPE_ERROR_NOT_CONFIGURED;
-    }
-
-    /* Perform the conversion based on precision */
-    if (dsd2pcm_ctx->use_fp64) {
-        ret = dsdpcm_convert_fp64(
-            dsd2pcm_ctx->decoder,
-            input->data,
-            input->size,
-            (dsdpcm_sample64_t *)output->data,
-            &pcm_samples
-        );
-    } else {
-        ret = dsdpcm_convert_fp32(
-            dsd2pcm_ctx->decoder,
-            input->data,
-            input->size,
-            (dsdpcm_sample32_t *)output->data,
-            &pcm_samples
-        );
-    }
-
-    if (ret != DSDPCM_OK) {
-        return DSDPIPE_ERROR_PCM_CONVERT;
-    }
-
-    /* Calculate output size in bytes */
-    size_t bytes_per_sample = dsd2pcm_ctx->use_fp64 ? sizeof(double) : sizeof(float);
-    output->size = pcm_samples * bytes_per_sample;
-
-    /* Copy metadata from input to output */
-    output->format = dsd2pcm_ctx->output_format;
-    output->frame_number = input->frame_number;
-    output->sample_offset = input->sample_offset;
-    output->track_number = input->track_number;
-    output->flags = input->flags;
-
-    /* Update statistics */
-    dsd2pcm_ctx->frames_processed++;
-    dsd2pcm_ctx->samples_out += pcm_samples;
-    dsd2pcm_ctx->bytes_in += input->size;
-    dsd2pcm_ctx->bytes_out += output->size;
-
+    *batch_size = DSDPIPE_STEP_SIZE;
     return DSDPIPE_OK;
 }
 
 /**
- * @brief Batch process multiple DSD frames with optimized single conversion
- *
- * Unlike DST's true parallel batch processing, DSD-to-PCM requires sequential
- * processing due to FIR filter state. However, by concatenating multiple frames
- * into a single large buffer and converting in one call, we allow the TBB-based
- * channel parallelism in libdsdpcm to work more efficiently with larger data.
- *
- * This approach significantly reduces per-frame overhead and improves
- * cache utilization.
+ * @brief Convert one frame and append it to the output buffer
  */
-static int dsd2pcm_transform_process_batch(void *ctx,
-                                            const uint8_t *inputs[],
-                                            const size_t input_sizes[],
-                                            uint8_t *outputs[],
-                                            size_t output_sizes[],
-                                            size_t count)
+static int convert_frame(dsdpipe_transform_dsd2pcm_ctx_t *ctx, const uint8_t *dsd,
+                         dsdpipe_buffer_t *output)
 {
-    dsdpipe_transform_dsd2pcm_ctx_t *dsd2pcm_ctx =
-        (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
-
-    if (!dsd2pcm_ctx || !inputs || !input_sizes || !outputs || !output_sizes) {
-        return DSDPIPE_ERROR_INVALID_ARG;
+    if (output->capacity - output->size < ctx->pcm_frame_bytes) {
+        return DSDPIPE_ERROR_INTERNAL;
     }
 
-    if (!dsd2pcm_ctx->is_initialized || !dsd2pcm_ctx->decoder) {
-        return DSDPIPE_ERROR_NOT_CONFIGURED;
-    }
-
-    if (count == 0) {
-        return DSDPIPE_OK;
-    }
-
-    /* Validate sample rates are set */
-    if (dsd2pcm_ctx->output_format.sample_rate == 0 ||
-        dsd2pcm_ctx->input_format.sample_rate == 0) {
-        return DSDPIPE_ERROR_NOT_CONFIGURED;
-    }
-
-    /* Calculate total DSD input size */
-    size_t total_dsd_size = 0;
-    for (size_t i = 0; i < count; i++) {
-        total_dsd_size += input_sizes[i];
-    }
-
-    /* Estimate PCM output size
-     * DSD: 1 byte = 8 DSD samples (interleaved for all channels)
-     * PCM: samples = DSD samples / decimation ratio
-     * For DSD64 (2.8224MHz) -> 88.2kHz: decimation = 32
-     */
-    size_t decimation = dsd2pcm_ctx->input_format.sample_rate /
-                        dsd2pcm_ctx->output_format.sample_rate;
-    if (decimation == 0) {
-        decimation = 32;  /* Default for DSD64 -> 88.2kHz */
-    }
-    size_t bytes_per_sample = dsd2pcm_ctx->use_fp64 ? sizeof(double) : sizeof(float);
-    size_t est_pcm_samples = (total_dsd_size * 8) / decimation;
-    est_pcm_samples += 4096;  /* Margin for filter delay */
-    size_t required_pcm_size = est_pcm_samples * bytes_per_sample;
-
-    /* Ensure batch buffers are allocated and large enough */
-    if (dsd2pcm_ctx->batch_dsd_capacity < total_dsd_size) {
-        uint8_t *new_buf = (uint8_t *)sa_realloc(dsd2pcm_ctx->batch_dsd_buffer,
-                                                  total_dsd_size);
-        if (!new_buf) {
-            return DSDPIPE_ERROR_OUT_OF_MEMORY;
-        }
-        dsd2pcm_ctx->batch_dsd_buffer = new_buf;
-        dsd2pcm_ctx->batch_dsd_capacity = total_dsd_size;
-    }
-
-    if (dsd2pcm_ctx->batch_pcm_capacity < required_pcm_size) {
-        uint8_t *new_buf = (uint8_t *)sa_realloc(dsd2pcm_ctx->batch_pcm_buffer,
-                                                  required_pcm_size);
-        if (!new_buf) {
-            return DSDPIPE_ERROR_OUT_OF_MEMORY;
-        }
-        dsd2pcm_ctx->batch_pcm_buffer = new_buf;
-        dsd2pcm_ctx->batch_pcm_capacity = required_pcm_size;
-    }
-
-    /* Concatenate all DSD input frames */
-    size_t offset = 0;
-    for (size_t i = 0; i < count; i++) {
-        memcpy(dsd2pcm_ctx->batch_dsd_buffer + offset, inputs[i], input_sizes[i]);
-        offset += input_sizes[i];
-    }
-
-    /* Convert all DSD data in one call */
-    int ret;
-    size_t total_pcm_samples = 0;
-
-    if (dsd2pcm_ctx->use_fp64) {
-        ret = dsdpcm_convert_fp64(
-            dsd2pcm_ctx->decoder,
-            dsd2pcm_ctx->batch_dsd_buffer,
-            total_dsd_size,
-            (dsdpcm_sample64_t *)dsd2pcm_ctx->batch_pcm_buffer,
-            &total_pcm_samples
-        );
-    } else {
-        ret = dsdpcm_convert_fp32(
-            dsd2pcm_ctx->decoder,
-            dsd2pcm_ctx->batch_dsd_buffer,
-            total_dsd_size,
-            (dsdpcm_sample32_t *)dsd2pcm_ctx->batch_pcm_buffer,
-            &total_pcm_samples
-        );
-    }
-
+    uint8_t *pcm = output->data + output->size;
+    size_t samples = 0;
+    int ret = ctx->use_fp64
+              ? dsdpcm_convert_fp64(ctx->decoder, dsd, ctx->dsd_frame_bytes,
+                                    (dsdpcm_sample64_t *)pcm, &samples)
+              : dsdpcm_convert_fp32(ctx->decoder, dsd, ctx->dsd_frame_bytes,
+                                    (dsdpcm_sample32_t *)pcm, &samples);
     if (ret != DSDPCM_OK) {
         return DSDPIPE_ERROR_PCM_CONVERT;
     }
 
-    /* Distribute PCM output back to individual frame buffers */
-    /* Each frame should get proportional PCM output based on input size ratio */
-    size_t pcm_offset = 0;
-    size_t total_output_bytes = total_pcm_samples * bytes_per_sample;
-
-    for (size_t i = 0; i < count; i++) {
-        /* Calculate this frame's share of PCM samples (proportional to DSD input) */
-        size_t frame_pcm_samples;
-        if (i == count - 1) {
-            /* Last frame gets remaining samples */
-            frame_pcm_samples = total_pcm_samples - (pcm_offset / bytes_per_sample);
-        } else {
-            /* Proportional distribution based on DSD input size */
-            frame_pcm_samples = (total_pcm_samples * input_sizes[i]) / total_dsd_size;
-        }
-
-        size_t frame_pcm_bytes = frame_pcm_samples * bytes_per_sample;
-
-        /* Copy PCM data to output buffer */
-        if (pcm_offset + frame_pcm_bytes <= total_output_bytes) {
-            memcpy(outputs[i], dsd2pcm_ctx->batch_pcm_buffer + pcm_offset, frame_pcm_bytes);
-            output_sizes[i] = frame_pcm_bytes;
-        } else {
-            /* Handle edge case: not enough samples remaining */
-            size_t remaining = total_output_bytes - pcm_offset;
-            if (remaining > 0) {
-                memcpy(outputs[i], dsd2pcm_ctx->batch_pcm_buffer + pcm_offset, remaining);
-            }
-            output_sizes[i] = remaining;
-        }
-
-        pcm_offset += frame_pcm_bytes;
-
-        /* Update statistics */
-        dsd2pcm_ctx->frames_processed++;
-        dsd2pcm_ctx->bytes_in += input_sizes[i];
-        dsd2pcm_ctx->bytes_out += output_sizes[i];
-    }
-
-    dsd2pcm_ctx->samples_out += total_pcm_samples;
-
+    output->size += ctx->pcm_frame_bytes;
     return DSDPIPE_OK;
 }
 
+static int dsd2pcm_transform_process_batch(void *ctx,
+                                           dsdpipe_buffer_t *const *inputs,
+                                           dsdpipe_buffer_t *const *outputs,
+                                           size_t count)
+{
+    dsdpipe_transform_dsd2pcm_ctx_t *dsd2pcm_ctx =
+        (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
+    const size_t frame_bytes = dsd2pcm_ctx->dsd_frame_bytes;
+    int result = DSDPIPE_OK;
+
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *data = inputs[i]->data;
+        size_t size = inputs[i]->size;
+
+        outputs[i]->size = 0;
+
+        while (size > 0 && result == DSDPIPE_OK) {
+            size_t used;
+
+            if (dsd2pcm_ctx->pending_size == 0 && size >= frame_bytes) {
+                used = frame_bytes;
+                result = convert_frame(dsd2pcm_ctx, data, outputs[i]);
+            } else {
+                used = frame_bytes - dsd2pcm_ctx->pending_size;
+                if (used > size) {
+                    used = size;
+                }
+                memcpy(dsd2pcm_ctx->pending + dsd2pcm_ctx->pending_size, data, used);
+                dsd2pcm_ctx->pending_size += used;
+                if (dsd2pcm_ctx->pending_size == frame_bytes) {
+                    result = convert_frame(dsd2pcm_ctx, dsd2pcm_ctx->pending, outputs[i]);
+                    dsd2pcm_ctx->pending_size = 0;
+                }
+            }
+
+            data += used;
+            size -= used;
+        }
+    }
+
+    return result;
+}
+
+/**
+ * @brief Convert the pending partial frame, padded with silence
+ *
+ * The filter history carries over to the next track, so consecutive tracks
+ * join without a gap.
+ */
 static int dsd2pcm_transform_flush(void *ctx, dsdpipe_buffer_t *output)
 {
     dsdpipe_transform_dsd2pcm_ctx_t *dsd2pcm_ctx =
         (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
+    const dsdpipe_format_t *in = &dsd2pcm_ctx->input_format;
+    const dsdpipe_format_t *out = &dsd2pcm_ctx->output_format;
+    size_t pending = dsd2pcm_ctx->pending_size;
 
-    if (!dsd2pcm_ctx) {
-        return DSDPIPE_ERROR_INVALID_ARG;
+    output->size = 0;
+    if (pending == 0) {
+        return DSDPIPE_OK;
     }
 
-    /*
-     * libdsdpcm uses FIR filters which have inherent delay.
-     * The filter delay can be queried via dsdpcm_get_delay().
-     * However, for simplicity, we don't flush tail samples here.
-     * The filter delay is typically small and the audio quality
-     * impact of not flushing is minimal for typical use cases.
-     *
-     * If precise sample-accurate output is needed, the caller
-     * should account for the filter delay separately.
-     */
-    (void)output;
+    memset(dsd2pcm_ctx->pending + pending, DSDPIPE_DSD_SILENCE,
+           dsd2pcm_ctx->dsd_frame_bytes - pending);
+    dsd2pcm_ctx->pending_size = 0;
 
+    int result = convert_frame(dsd2pcm_ctx, dsd2pcm_ctx->pending, output);
+    if (result != DSDPIPE_OK) {
+        return result;
+    }
+
+    uint64_t dsd_samples = (uint64_t)(pending / in->channel_count) * 8;
+    uint64_t pcm_samples = (dsd_samples * out->sample_rate + in->sample_rate - 1)
+                           / in->sample_rate;
+    output->size = (size_t)pcm_samples * out->channel_count * (out->bits_per_sample / 8);
     return DSDPIPE_OK;
-}
-
-static void dsd2pcm_transform_reset(void *ctx)
-{
-    dsdpipe_transform_dsd2pcm_ctx_t *dsd2pcm_ctx =
-        (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
-
-    if (!dsd2pcm_ctx) {
-        return;
-    }
-
-    /* Free and recreate the decoder to reset internal filter state */
-    if (dsd2pcm_ctx->decoder) {
-        dsdpcm_free(dsd2pcm_ctx->decoder);
-    }
-
-    /* Free batch buffers - will be reallocated on demand */
-    if (dsd2pcm_ctx->batch_dsd_buffer) {
-        sa_free(dsd2pcm_ctx->batch_dsd_buffer);
-        dsd2pcm_ctx->batch_dsd_buffer = NULL;
-        dsd2pcm_ctx->batch_dsd_capacity = 0;
-    }
-    if (dsd2pcm_ctx->batch_pcm_buffer) {
-        sa_free(dsd2pcm_ctx->batch_pcm_buffer);
-        dsd2pcm_ctx->batch_pcm_buffer = NULL;
-        dsd2pcm_ctx->batch_pcm_capacity = 0;
-    }
-
-    /* Reset statistics */
-    dsd2pcm_ctx->frames_processed = 0;
-    dsd2pcm_ctx->samples_out = 0;
-    dsd2pcm_ctx->bytes_in = 0;
-    dsd2pcm_ctx->bytes_out = 0;
-
-    dsd2pcm_ctx->is_initialized = false;
 }
 
 static void dsd2pcm_transform_destroy(void *ctx)
@@ -473,22 +247,8 @@ static void dsd2pcm_transform_destroy(void *ctx)
         return;
     }
 
-    /* Destroy libdsdpcm decoder */
-    if (dsd2pcm_ctx->decoder) {
-        dsdpcm_destroy(dsd2pcm_ctx->decoder);
-        dsd2pcm_ctx->decoder = NULL;
-    }
-
-    /* Free batch buffers */
-    if (dsd2pcm_ctx->batch_dsd_buffer) {
-        sa_free(dsd2pcm_ctx->batch_dsd_buffer);
-        dsd2pcm_ctx->batch_dsd_buffer = NULL;
-    }
-    if (dsd2pcm_ctx->batch_pcm_buffer) {
-        sa_free(dsd2pcm_ctx->batch_pcm_buffer);
-        dsd2pcm_ctx->batch_pcm_buffer = NULL;
-    }
-
+    dsdpcm_destroy(dsd2pcm_ctx->decoder);
+    sa_free(dsd2pcm_ctx->pending);
     sa_free(dsd2pcm_ctx);
 }
 
@@ -498,16 +258,8 @@ static void dsd2pcm_transform_destroy(void *ctx)
 
 static const dsdpipe_transform_ops_t s_dsd2pcm_transform_ops = {
     .init = dsd2pcm_transform_init,
-    .process = dsd2pcm_transform_process,
-    /*
-     * Batch processing enabled: The C wrapper (dsdpcm_wrapper.cpp) now
-     * handles large inputs by internally chunking them into frame-sized
-     * pieces before passing to the C++ engine. This allows batch processing
-     * at the pipeline level while respecting the engine's buffer constraints.
-     */
     .process_batch = dsd2pcm_transform_process_batch,
     .flush = dsd2pcm_transform_flush,
-    .reset = dsd2pcm_transform_reset,
     .destroy = dsd2pcm_transform_destroy
 };
 
@@ -551,12 +303,9 @@ int dsdpipe_transform_dsd2pcm_create(dsdpipe_transform_t **transform,
     ctx->quality = quality;
     ctx->use_fp64 = use_fp64;
     ctx->pcm_sample_rate = pcm_sample_rate;
-    ctx->decoder = NULL;
-    ctx->is_initialized = false;
 
     new_transform->ops = &s_dsd2pcm_transform_ops;
     new_transform->ctx = ctx;
-    new_transform->is_initialized = false;
 
     *transform = new_transform;
     return DSDPIPE_OK;

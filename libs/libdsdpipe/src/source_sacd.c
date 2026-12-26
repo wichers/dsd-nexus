@@ -357,11 +357,8 @@ static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
         return DSDPIPE_ERROR_TRACK_NOT_FOUND;
     }
 
-    /* Check for end of track */
     if (sacd_ctx->current_frame >= sacd_ctx->track_frame_length) {
-        buffer->flags = DSDPIPE_BUF_FLAG_TRACK_END | DSDPIPE_BUF_FLAG_EOF;
-        buffer->size = 0;
-        return 1;  /* EOF indicator */
+        return DSDPIPE_END_OF_TRACK;
     }
 
     /* Calculate absolute frame number */
@@ -375,7 +372,7 @@ static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
                                         &frame_size);
 
     if (result != SACD_OK || frames_to_read == 0) {
-        return DSDPIPE_ERROR_READ;
+        frame_size = 0;
     }
 
     /* Ensure frame fits in output buffer */
@@ -392,20 +389,6 @@ static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
 
     buffer->size = frame_size;
     buffer->format = sacd_ctx->format;
-    buffer->track_number = sacd_ctx->current_track;
-    buffer->frame_number = sacd_ctx->current_frame;
-    buffer->flags = 0;
-
-    /* Set track start flag for first frame */
-    if (sacd_ctx->current_frame == 0) {
-        buffer->flags |= DSDPIPE_BUF_FLAG_TRACK_START;
-    }
-
-    /* Set track end flag for last frame */
-    if (sacd_ctx->current_frame == sacd_ctx->track_frame_length - 1) {
-        buffer->flags |= DSDPIPE_BUF_FLAG_TRACK_END;
-    }
-
     sacd_ctx->current_frame++;
 
     return DSDPIPE_OK;

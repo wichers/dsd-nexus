@@ -34,12 +34,14 @@ Each source is responsible for:
 - Knowing how many tracks exist (`get_track_count`)
 - Seeking to a specific track (`seek_track`)
 - Reading frames sequentially (`read_frame`)
-- Signaling track end via `dsdpipe_BUF_FLAG_TRACK_END`
+- Returning `DSDPIPE_END_OF_TRACK` after the last frame. Data that ends early is a read error, not the end of a track
+
+A frame is 1/75 second of audio. Only the last frame of a track may be shorter. A source returns an empty frame for one that is missing or damaged.
 
 Track boundary information comes from the source's native format:
 - **SACD**: Master TOC / Area TOC contains track start positions
-- **DSDIFF**: Marker chunks define track boundaries
-- **DSF**: Single track per file (track count = 1)
+- **DSDIFF**: `TRACK_START` markers begin a track. It ends at the next `TRACK_STOP` or `TRACK_START`, or at the end of the audio. Without markers the file is one track. A DST file without an index is read from the start to reach a later track
+- **DSF**: Single track per file (track count = 1). The padding of the last block is not part of the track
 
 ### 3. Sinks Receive Track Notifications
 
@@ -54,84 +56,92 @@ This allows sinks to:
 
 ### 4. Transforms Are Auto-Inserted
 
-The pipeline automatically inserts transforms based on source format and sink requirements:
+When a run starts, the pipeline chooses for each sink where it takes its data from, and creates only the transforms that needs:
 
-```c
-/* If source=DST and sinks need DSD, insert DST decoder */
-if (source_format == DST && needs_dsd && !can_accept_dst) {
-    pipe->dst_decoder = create_dst_decoder();
-}
+| Sink | Input | Transforms |
+|------|-------|------------|
+| WAV, FLAC | PCM | DST decoder (DST source), DSD-to-PCM converter |
+| DSDIFF with `write_dst`, DST source | DST frames as read | none |
+| DSF, other DSDIFF | DSD | DST decoder (DST source) |
+| Print, XML, CUE, ID3 | metadata only | none |
 
-/* If any sink needs PCM, insert DSD-to-PCM converter */
-if (needs_pcm) {
-    pipe->dsd2pcm = create_dsd2pcm_converter();
-}
-```
+- The DST decoder supports 2822400 Hz only
+- There is one PCM converter. Its rate is the `sample_rate` of the WAV sinks, or 1/32 of the DSD rate if that is 0. WAV sinks that ask for different rates make the run fail with `DSDPIPE_ERROR_INVALID_ARG`
+- The converter supports DSD rates of the 44.1 kHz family. Others fail with `DSDPIPE_ERROR_UNSUPPORTED`, see `dsdpcm_init()` for the exact limits
+- Converter state carries over from one track to the next, so tracks that follow each other play without a gap
 
 ### 5. Multiple Simultaneous Sinks
 
 A single pipeline can write to multiple sinks simultaneously:
 
 ```c
-dsdpipe_add_sink_dsf(pipe, "output.dsf", true);      // DSF with ID3
-dsdpipe_add_sink_dsdiff(pipe, "master.dff", 0, 1);   // Edit master
-dsdpipe_add_sink_wav(pipe, "output.wav", 24, 88200); // 24-bit WAV
+dsdpipe_add_sink_dsf(pipe, "output", true);                  // DSF with ID3
+dsdpipe_add_sink_dsdiff(pipe, "output", false, true, true);  // Edit master
+dsdpipe_add_sink_wav(pipe, "output", 24, 88200);             // 24-bit WAV
 ```
 
-Each frame is routed to sinks based on their capabilities:
-- DSD sinks receive DSD data
-- PCM sinks receive PCM data (after DSD2PCM transform)
-- DST sinks can receive compressed DST data directly
+DST passthrough and decoded outputs can be combined in one run.
 
 ## Data Flow
 
 ```
 dsdpipe_run():
+    choose the input of each sink, create transforms and buffer pools
+    open all sinks
+
     for each selected track:
-        source->seek_track(track_number)
+        for each sink: track_start(track_number, metadata)
 
-        for each sink:
-            sink->track_start(track_number, metadata)
+        reader thread:                      calling thread:
+            source->seek_track()                while frames are left:
+            while not end of track:                 take a batch of frames
+                source->read_frame()    -->         decode DST
+                queue the frame                     for every DSDPIPE_STEP_SIZE frames:
+                                                        write to sinks that keep DST
+                                                        write to DSD sinks
+                                                        convert to PCM
+                                                        write to PCM sinks
+                                                        report progress, check for cancel
+                                                write the last partial PCM frame
 
-        while not end_of_track:
-            buffer = source->read_frame()
+        for each sink: track_end(track_number)
 
-            if dst_decoder and buffer is DST:
-                buffer = dst_decoder->process(buffer)
-
-            write_to_dsd_sinks(buffer)
-
-            if dsd2pcm:
-                pcm_buffer = dsd2pcm->process(buffer)
-                write_to_pcm_sinks(pcm_buffer)
-
-        for each sink:
-            sink->track_end(track_number)
-
-    for each sink:
-        sink->finalize()
+    for each sink: finalize()
+    close all sinks, also after an error
+    destroy transforms and buffer pools
 ```
+
+`track_end()` and `finalize()` complete the output files, so their errors fail the run. After an error or a cancellation the sinks are closed and output files may be incomplete.
+
+A batch is `DSDPIPE_STEP_SIZE` frames, or with a DST decoder `DST_FRAMES_PER_THREAD` frames for each of its threads, so that they decode in groups. Up to three batches are in memory at a time: queued, being decoded, and decoded.
+
+A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning tells how many frames of a track this concerns. A track without any readable frame fails the run.
 
 ## Buffer Management
 
-Buffers use reference counting via `libsautil/buffer.h` (`sa_buffer_pool_t`):
+Buffers use reference counting via `libsautil/buffer.h` (`sa_buffer_pool_t`). The pools are sized for one frame of the source format and of the PCM format:
 
 ```c
-buffer = dsdpipe_buffer_alloc_dsd(pipe);  // Get from pool
-dsdpipe_buffer_unref(buffer);              // Release (returns to pool automatically)
+buffer = dsdpipe_buffer_alloc(pipe->dsd_pool);  // Get from pool
+dsdpipe_buffer_unref(buffer);                   // Release (returns to pool automatically)
 ```
 
 ## Error Handling
 
-- Functions return `dsdpipe_OK` (0) on success, negative error codes on failure
+- Functions return `DSDPIPE_OK` (0) on success, negative error codes on failure
 - `dsdpipe_get_error_message(pipe)` returns detailed error string
 - `dsdpipe_error_string(code)` converts error code to string
 
 ## Thread Safety
 
-- `dsdpipe_cancel(pipe)` is thread-safe (uses atomics)
-- Pipeline checks cancellation flag between frames
+- `dsdpipe_cancel(pipe)` can be called from any thread and from a signal handler
+- A cancellation takes effect after the current step or DST batch and lasts until `dsdpipe_reset()`. Until then `dsdpipe_run()` returns `DSDPIPE_ERROR_CANCELLED`
 - Progress callback can return non-zero to cancel
+- All other functions must be called from one thread at a time. While a run is active, adding, clearing or resetting returns `DSDPIPE_ERROR_ALREADY_RUNNING`
+
+## ID3 Tags
+
+`src/id3_parser.c` reads tags with id3dev, which trusts the sizes inside a tag. It is therefore given a copy with only the text and comment frames whose sizes were checked. Damaged frames are skipped and do not fail the source.
 
 ## API Summary
 
@@ -152,9 +162,12 @@ int dsdpipe_select_all_tracks(pipe);
 
 // Sinks
 int dsdpipe_add_sink_dsf(pipe, path, write_id3);
-int dsdpipe_add_sink_dsdiff(pipe, path, write_dst, edit_master);
+int dsdpipe_add_sink_dsdiff(pipe, path, write_dst, edit_master, write_id3);
 int dsdpipe_add_sink_wav(pipe, path, bit_depth, sample_rate);
 int dsdpipe_add_sink_flac(pipe, path, bit_depth, compression);
+int dsdpipe_add_sink_print(pipe, path);              // NULL = stdout
+int dsdpipe_add_sink_xml(pipe, path);
+int dsdpipe_add_sink_cue(pipe, path, audio_filename);
 
 // Execution
 int dsdpipe_set_progress_callback(pipe, callback, userdata);
@@ -168,12 +181,12 @@ void dsdpipe_cancel(pipe);
 dsdpipe_t *pipe = dsdpipe_create();
 
 // Configure source
-dsdpipe_set_source_sacd(pipe, "album.iso", dsdpipe_CHANNEL_STEREO);
+dsdpipe_set_source_sacd(pipe, "album.iso", DSDPIPE_CHANNEL_STEREO);
 dsdpipe_select_tracks_str(pipe, "1-5");
 
 // Add outputs
 dsdpipe_add_sink_dsf(pipe, "output/album", true);
-dsdpipe_add_sink_dsdiff(pipe, "output/master.dff", false, true);
+dsdpipe_add_sink_dsdiff(pipe, "output/album", false, true, true);
 
 // Run
 dsdpipe_set_progress_callback(pipe, my_progress_handler, NULL);
@@ -188,12 +201,18 @@ dsdpipe_destroy(pipe);
 libs/libdsdpipe/
 ├── include/libdsdpipe/
 │   ├── dsdpipe.h          # Public API
+│   ├── metadata_tags.h     # Metadata tag storage
 │   └── version.h           # Version macros
 └── src/
     ├── dsdpipe.c          # Pipeline implementation
     ├── dsdpipe_internal.h # Internal structures
+    ├── reader_thread.c     # Reads one track into the frame queue
+    ├── frame_queue.c       # Bounded queue between reader and pipeline
     ├── track_select.c      # Track selection parsing
     ├── metadata.c          # Metadata utilities
+    ├── metadata_tags.c     # Metadata tag storage
+    ├── id3_parser.c        # ID3v2 tag to metadata
+    ├── id3_render.c        # Metadata to ID3v2.4 tag
     ├── source_sacd.c       # SACD ISO source
     ├── source_dsdiff.c     # DSDIFF source
     ├── source_dsf.c        # DSF source
@@ -201,6 +220,10 @@ libs/libdsdpipe/
     ├── sink_dsdiff.c       # DSDIFF sink (+ edit master)
     ├── sink_wav.c          # WAV sink
     ├── sink_flac.c         # FLAC sink
+    ├── sink_print.c        # Text metadata sink
+    ├── sink_xml.c          # XML metadata sink
+    ├── sink_cuesheet.c     # CUE sheet sink
+    ├── sink_id3.c          # ID3 tag file sink
     ├── transform_dst.c     # DST decoder wrapper
     └── transform_dsd2pcm.c # DSD-to-PCM wrapper
 ```

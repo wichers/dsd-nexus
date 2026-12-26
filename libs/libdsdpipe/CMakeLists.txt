@@ -33,6 +33,7 @@ set(DSDPIPE_SOURCES
     src/sink_print.c
     src/sink_cuesheet.c
     src/sink_xml.c
+    src/id3_render.c
     src/sink_id3.c
     src/transform_dst.c
     src/transform_dsd2pcm.c

@@ -346,23 +346,23 @@ static char *generate_track_filename(const char *base_path,
 /**
  * @brief Close the current track file if open
  */
-static void close_current_track(dsdpipe_sink_dsf_ctx_t *dsf_ctx)
+static int close_current_track(dsdpipe_sink_dsf_ctx_t *dsf_ctx)
 {
-    if (!dsf_ctx->track_is_open || !dsf_ctx->dsf_handle) {
-        return;
+    if (!dsf_ctx->dsf_handle) {
+        return DSDPIPE_OK;
     }
 
-    /* Finalize and close DSF file */
-    dsf_finalize(dsf_ctx->dsf_handle);
-    dsf_close(dsf_ctx->dsf_handle);
+    int finalize_result = dsf_finalize(dsf_ctx->dsf_handle);
+    int close_result = dsf_close(dsf_ctx->dsf_handle);
     dsf_free(dsf_ctx->dsf_handle);
 
     dsf_ctx->dsf_handle = NULL;
     dsf_ctx->track_is_open = false;
 
-    /* Clear track metadata */
-    dsdpipe_metadata_free(&dsf_ctx->track_metadata);
-    dsdpipe_metadata_init(&dsf_ctx->track_metadata);
+    if (finalize_result != DSF_SUCCESS || close_result != DSF_SUCCESS) {
+        return DSDPIPE_ERROR_FILE_WRITE;
+    }
+    return DSDPIPE_OK;
 }
 
 /*============================================================================
@@ -422,6 +422,7 @@ static void dsf_sink_close(void *ctx)
 
     /* Close any open track */
     close_current_track(dsf_ctx);
+    dsdpipe_metadata_free(&dsf_ctx->track_metadata);
 
     /* Free album metadata */
     if (dsf_ctx->have_album_metadata) {
@@ -506,6 +507,7 @@ static int dsf_sink_track_end(void *ctx, uint8_t track_number)
     dsdpipe_sink_dsf_ctx_t *dsf_ctx = (dsdpipe_sink_dsf_ctx_t *)ctx;
     uint8_t id3_buffer[DSF_ID3_BUFFER_SIZE];
     size_t id3_size;
+    int result = DSDPIPE_OK;
 
     if (!dsf_ctx) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -522,13 +524,16 @@ static int dsf_sink_track_end(void *ctx, uint8_t track_number)
         id3_size = build_id3_tag(id3_buffer, sizeof(id3_buffer),
                                  dsf_ctx->have_album_metadata ? &dsf_ctx->album_metadata : NULL,
                                  &dsf_ctx->track_metadata);
-        if (id3_size > 0) {
-            dsf_write_metadata(dsf_ctx->dsf_handle, id3_buffer, id3_size);
+        if (id3_size > 0 &&
+            dsf_write_metadata(dsf_ctx->dsf_handle, id3_buffer, id3_size) != DSF_SUCCESS) {
+            result = DSDPIPE_ERROR_FILE_WRITE;
         }
     }
 
-    /* Close the track file */
-    close_current_track(dsf_ctx);
+    int close_result = close_current_track(dsf_ctx);
+    if (result != DSDPIPE_OK || close_result != DSDPIPE_OK) {
+        return DSDPIPE_ERROR_FILE_WRITE;
+    }
 
     dsf_ctx->tracks_written++;
     return DSDPIPE_OK;
@@ -579,10 +584,7 @@ static int dsf_sink_finalize(void *ctx)
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    /* Close any open track */
-    close_current_track(dsf_ctx);
-
-    return DSDPIPE_OK;
+    return close_current_track(dsf_ctx);
 }
 
 static uint32_t dsf_sink_get_capabilities(void *ctx)
@@ -657,8 +659,12 @@ int dsdpipe_sink_dsf_create(dsdpipe_sink_t **sink,
     new_sink->ctx = ctx;
     new_sink->config = *config;
     new_sink->config.path = dsdpipe_strdup(config->path);
-    new_sink->caps = dsf_sink_get_capabilities(ctx);
     new_sink->is_open = false;
+    if (!new_sink->config.path) {
+        sa_free(ctx);
+        sa_free(new_sink);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
 
     *sink = new_sink;
     return DSDPIPE_OK;

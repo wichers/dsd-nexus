@@ -177,7 +177,7 @@ static const char *skip_whitespace(const char *str)
  * @brief Parse an unsigned integer from string
  *
  * @param str Input string pointer (updated on success)
- * @param value Output value
+ * @param value Output value; numbers above DSDPIPE_MAX_TRACKS stay above it
  * @return true on success, false if no number found
  */
 static bool parse_uint(const char **str, unsigned int *value)
@@ -189,7 +189,9 @@ static bool parse_uint(const char **str, unsigned int *value)
     p = skip_whitespace(p);
 
     while (*p >= '0' && *p <= '9') {
-        v = v * 10 + (unsigned int)(*p - '0');
+        if (v <= DSDPIPE_MAX_TRACKS) {
+            v = v * 10 + (unsigned int)(*p - '0');
+        }
         p++;
         found = true;
     }
@@ -219,8 +221,8 @@ int dsdpipe_track_selection_parse(dsdpipe_track_selection_t *sel,
         after = skip_whitespace(after);
         if (*after == '\0') {
             /* Add all tracks */
-            for (uint8_t t = 1; t <= max_track; t++) {
-                int result = dsdpipe_track_selection_add(sel, t);
+            for (unsigned int t = 1; t <= max_track; t++) {
+                int result = dsdpipe_track_selection_add(sel, (uint8_t)t);
                 if (result != DSDPIPE_OK) {
                     return result;
                 }

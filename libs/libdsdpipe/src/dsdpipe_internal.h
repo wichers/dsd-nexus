@@ -25,6 +25,7 @@
 #include <libsautil/buffer.h>
 
 #include <stdatomic.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,21 +38,18 @@ extern "C" {
 #define DSDPIPE_MAX_SINKS          8       /**< Maximum simultaneous sinks */
 #define DSDPIPE_MAX_TRACKS         255     /**< Maximum tracks to select */
 #define DSDPIPE_MAX_CHANNELS       6       /**< Maximum audio channels */
+#define DSDPIPE_MAX_SAMPLE_RATE    49152000 /**< Highest DSD rate (1024 * 48 kHz) */
 #define DSDPIPE_ERROR_MSG_SIZE     512     /**< Size of error message buffer */
 
-#define DSDPIPE_DSD_FRAME_SIZE     4704    /**< DSD frame size (588 samples * 8 bits) */
-#define DSDPIPE_MAX_DSD_SIZE       28224   /**< Max DSD data per frame (6ch * 4704) */
-#define DSDPIPE_MAX_DST_SIZE       28224   /**< Max DST compressed frame size */
-#define DSDPIPE_BUFFER_POOL_LIMIT  200     /**< Max buffers in pool (supports async reader) */
+/** Frames converted and written per step, about 0.2 s of audio. Each step ends
+ * with a progress report and a check for cancellation. */
+#define DSDPIPE_STEP_SIZE          16
 
-/*============================================================================
- * Buffer Flags
- *============================================================================*/
+/** DSD idle pattern, converts to digital silence */
+#define DSDPIPE_DSD_SILENCE        0x69
 
-#define DSDPIPE_BUF_FLAG_TRACK_START   (1U << 0)   /**< First frame of track */
-#define DSDPIPE_BUF_FLAG_TRACK_END     (1U << 1)   /**< Last frame of track */
-#define DSDPIPE_BUF_FLAG_EOF           (1U << 2)   /**< End of file/source */
-#define DSDPIPE_BUF_FLAG_DISCONTINUITY (1U << 3)   /**< Discontinuity in stream */
+/** Returned by a source's read_frame after the last frame of a track */
+#define DSDPIPE_END_OF_TRACK       1
 
 /*============================================================================
  * Internal Buffer Structure
@@ -65,12 +63,34 @@ typedef struct dsdpipe_buffer_s {
     uint8_t *data;                  /**< Pointer to audio data (== ref->data) */
     size_t size;                    /**< Size of valid data */
     size_t capacity;                /**< Total buffer capacity */
-    uint64_t frame_number;          /**< Frame number in source */
-    uint64_t sample_offset;         /**< Sample offset from start */
-    uint8_t track_number;           /**< Track number (1-based) */
-    uint32_t flags;                 /**< DSDPIPE_BUF_FLAG_* */
     dsdpipe_format_t format;       /**< Audio format of this buffer */
 } dsdpipe_buffer_t;
+
+/**
+ * @brief Bytes of one uncompressed DSD frame, all channels
+ */
+static inline size_t dsdpipe_dsd_frame_bytes(const dsdpipe_format_t *format)
+{
+    return (size_t)(format->sample_rate / 8 / format->frame_rate) * format->channel_count;
+}
+
+/**
+ * @brief Room for any DST frame: one that does not compress is stored as DSD
+ *        behind a header byte
+ */
+static inline size_t dsdpipe_dst_frame_capacity(const dsdpipe_format_t *format)
+{
+    return dsdpipe_dsd_frame_bytes(format) + 1;
+}
+
+/**
+ * @brief Bytes of one PCM frame, all channels
+ */
+static inline size_t dsdpipe_pcm_frame_bytes(const dsdpipe_format_t *format)
+{
+    return (size_t)(format->sample_rate / format->frame_rate) *
+           format->channel_count * (format->bits_per_sample / 8);
+}
 
 /*============================================================================
  * Track Selection State
@@ -136,7 +156,10 @@ typedef struct dsdpipe_source_ops_s {
      * @brief Read next frame
      * @param ctx Source context
      * @param buffer Output buffer
-     * @return DSDPIPE_OK on success, or error code
+     * @return DSDPIPE_OK on success, DSDPIPE_END_OF_TRACK after the last
+     *         frame, or error code. Only the last frame of a track may be
+     *         shorter than a full frame. An empty frame is one that is missing
+     *         or damaged, and becomes silence.
      */
     int (*read_frame)(void *ctx, dsdpipe_buffer_t *buffer);
 
@@ -202,7 +225,20 @@ typedef enum dsdpipe_sink_caps_e {
 } dsdpipe_sink_caps_t;
 
 /**
+ * @brief Point in the pipeline a sink takes its data from
+ */
+typedef enum dsdpipe_stage_e {
+    DSDPIPE_STAGE_NONE = 0,        /**< Metadata only */
+    DSDPIPE_STAGE_SOURCE,          /**< DST frames as read */
+    DSDPIPE_STAGE_DSD,             /**< Uncompressed DSD */
+    DSDPIPE_STAGE_PCM              /**< Converted PCM */
+} dsdpipe_stage_t;
+
+/**
  * @brief Sink operations interface
+ *
+ * open may fail halfway and close may be called more than once, so close has
+ * to release whatever is present.
  */
 typedef struct dsdpipe_sink_ops_s {
     /**
@@ -274,7 +310,7 @@ typedef struct dsdpipe_sink_ops_s {
  */
 typedef struct dsdpipe_sink_config_s {
     dsdpipe_sink_type_t type;      /**< Sink type */
-    char *path;                     /**< Output path */
+    char *path;                     /**< Output path (NULL = stdout) */
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
     union {
         struct {
@@ -284,11 +320,10 @@ typedef struct dsdpipe_sink_config_s {
             bool write_dst;         /**< Keep DST compression */
             bool edit_master;       /**< Create edit master */
             bool write_id3;         /**< Write ID3 tag */
-            uint8_t track_selection_count; /**< Track count for edit master renumbering */
         } dsdiff;
         struct {
             int bit_depth;          /**< PCM bit depth */
-            int sample_rate;        /**< Output sample rate */
+            int sample_rate;        /**< Output sample rate (0 = default) */
         } wav;
         struct {
             int bit_depth;          /**< PCM bit depth */
@@ -305,7 +340,7 @@ typedef struct dsdpipe_sink_s {
     const dsdpipe_sink_ops_t *ops; /**< Operations */
     void *ctx;                      /**< Implementation context */
     dsdpipe_sink_config_t config;  /**< Configuration */
-    uint32_t caps;                  /**< Cached capabilities */
+    dsdpipe_stage_t stage;         /**< Input, chosen when a run starts */
     bool is_open;                   /**< Open state */
 } dsdpipe_sink_t;
 
@@ -322,51 +357,32 @@ typedef struct dsdpipe_transform_ops_s {
      * @param ctx Transform context
      * @param input_format Input audio format
      * @param output_format Output format (filled by transform)
+     * @param batch_size Most frames per process_batch call, and the number that
+     *                   gives the best throughput (filled by transform)
      * @return DSDPIPE_OK on success
      */
     int (*init)(void *ctx, const dsdpipe_format_t *input_format,
-                dsdpipe_format_t *output_format);
+                dsdpipe_format_t *output_format, size_t *batch_size);
 
     /**
-     * @brief Process a frame
+     * @brief Process up to batch_size frames
      * @param ctx Transform context
-     * @param input Input buffer
-     * @param output Output buffer
-     * @return DSDPIPE_OK on success
-     */
-    int (*process)(void *ctx, const dsdpipe_buffer_t *input,
-                   dsdpipe_buffer_t *output);
-
-    /**
-     * @brief Process multiple frames in parallel (batch API)
-     * @param ctx Transform context
-     * @param inputs Array of input data pointers
-     * @param input_sizes Array of input sizes
-     * @param outputs Array of output data pointers
-     * @param output_sizes Array of output sizes (filled by transform)
+     * @param inputs Input buffers
+     * @param outputs Output buffers, one per input; the transform sets size,
+     *                to 0 for a frame that is too damaged to process
      * @param count Number of frames
      * @return DSDPIPE_OK on success
-     *
-     * @note Optional - may be NULL if not supported
      */
-    int (*process_batch)(void *ctx,
-                         const uint8_t *inputs[], const size_t input_sizes[],
-                         uint8_t *outputs[], size_t output_sizes[],
-                         size_t count);
+    int (*process_batch)(void *ctx, dsdpipe_buffer_t *const *inputs,
+                         dsdpipe_buffer_t *const *outputs, size_t count);
 
     /**
-     * @brief Flush any pending output
+     * @brief Emit what is left at the end of a track (NULL if nothing can be)
      * @param ctx Transform context
-     * @param output Output buffer (may be NULL if no pending data)
-     * @return DSDPIPE_OK on success, or positive value if more data pending
+     * @param output Output buffer; size stays 0 if nothing is left
+     * @return DSDPIPE_OK on success
      */
     int (*flush)(void *ctx, dsdpipe_buffer_t *output);
-
-    /**
-     * @brief Reset transform state
-     * @param ctx Transform context
-     */
-    void (*reset)(void *ctx);
 
     /**
      * @brief Destroy transform context
@@ -381,9 +397,8 @@ typedef struct dsdpipe_transform_ops_s {
 typedef struct dsdpipe_transform_s {
     const dsdpipe_transform_ops_t *ops; /**< Operations */
     void *ctx;                      /**< Implementation context */
-    dsdpipe_format_t input_format; /**< Input format */
     dsdpipe_format_t output_format; /**< Output format */
-    bool is_initialized;            /**< Init state */
+    size_t batch_size;              /**< Most frames per process_batch call */
 } dsdpipe_transform_t;
 
 /*============================================================================
@@ -407,7 +422,7 @@ typedef enum dsdpipe_state_e {
 struct dsdpipe_s {
     /* State */
     dsdpipe_state_t state;         /**< Current state */
-    atomic_bool cancelled; /**< Cancellation flag (thread-safe) */
+    atomic_bool cancelled;         /**< Set from any thread or a signal handler */
 
     /* Error handling */
     dsdpipe_error_t last_error;    /**< Last error code */
@@ -423,9 +438,11 @@ struct dsdpipe_s {
     dsdpipe_sink_t *sinks[DSDPIPE_MAX_SINKS]; /**< Output sinks */
     int sink_count;                 /**< Number of configured sinks */
 
-    /* Transforms */
+    /* Transforms and pools, present only during a run */
     dsdpipe_transform_t *dst_decoder;   /**< DST decoder (auto-inserted) */
     dsdpipe_transform_t *dsd2pcm;       /**< DSD-to-PCM converter (auto-inserted) */
+    sa_buffer_pool_t *dsd_pool;     /**< Pool for DSD/DST buffers */
+    sa_buffer_pool_t *pcm_pool;     /**< Pool for PCM buffers */
 
     /* Conversion settings */
     dsdpipe_pcm_quality_t pcm_quality;  /**< PCM conversion quality */
@@ -433,11 +450,6 @@ struct dsdpipe_s {
 
     /* Filename generation settings */
     dsdpipe_track_format_t track_filename_format;  /**< Track filename format */
-
-    /* Buffer pools */
-    sa_buffer_pool_t *dsd_pool;     /**< Pool for DSD/DST buffers */
-    sa_buffer_pool_t *pcm_pool;     /**< Pool for PCM buffers */
-    bool pools_initialized;         /**< Pool init state */
 
     /* Progress */
     dsdpipe_progress_cb progress_callback; /**< Progress callback */
@@ -456,24 +468,15 @@ void dsdpipe_set_error(dsdpipe_t *pipe, dsdpipe_error_t error,
                         const char *format, ...);
 
 /**
- * @brief Initialize buffer pools
+ * @brief Close a file that was written to
+ * @return DSDPIPE_ERROR_FILE_WRITE if any write to it failed
  */
-int dsdpipe_init_pools(dsdpipe_t *pipe);
+int dsdpipe_close_written_file(FILE *file);
 
 /**
- * @brief Free buffer pools
+ * @brief Allocate a buffer from a pool
  */
-void dsdpipe_free_pools(dsdpipe_t *pipe);
-
-/**
- * @brief Allocate a buffer from the DSD pool
- */
-dsdpipe_buffer_t *dsdpipe_buffer_alloc_dsd(dsdpipe_t *pipe);
-
-/**
- * @brief Allocate a buffer from the PCM pool
- */
-dsdpipe_buffer_t *dsdpipe_buffer_alloc_pcm(dsdpipe_t *pipe);
+dsdpipe_buffer_t *dsdpipe_buffer_alloc(sa_buffer_pool_t *pool);
 
 /**
  * @brief Decrement buffer reference count (returns to pool when zero)
@@ -593,10 +596,11 @@ int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename);
 /**
  * @brief Create ID3 tag file sink
  */
-int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track);
+int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track,
+                            dsdpipe_track_format_t name_format);
 
 /**
- * @brief Destroy sink
+ * @brief Destroy sink (may be NULL)
  */
 void dsdpipe_sink_destroy(dsdpipe_sink_t *sink);
 
@@ -618,7 +622,7 @@ int dsdpipe_transform_dsd2pcm_create(dsdpipe_transform_t **transform,
                                       int pcm_sample_rate);
 
 /**
- * @brief Destroy transform
+ * @brief Destroy transform (may be NULL)
  */
 void dsdpipe_transform_destroy(dsdpipe_transform_t *transform);
 
