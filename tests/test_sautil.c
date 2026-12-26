@@ -256,6 +256,30 @@ static void test_make_path_shortens_names_between_characters(void **state)
     sa_free(path);
 }
 
+static void test_sanitize_filepath(void **state)
+{
+    static const char *const cases[][2] = {
+        { "./output", "./output" },
+        { "../a/../b", "../a/../b" },
+        { "/music/a.b/c.dsf", "/music/a.b/c.dsf" },
+        { "C:/what?/<x>|\"y\"*", "C:/what_/_x___y__" },
+        { "/a / b./..c../d", "/a/b/c/d" },
+        { "a/.../b", "a/_/b" },
+        { "a\tb\x7f/", "a_b_/" },
+        { "\xc3\xa9/\xe3\x81\x82", "\xc3\xa9/\xe3\x81\x82" },
+        { "", "" },
+    };
+    (void)state;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char *path = sa_strdup(cases[i][0]);
+        assert_non_null(path);
+        sa_sanitize_filepath(path, strlen(path) + 1);
+        assert_string_equal(path, cases[i][1]);
+        sa_free(path);
+    }
+}
+
 static void write_file(const char *path)
 {
     FILE *f = fopen(path, "wb");
@@ -543,6 +567,7 @@ int main(void)
         cmocka_unit_test(test_make_path_keeps_base_directory),
         cmocka_unit_test(test_make_path_components),
         cmocka_unit_test(test_make_path_shortens_names_between_characters),
+        cmocka_unit_test(test_sanitize_filepath),
         cmocka_unit_test(test_unique_path_numbers_existing_names),
         cmocka_unit_test(test_same_file),
         cmocka_unit_test(test_mkdir_p_reports_failure),
