@@ -336,3 +336,50 @@ char *sa_unique_path(const char *dir, const char *filename, const char *extensio
 
     return NULL;
 }
+
+/** Trim spaces and dots around one component, except in "." and "..". Returns its new length. */
+static size_t trim_component(char *s, size_t len)
+{
+    size_t start = 0;
+
+    if ((len == 1 && s[0] == '.') || (len == 2 && s[0] == '.' && s[1] == '.'))
+        return len;
+
+    while (start < len && (s[start] == '.' || sa_isspace((unsigned char)s[start])))
+        start++;
+    while (len > start && (s[len - 1] == '.' || sa_isspace((unsigned char)s[len - 1])))
+        len--;
+
+    memmove(s, s + start, len - start);
+    return len - start;
+}
+
+void sa_sanitize_filepath(char *path, size_t size)
+{
+    char *in = path;
+    char *out = path;
+
+    if (!path || size == 0)
+        return;
+
+    while (*in) {
+        char *name = in;
+        size_t len;
+
+        for (; *in && !sa_is_path_separator(*in); in++) {
+            if ((unsigned char)*in < 0x20 || *in == 0x7f || strchr("\"*<>?|", *in))
+                *in = '_';
+        }
+
+        len = trim_component(name, (size_t)(in - name));
+        /* A name of only dots or spaces must not turn "a/.../b" into "a//b" */
+        if (len == 0 && in > name)
+            name[len++] = '_';
+
+        memmove(out, name, len);
+        out += len;
+        if (*in)
+            *out++ = *in++;
+    }
+    *out = '\0';
+}
