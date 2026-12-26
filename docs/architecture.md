@@ -64,3 +64,39 @@ To add an architecture: write a header with the operations listed in
 - `tests/dst_encoder.c` produces the frames.
 - To cover a variant the build machine lacks, run the test under a CPU emulator, such as
   `qemu-x86_64 -cpu phenom` or `qemu-aarch64`.
+
+## Nexus Forge
+
+| Folder | Holds |
+|---|---|
+| `pipeline/` | Everything that works on discs and audio, without windows |
+| `ui/` | Windows and widgets |
+| `services/` | Constants, notifications, paths, and numbers as text |
+
+### Threads
+
+- The window never opens a source. `DsdConverter` runs a `DsdWorker`, `ExtractDialog` an
+  `ExtractWorker` or `Ps3DriveWorker`, and `AddTaskDialog` reads with a thread pool of one thread.
+- Workers send values, not pointers: `DiscInfo`, `ConversionProgress`, `DsdPipeParameters`.
+- `cancel()` of a worker only sets a flag. The end always arrives as a `finished()` signal, so
+  stopping does not block the window. Destructors do wait for the thread.
+- Each call of `ExtractWorker` opens and closes its own connection. The PS3 server cannot handle two.
+
+### Data
+
+| Type | Responsibility |
+|---|---|
+| `DiscInfo` | What a source contains; read once and then passed along with the task |
+| `DsdPipeParameters` | All choices for one task, and what follows from them such as the output size |
+| `ProgressStats` | Turns the counters of `dsdpipe_progress_t` into speeds, shares and remaining time |
+| `ConversionTask` | A task in the queue with its state; owned by `ConvertList` |
+
+`OutputOptionsWidget` is the only place that shows output options and stores their defaults.
+`MainWindow` connects the parts: any change in the queue ends in `MainWindow::refresh()`.
+
+### Tests
+
+`extras/nexus-forge/tests/` uses Qt Test and is built if Qt has that component. The tests link the
+object library of the program, use discs from `tests/iso_builder.c`, and run without a screen
+(`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
+are not touched.

@@ -5,14 +5,13 @@
         <file>icons/retry_all.svg</file>
         <file>icons/settings.svg</file>
         <file>icons/convert.svg</file>
-        <file>icons/error.svg</file>
         <file>icons/clear.svg</file>
         <file>icons/remove_completed.svg</file>
         <file>icons/remove.svg</file>
         <file>icons/open_folder.svg</file>
         <file>icons/exit.svg</file>
         <file>icons/stop.svg</file>
-        <file>icons/edit_file_name.svg</file>
+        <file>icons/disc.svg</file>
         <file>icons/edit_folder_name.svg</file>
         <file>icons/about.svg</file>
         <file>icons/info.svg</file>

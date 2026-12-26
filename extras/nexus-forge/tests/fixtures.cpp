@@ -1,0 +1,135 @@
+/*
+ * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * Copyright (c) 2026 Alexander Wichers
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+#include "fixtures.h"
+#include "services/constants.h"
+
+extern "C" {
+#include "iso_builder.h"
+}
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QLocale>
+#include <QSettings>
+#include <QVector>
+
+#include <cstring>
+
+namespace {
+
+size_t dstFrame(void *opaque, uint32_t /*frame*/, uint8_t *data)
+{
+    const unsigned size = *static_cast<const unsigned *>(opaque);
+    memset(data, 0xA5, size);
+    return size;
+}
+
+} // namespace
+
+void Fixtures::useSettings(const QTemporaryDir &dir)
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("nexus-forge-tests"));
+    QCoreApplication::setApplicationName(QStringLiteral("nexus-forge-tests"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.filePath("settings"));
+    QSettings().clear();
+
+    /* Files are sorted as in this language; the C locale of a build server has no such order */
+    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+
+    QFile constants(QStringLiteral(":/other/constants.xml"));
+    if (!constants.open(QIODevice::ReadOnly) || !Constants::readFile(constants))
+        qFatal("The constants cannot be read");
+}
+
+QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &disc)
+{
+    const int count = qMax(disc.stereoTracks, disc.multichannelTracks);
+    QVector<QByteArray> titles;
+    QVector<iso_track_t> tracks;
+    for (int i = 0; i < count; ++i)
+        titles << "Track " + QByteArray::number(i + 1);
+    for (int i = 0; i < count; ++i) {
+        iso_track_t track = {};
+        track.frames = disc.framesPerTrack;
+        track.title = titles.at(i).constData();
+        track.performer = disc.artist.constData();
+        tracks << track;
+    }
+
+    unsigned dstFrameSize = disc.dstFrameSize;
+    iso_disc_t iso;
+    iso_default_disc(&iso, dstFrameSize ? FRAME_FORMAT_DST : FRAME_FORMAT_DSD_3_IN_14);
+    iso.album_title = disc.title.constData();
+    iso.album_artist = disc.artist.constData();
+    iso.stereo.tracks = tracks.constData();
+    iso.stereo.track_count = disc.stereoTracks;
+    if (dstFrameSize) {
+        iso.stereo.get_frame = dstFrame;
+        iso.stereo.opaque = &dstFrameSize;
+    }
+    if (disc.multichannelTracks > 0) {
+        iso.multichannel = iso.stereo;
+        iso.multichannel.format = FRAME_FORMAT_DST;
+        iso.multichannel.channels = MULTICHANNEL_COUNT;
+        iso.multichannel.track_count = disc.multichannelTracks;
+        if (!dstFrameSize) {
+            dstFrameSize = 1000;
+            iso.multichannel.get_frame = dstFrame;
+            iso.multichannel.opaque = &dstFrameSize;
+        }
+    }
+    if (disc.stereoTracks == 0)
+        iso.stereo.channels = 0;
+
+    const QString path = dir.filePath(name);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    iso_image_t image = {};
+    iso_build(&iso, &image);
+    if (!iso_write(&image, path.toUtf8().constData(), 0, 0))
+        qFatal("The test disc cannot be written");
+    iso_free(&image);
+    return path;
+}
+
+QString Fixtures::writeGarbage(const QTemporaryDir &dir, const QString &name)
+{
+    QFile file(dir.filePath(name));
+    if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray(100000, 'x')) != 100000)
+        qFatal("The test file cannot be written");
+    return file.fileName();
+}
+
+DsdPipeParameters Fixtures::task(const QTemporaryDir &dir, const QString &source,
+                                 uint32_t formats, const QString &outputFolder)
+{
+    QString error;
+    DsdPipeParameters param;
+    param.source = source;
+    param.disc = DiscInfo::read(source, &error);
+    param.sourceType = param.disc.sourceType;
+    param.outputFormats = formats;
+    param.outputDir = dir.filePath(outputFolder);
+    return param;
+}
+
+QStringList Fixtures::filesIn(const QString &folder, const QString &extension)
+{
+    QStringList files;
+    QDirIterator it(folder, {QStringLiteral("*.") + extension}, QDir::Files,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext())
+        files << it.next();
+    files.sort();
+    return files;
+}

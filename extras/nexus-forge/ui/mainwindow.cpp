@@ -20,55 +20,42 @@
 
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
-#include "convertlist.h"
-#include "optionsdialog.h"
 #include "aboutdialog.h"
 #include "addtaskdialog.h"
+#include "convertlist.h"
+#include "detailspanel.h"
 #include "extractdialog.h"
-#include "services/notification.h"
+#include "optionsdialog.h"
 #include "services/constants.h"
-#include "pipeline/dsdpipeparameters.h"
-#include <QHBoxLayout>
-#include <QMessageBox>
-#include <QLabel>
-#include <QFileDialog>
-#include <QDesktopServices>
+#include "services/formatting.h"
+#include "services/notification.h"
 #include <QApplication>
-#include <QSettings>
 #include <QCloseEvent>
-#include <QTimer>
-#include <QPushButton>
-#include <QDebug>
-#include <QUrl>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QProgressBar>
 #include <QRegularExpression>
-#include <QStandardPaths>
+#include <QSettings>
+#include <QSplitter>
+#include <QTimer>
+#include <QUrl>
 
 MainWindow::MainWindow(QWidget *parent, const QStringList& fileList) :
     QMainWindow(parent),
     ui(new Ui::MainWindow),
     m_list(new ConvertList(this)),
-    m_argv_input_files(fileList),
-    m_elapsedTimeLabel(new QLabel(this)),
-    m_timer(new QTimer(this))
+    m_details(new DetailsPanel(this)),
+    m_splitter(new QSplitter(Qt::Vertical, this)),
+    m_queueLabel(new QLabel(this)),
+    m_queueProgress(new QProgressBar(this)),
+    m_timer(new QTimer(this)),
+    m_extractDialog(nullptr)
 {
     ui->setupUi(this);
-
-    connect(m_list, SIGNAL(task_finished(int)),
-            this, SLOT(task_finished(int)));
-    connect(m_list, SIGNAL(all_tasks_finished()),
-            this, SLOT(all_tasks_finished()));
-    connect(m_list, SIGNAL(customContextMenuRequested(QPoint)),
-            this, SLOT(slotListContextMenu(QPoint)));
-    connect(m_list, SIGNAL(itemSelectionChanged()),
-            this, SLOT(refresh_action_states()));
-    connect(m_timer, SIGNAL(timeout()),
-            this, SLOT(timerEvent()));
-    connect(m_list, SIGNAL(started()),
-            this, SLOT(conversion_started()));
-    connect(m_list, SIGNAL(stopped()),
-            this, SLOT(conversion_stopped()));
-    connect(m_list, SIGNAL(filesDropped(QStringList)),
-            this, SLOT(slotFilesDropped(QStringList)));
 
     setup_widgets();
     setup_menus();
@@ -77,146 +64,88 @@ MainWindow::MainWindow(QWidget *parent, const QStringList& fileList) :
     setup_appicon();
 
     load_settings();
+    refresh();
 
-    refresh_action_states();
-
-    QTimer::singleShot(0, this, SLOT(window_ready()));
+    /* When the main window is completely loaded */
+    if (!fileList.isEmpty())
+        QTimer::singleShot(0, this, [this, fileList]() { add_files(fileList); });
 }
 
 MainWindow::~MainWindow()
 {
+    /* Its signals must not arrive when the parts of this window are gone */
+    delete m_list;
     delete ui;
 }
 
-void MainWindow::window_ready()
+void MainWindow::conversion_started()
 {
-    if (!m_argv_input_files.isEmpty()) {
-        add_files(m_argv_input_files);
-    }
-    refresh_status();
+    m_timer->start(1000);
+    refresh();
 }
 
-void MainWindow::task_finished(int exitcode)
+void MainWindow::conversion_stopped(bool by_user)
 {
-    if (exitcode == 0) { // succeed
-        #if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
-        Notification::send(this, "Nexus Forge"
-                                 , tr("Conversion finished successfully.")
-                                 , NotifyLevel::INFO);
-        #endif
-    } else { // failed
-        QMessageBox::critical(this, this->windowTitle()
-                              , tr("Conversion failed.")
-                              , QMessageBox::Ok);
-    }
-}
+    m_timer->stop();
+    refresh();
+    if (by_user)
+        return;
 
-void MainWindow::all_tasks_finished()
-{
-    Notification::send(this, "Nexus Forge",
-                       tr("All tasks have finished."), NotifyLevel::INFO);
-    activateWindow(); // notify the user (make taskbar entry blink)
-    refresh_action_states();
+    const bool failed = m_list->countWithStatus(ConversionTask::Failed) > 0;
+    Notification::send(this, QStringLiteral(APP_NAME), tr("Conversion ended: %1.").arg(queue_summary()),
+                       failed ? NotifyLevel::WARNING : NotifyLevel::INFO);
+    QApplication::alert(this);
 }
 
 // Menu Events
 
-void MainWindow::slotAddFiles()
-{
-    add_files();
-}
-
 void MainWindow::slotExtractSacd()
 {
-    ExtractDialog dialog(this);
-    dialog.exec();
-}
-
-void MainWindow::slotOptions()
-{
-    OptionsDialog dialog(this);
-    dialog.exec();
-}
-
-void MainWindow::slotExit()
-{
-    this->close();
+    if (!m_extractDialog) {
+        m_extractDialog = new ExtractDialog(this);
+        connect(m_extractDialog, &ExtractDialog::addToQueueRequested, this,
+                [this](const QString &path) { add_files({path}); });
+        connect(m_extractDialog, &ExtractDialog::copyFinished, this, [this](bool succeeded) {
+            Notification::send(this, QStringLiteral(APP_NAME),
+                               succeeded ? tr("The disc was copied.")
+                                         : tr("The disc could not be copied."),
+                               succeeded ? NotifyLevel::INFO : NotifyLevel::WARNING);
+            QApplication::alert(m_extractDialog);
+        });
+    }
+    m_extractDialog->show();
+    m_extractDialog->raise();
+    m_extractDialog->activateWindow();
 }
 
 void MainWindow::slotStartConversion()
 {
-    if (m_list->isEmpty()) {
-        QMessageBox::information(this, this->windowTitle(),
-                                 tr("Nothing to convert."), QMessageBox::Ok);
+    if (m_list->countWithStatus(ConversionTask::Queued) == 0) {
+        QMessageBox::information(this, windowTitle(),
+                                 tr("Nothing to convert. Add files, or retry tasks of the list."));
     } else {
         m_list->start();
     }
 }
 
-void MainWindow::slotStopConversion()
-{
-    m_list->stop();
-}
-
-void MainWindow::slotSetConversionParameters()
-{
-    if (m_list->selectedCount() > 0) {
-        m_list->editSelectedParameters();
-    }
-}
-
-// Open the output folder of the file.
-void MainWindow::slotOpenOutputFolder()
-{
-    const DsdPipeParameters *param = m_list->getCurrentIndexParameter();
-    if (param) {
-        QString folder_path = param->outputDir;
-        if (QFileInfo(folder_path).exists()) {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(folder_path));
-        }
-    }
-}
-
-void MainWindow::slotAboutQt()
-{
-    QMessageBox::aboutQt(this);
-}
-
-void MainWindow::slotAbout()
-{
-    AboutDialog(this).exec();
-}
-
 void MainWindow::slotOpenSettingFolder()
 {
-    QSettings settings;
-    QString settingsFile = settings.fileName();
-    QString settingsDir = QFileInfo(settingsFile).absolutePath();
-    QDesktopServices::openUrl(QUrl::fromLocalFile(settingsDir));
+    const QString file = QSettings().fileName();
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath()));
 }
 
-void MainWindow::slotFilesDropped(const QStringList &files)
+void MainWindow::slotListContextMenu()
 {
-    add_files(files);
-}
-
-void MainWindow::slotListContextMenu(QPoint /*pos*/)
-{
-    refresh_action_states();
-
     QMenu menu;
     menu.addAction(ui->actionOpenOutputFolder);
     menu.addSeparator();
-    menu.addAction(ui->actionRemoveSelectedItems);
+    menu.addAction(ui->actionSetParameters);
+    menu.addAction(ui->actionChangeOutputDirectory);
     menu.addSeparator();
     menu.addAction(ui->actionRetry);
-    menu.addAction(ui->actionRetryAll);
+    menu.addAction(ui->actionRetryFailed);
     menu.addSeparator();
-    menu.addAction(ui->actionShowErrorMessage);
-    menu.addAction(ui->actionChangeOutputFilename);
-    menu.addAction(ui->actionChangeOutputDirectory);
-    menu.addAction(ui->actionSetParameters);
-
+    menu.addAction(ui->actionRemoveSelectedItems);
     menu.exec(QCursor::pos());
 }
 
@@ -224,143 +153,96 @@ void MainWindow::slotListContextMenu(QPoint /*pos*/)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (m_list->isBusy()) {
-        int reply = QMessageBox::warning(this, this->windowTitle(),
-                             tr("Conversion is still in progress. Abort?"),
-                             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (reply == QMessageBox::No) {
-            event->ignore();
-            return;
-        }
+    const bool copying = m_extractDialog && m_extractDialog->isCopying();
+    QString question;
+    if (m_list->isBusy())
+        question = tr("Conversion is still in progress. Abort?");
+    else if (copying)
+        question = tr("A disc is still being copied. Abort?");
+
+    if (!question.isEmpty()
+        && QMessageBox::warning(this, windowTitle(), question,
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No) != QMessageBox::Yes) {
+        event->ignore();
+        return;
     }
 
     m_list->stop();
-
+    if (m_extractDialog)
+        m_extractDialog->hide(); /* deleted with this window, which cancels a copy */
     save_settings();
-}
-
-void MainWindow::timerEvent()
-{
-    refresh_status();
-}
-
-void MainWindow::conversion_started()
-{
-    m_elapsedTimeLabel->clear();
-    m_timer->start(1000);
-    refresh_status();
-    refresh_action_states();
-}
-
-void MainWindow::conversion_stopped()
-{
-    m_timer->stop();
-    refresh_status();
-    refresh_action_states();
 }
 
 // Private Methods
 
-void MainWindow::add_files()
+void MainWindow::add_files(const QStringList &files)
 {
-    QSettings settings;
-    QString last_dir = settings.value("addtask/last_source_dir",
-                                      QStandardPaths::writableLocation(
-                                          QStandardPaths::HomeLocation)).toString();
-
-    QStringList files = QFileDialog::getOpenFileNames(
-        this,
-        tr("Select DSD Files"),
-        last_dir,
-        tr("DSD Files (*.iso *.dsf *.dff *.dsdiff);;SACD ISO Images (*.iso);;"
-           "DSF Files (*.dsf);;DSDIFF Files (*.dff *.dsdiff);;All Files (*)"));
-
-    if (!files.isEmpty()) {
-        settings.setValue("addtask/last_source_dir",
-                          QFileInfo(files.first()).absolutePath());
-        add_files(files);
-    }
-}
-
-void MainWindow::add_files(const QStringList &fileList)
-{
-    for (const QString &file : fileList) {
-        AddTaskDialog dialog(this);
-        dialog.setSourceFile(file);
-        if (dialog.exec() == QDialog::Accepted) {
-            QList<DsdPipeParameters> paramList = dialog.allParameters();
-            if (!paramList.isEmpty()) {
-                m_list->addTasks(paramList);
-            }
-        }
-    }
+    if (files.isEmpty())
+        return;
+    AddTaskDialog dialog(this);
+    dialog.addPaths(files);
+    if (dialog.exec() == QDialog::Accepted)
+        m_list->addTasks(dialog.parameters());
 }
 
 void MainWindow::setup_widgets()
 {
-    ui->centralWidget->layout()->addWidget(m_list);
-    m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_splitter->addWidget(m_list);
+    m_splitter->addWidget(m_details);
+    m_splitter->setStretchFactor(0, 1);
+    m_splitter->setChildrenCollapsible(false);
+    m_splitter->setSizes({310, 270});
+    ui->centralWidget->layout()->addWidget(m_splitter);
 
-    this->m_elapsedTimeLabel->clear();
+    connect(m_list, &ConvertList::started, this, &MainWindow::conversion_started);
+    connect(m_list, &ConvertList::stopped, this, &MainWindow::conversion_stopped);
+    connect(m_list, &ConvertList::tasksChanged, this, &MainWindow::refresh);
+    connect(m_list, &ConvertList::itemSelectionChanged, this, &MainWindow::refresh);
+    connect(m_list, &ConvertList::customContextMenuRequested,
+            this, &MainWindow::slotListContextMenu);
+    connect(m_list, &ConvertList::filesDropped, this, &MainWindow::add_files);
+    connect(m_details, &DetailsPanel::retryRequested, m_list, &ConvertList::retrySelectedItems);
+    connect(m_details, &DetailsPanel::openFolderRequested, m_list, &ConvertList::openOutputFolder);
+    connect(m_timer, &QTimer::timeout, this, &MainWindow::refresh_statusbar);
 }
 
 void MainWindow::setup_menus()
 {
-    /* === Menu Events === */
-
     // File
-    connect(ui->actionAddFiles, SIGNAL(triggered()),
-            this, SLOT(slotAddFiles()));
-    connect(ui->actionExtractSacd, SIGNAL(triggered()),
-            this, SLOT(slotExtractSacd()));
-    connect(ui->actionOptions, SIGNAL(triggered()),
-            this, SLOT(slotOptions()));
-    connect(ui->actionExit, SIGNAL(triggered()),
-            this, SLOT(slotExit()));
+    connect(ui->actionAddFiles, &QAction::triggered, this,
+            [this]() { add_files(AddTaskDialog::chooseFiles(this)); });
+    connect(ui->actionExtractSacd, &QAction::triggered, this, &MainWindow::slotExtractSacd);
+    connect(ui->actionOptions, &QAction::triggered, this, [this]() { OptionsDialog(this).exec(); });
+    connect(ui->actionExit, &QAction::triggered, this, &MainWindow::close);
 
     // Edit
-    connect(ui->menuEdit, SIGNAL(aboutToShow()),
-            this, SLOT(refresh_action_states()));
-    connect(ui->actionRemoveSelectedItems, SIGNAL(triggered()),
-            m_list, SLOT(removeSelectedItems()));
-    connect(ui->actionRemoveCompletedItems, SIGNAL(triggered()),
-            m_list, SLOT(removeCompletedItems()));
-    connect(ui->actionClearList, SIGNAL(triggered()),
-            m_list, SLOT(clear()));
-    connect(ui->actionSetParameters, SIGNAL(triggered()),
-            this, SLOT(slotSetConversionParameters()));
-    connect(ui->actionOpenOutputFolder, SIGNAL(triggered()),
-            this, SLOT(slotOpenOutputFolder()));
-    connect(ui->actionOpenSettingFolder, SIGNAL(triggered()),
-            this, SLOT(slotOpenSettingFolder()));
-    connect(ui->actionChangeOutputFilename, SIGNAL(triggered()),
-            m_list, SLOT(changeSelectedOutputFile()));
-    connect(ui->actionChangeOutputDirectory, SIGNAL(triggered()),
-            m_list, SLOT(changeSelectedOutputDirectory()));
-    connect(ui->actionShowErrorMessage, SIGNAL(triggered()),
-            m_list, SLOT(showErrorMessage()));
+    connect(ui->actionRemoveSelectedItems, &QAction::triggered,
+            m_list, &ConvertList::removeSelectedItems);
+    connect(ui->actionRemoveCompletedItems, &QAction::triggered,
+            m_list, &ConvertList::removeCompletedItems);
+    connect(ui->actionClearList, &QAction::triggered, m_list, &ConvertList::clear);
+    connect(ui->actionSetParameters, &QAction::triggered,
+            m_list, &ConvertList::editSelectedParameters);
+    connect(ui->actionChangeOutputDirectory, &QAction::triggered,
+            m_list, &ConvertList::changeSelectedOutputDirectory);
+    connect(ui->actionOpenOutputFolder, &QAction::triggered,
+            m_list, &ConvertList::openOutputFolder);
+    connect(ui->actionOpenSettingFolder, &QAction::triggered,
+            this, &MainWindow::slotOpenSettingFolder);
 
     // Convert
-    connect(ui->menuConvert, SIGNAL(aboutToShow()),
-            this, SLOT(refresh_action_states()));
-    connect(ui->actionStartConversion, SIGNAL(triggered()),
-            this, SLOT(slotStartConversion()));
-    connect(ui->actionStopConversion, SIGNAL(triggered()),
-            this, SLOT(slotStopConversion()));
-    connect(ui->actionRetry, SIGNAL(triggered()),
-            m_list, SLOT(retrySelectedItems()));
-    connect(ui->actionRetry, SIGNAL(triggered()),
-            this, SLOT(refresh_action_states()));
-    connect(ui->actionRetryAll, SIGNAL(triggered()),
-            m_list, SLOT(retryAll()));
-    connect(ui->actionRetryAll, SIGNAL(triggered()),
-            this, SLOT(refresh_action_states()));
+    connect(ui->actionStartConversion, &QAction::triggered, this, &MainWindow::slotStartConversion);
+    connect(ui->actionStopConversion, &QAction::triggered, m_list, &ConvertList::stop);
+    connect(ui->actionRetry, &QAction::triggered, m_list, &ConvertList::retrySelectedItems);
+    connect(ui->actionRetryFailed, &QAction::triggered, m_list, &ConvertList::retryFailed);
+
+    // View
+    connect(ui->actionShowDetails, &QAction::toggled, m_details, &QWidget::setVisible);
 
     // Help
-    connect(ui->actionAboutQt, SIGNAL(triggered()),
-            this, SLOT(slotAboutQt()));
-    connect(ui->actionAbout, SIGNAL(triggered()),
-            this, SLOT(slotAbout()));
+    connect(ui->actionAboutQt, &QAction::triggered, this, [this]() { QMessageBox::aboutQt(this); });
+    connect(ui->actionAbout, &QAction::triggered, this, [this]() { AboutDialog(this).exec(); });
 }
 
 void MainWindow::setup_toolbar(const QStringList &entries)
@@ -379,18 +261,18 @@ void MainWindow::setup_toolbar(const QStringList &entries)
     ADD_ACTION(OpenOutputFolder);
     ADD_ACTION(OpenSettingFolder);
     ADD_ACTION(SetParameters);
-    ADD_ACTION(ChangeOutputFilename);
     ADD_ACTION(ChangeOutputDirectory);
-    ADD_ACTION(ShowErrorMessage);
     ADD_ACTION(StartConversion);
     ADD_ACTION(StopConversion);
     ADD_ACTION(Retry);
-    ADD_ACTION(RetryAll);
+    ADD_ACTION(RetryFailed);
+    ADD_ACTION(ShowDetails);
     ADD_ACTION(AboutQt);
     ADD_ACTION(About);
+#undef ADD_ACTION
 
-    for (int i=0; i<entries.size(); i++) {
-        QString entry = entries[i].toUpper(); // case-insensitive compare
+    for (const QString &name : entries) {
+        const QString entry = name.toUpper(); // case-insensitive compare
         if (entry == "|") // separator
             ui->toolBar->addSeparator();
         else if (toolbar_table.contains(entry))
@@ -400,72 +282,24 @@ void MainWindow::setup_toolbar(const QStringList &entries)
 
 void MainWindow::setup_statusbar()
 {
-    ui->statusBar->addPermanentWidget(m_elapsedTimeLabel);
-    ui->statusBar->setSizeGripEnabled(false);
+    m_queueProgress->setMaximumWidth(160);
+    ui->statusBar->addPermanentWidget(m_queueLabel);
+    ui->statusBar->addPermanentWidget(m_queueProgress);
 }
 
 // Fill window icon with multiple sizes of images.
 void MainWindow::setup_appicon()
 {
     QIcon icon;
-    QDir iconDir = QDir(":/app/icons/");
-    QStringList fileList = iconDir.entryList();
-    QRegularExpression pattern("^nexus_forge_[0-9]+x[0-9]+\\.png$");
-    foreach (QString file, fileList) {
-        if (file.indexOf(pattern) >= 0) {
+    const QDir iconDir(":/app/icons/");
+    const QRegularExpression pattern("^nexus_forge_[0-9]+x[0-9]+\\.png$");
+    const QStringList files = iconDir.entryList();
+    for (const QString &file : files) {
+        if (pattern.match(file).hasMatch())
             icon.addPixmap(QPixmap(iconDir.absoluteFilePath(file)));
-        }
     }
-    if (!icon.isNull()) {
+    if (!icon.isNull())
         setWindowIcon(icon);
-    }
-}
-
-// Hide unused actions
-void MainWindow::refresh_action_states()
-{
-    int selected_file_count = m_list->selectedCount();
-
-    // Hide actionSetParameters if no item in m_list is selected.
-    bool hide_SetParameters = (selected_file_count == 0);
-
-    // Hide actionStartConversion if the conversion is in progress.
-    bool hide_StartConversion = m_list->isBusy();
-
-    // Hide actionStopConversion if nothing is being converted.
-    bool hide_StopConversion = !m_list->isBusy();
-
-    // Show actionOpenOutputFolder only if 1 file is selected.
-    bool hide_OpenFolder = (selected_file_count <= 0);
-
-    // Hide actionRemoveSelectedItems if no file is selected.
-    bool hide_RemoveSelectedItems = (selected_file_count == 0);
-
-    bool hide_Retry = (selected_file_count == 0);
-    bool hide_RetryAll = (m_list->isEmpty());
-
-    bool hide_ClearList = (m_list->isEmpty());
-
-    bool hide_ChangeOutputFilename = m_list->selectedCount() != 1;
-    bool hide_ChangeOutputDirectory = m_list->selectedCount() <= 0;
-
-    /* Show actionShowErrorMessage if and only if one task is selected
-       and the state of the selected task is FAILED
-     */
-    bool hide_ShowErrorMessage = (selected_file_count != 1
-                                  || !m_list->selectedTaskFailed());
-
-    ui->actionSetParameters->setDisabled(hide_SetParameters);
-    ui->actionStartConversion->setDisabled(hide_StartConversion);
-    ui->actionStopConversion->setDisabled(hide_StopConversion);
-    ui->actionOpenOutputFolder->setDisabled(hide_OpenFolder);
-    ui->actionRemoveSelectedItems->setDisabled(hide_RemoveSelectedItems);
-    ui->actionRetry->setDisabled(hide_Retry);
-    ui->actionRetryAll->setDisabled(hide_RetryAll);
-    ui->actionClearList->setDisabled(hide_ClearList);
-    ui->actionChangeOutputFilename->setDisabled(hide_ChangeOutputFilename);
-    ui->actionChangeOutputDirectory->setDisabled(hide_ChangeOutputDirectory);
-    ui->actionShowErrorMessage->setDisabled(hide_ShowErrorMessage);
 }
 
 void MainWindow::load_settings()
@@ -473,6 +307,11 @@ void MainWindow::load_settings()
     QSettings settings;
     restoreGeometry(settings.value("mainwindow/geometry").toByteArray());
     restoreState(settings.value("mainwindow/state").toByteArray());
+    m_splitter->restoreState(settings.value("mainwindow/splitter").toByteArray());
+
+    const bool show_details = settings.value("mainwindow/show_details", true).toBool();
+    ui->actionShowDetails->setChecked(show_details);
+    m_details->setVisible(show_details);
 }
 
 void MainWindow::save_settings()
@@ -480,36 +319,76 @@ void MainWindow::save_settings()
     QSettings settings;
     settings.setValue("mainwindow/geometry", saveGeometry());
     settings.setValue("mainwindow/state", saveState());
+    settings.setValue("mainwindow/splitter", m_splitter->saveState());
+    settings.setValue("mainwindow/show_details", ui->actionShowDetails->isChecked());
 }
 
-void MainWindow::refresh_status()
+void MainWindow::refresh()
 {
+    m_details->showTask(m_list->currentTask());
+    refresh_action_states();
     refresh_statusbar();
     refresh_titlebar();
 }
 
+// Disable the actions that have nothing to work on
+void MainWindow::refresh_action_states()
+{
+    const bool can_change = m_list->canChangeSelection();
+    const int finished = m_list->countWithStatus(ConversionTask::Finished);
+    const int failed = m_list->countWithStatus(ConversionTask::Failed);
+    const int queued = m_list->countWithStatus(ConversionTask::Queued);
+
+    ui->actionSetParameters->setEnabled(can_change);
+    ui->actionChangeOutputDirectory->setEnabled(can_change);
+    ui->actionRemoveSelectedItems->setEnabled(can_change);
+    ui->actionRetry->setEnabled(can_change);
+    ui->actionRetryFailed->setEnabled(failed > 0);
+    ui->actionRemoveCompletedItems->setEnabled(finished > 0);
+    ui->actionClearList->setEnabled(queued + finished + failed > 0);
+    ui->actionOpenOutputFolder->setEnabled(m_list->currentTask() != nullptr);
+    ui->actionStartConversion->setEnabled(!m_list->isBusy());
+    ui->actionStopConversion->setEnabled(m_list->countWithStatus(ConversionTask::Running) > 0);
+}
+
+/** Such as "9 finished, 1 failed" */
+QString MainWindow::queue_summary() const
+{
+    QStringList parts;
+    if (const int n = m_list->countWithStatus(ConversionTask::Queued))
+        parts << tr("%1 queued").arg(n);
+    if (const int n = m_list->countWithStatus(ConversionTask::Finished))
+        parts << tr("%1 finished").arg(n);
+    if (const int n = m_list->countWithStatus(ConversionTask::Failed))
+        parts << tr("%1 failed").arg(n);
+    return parts.join(QStringLiteral(", "));
+}
+
 void MainWindow::refresh_statusbar()
 {
-    if (m_list->isBusy()) {
-        int total_seconds = m_list->elapsedTime() / 1000;
-        int hours = total_seconds / 3600;
-        int minutes = (total_seconds / 60) % 60;
-        int seconds = total_seconds % 60;
-
-        QString timeinfo = tr("Elapsed Time: %1 h %2 m %3 s")
-                .arg(hours).arg(minutes).arg(seconds);
-        this->m_elapsedTimeLabel->setText(timeinfo);
+    const bool busy = m_list->isBusy();
+    m_queueProgress->setVisible(busy);
+    if (!busy) {
+        m_queueLabel->setText(queue_summary());
+        return;
     }
+
+    const ConvertList::QueueProgress progress = m_list->queueProgress();
+    QStringList parts{tr("Elapsed: %1").arg(Formatting::duration(progress.elapsedMs / 1000.0))};
+    if (progress.secondsLeft >= 0.0)
+        parts << tr("Left: %1").arg(Formatting::duration(progress.secondsLeft));
+    m_queueLabel->setText(parts.join(QStringLiteral("   \u00b7   ")));
+    m_queueProgress->setValue(static_cast<int>(progress.percent));
 }
 
 void MainWindow::refresh_titlebar()
 {
-    const int task_count = m_list->count();
-    const int finished_task_count = m_list->finishedCount();
-    if (finished_task_count < task_count && m_list->isBusy()) {
+    const int count = m_list->count();
+    const int ended = m_list->countWithStatus(ConversionTask::Finished)
+                      + m_list->countWithStatus(ConversionTask::Failed);
+    if (m_list->isBusy()) {
         //: Converting the %1-th file in %2 files. %2 is the number of files.
-        setWindowTitle(tr("Nexus Forge - Converting %1/%2")
-                       .arg(finished_task_count+1).arg(task_count));
+        setWindowTitle(tr("Nexus Forge - Converting %1/%2").arg(qMin(ended + 1, count)).arg(count));
     } else {
         setWindowTitle(tr("Nexus Forge"));
     }

@@ -21,13 +21,12 @@
   <!-- Main window toolbar entries (case insensitive)
        Valid: AddFiles ExtractSacd Options Exit
               RemoveSelectedItems RemoveCompletedItems ClearList
-              OpenOutputFolder SetParameters
-              ShowErrorMessage
-              StartConversion StopConversion Retry RetryAll
-              About AboutQt
+              OpenOutputFolder SetParameters ChangeOutputDirectory
+              StartConversion StopConversion Retry RetryFailed
+              ShowDetails About AboutQt
        Use "|" for separator -->
   <ToolbarEntries>
-    AddFiles ExtractSacd StartConversion StopConversion Retry RetryAll
+    AddFiles ExtractSacd StartConversion StopConversion Retry RetryFailed
     | RemoveSelectedItems RemoveCompletedItems ClearList | OpenOutputFolder
   </ToolbarEntries>
 
