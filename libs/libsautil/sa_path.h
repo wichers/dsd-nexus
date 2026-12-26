@@ -149,6 +149,24 @@ sa_warn_unused_result
 SACD_API char * sa_unique_path(const char *dir, const char *filename, const char *extension);
 
 /**
+ * Sanitize a file path by replacing invalid characters.
+ *
+ * Replaces characters that are invalid in file paths on common filesystems
+ * (Windows NTFS, macOS HFS+, Linux ext4) with underscores. Unlike
+ * sa_sanitize_filename(), this preserves path separators (/ and \) and
+ * drive letters (e.g., C:).
+ *
+ * Invalid characters replaced: control chars (0x00-0x1F, 0x7F), " * < > ? |
+ *
+ * @param[in,out] path UTF-8 string to sanitize (modified in place)
+ * @param[in]     size Size of the path buffer
+ *
+ * @note Leading and trailing spaces and dots in path components are trimmed;
+ *       the components "." and ".." stay as they are.
+ */
+SACD_API void sa_sanitize_filepath(char *path, size_t size);
+
+/**
  * Get the platform-specific path separator character.
  *
  * @return '\\' on Windows, '/' on POSIX systems
