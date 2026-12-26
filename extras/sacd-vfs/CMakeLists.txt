@@ -210,8 +210,12 @@ if(WIN32)
     target_compile_definitions(sacd-vfs
         PRIVATE
             _CRT_SECURE_NO_WARNINGS
-            WIN32_LEAN_AND_MEAN
     )
+    if(MSVC)
+        # fuse_main.c loads WinFsp from the folder it is installed in
+        target_link_options(sacd-vfs PRIVATE "/DELAYLOAD:${WINFSP_LIB_NAME}.dll")
+        target_link_libraries(sacd-vfs PRIVATE delayimp)
+    endif()
 endif()
 
 # Link libraries (statically linked via OBJECT libraries, not the full libdsd umbrella)

@@ -34,7 +34,7 @@
 #include <string.h>
 
 #ifdef _WIN32
-#include <windows.h>
+#include <winfsp/winfsp.h>
 #else
 #include <limits.h>
 #include <signal.h>
@@ -346,6 +346,14 @@ int main(int argc, char *argv[])
         print_usage(argv[0]);
         return 0;
     }
+
+#ifdef _WIN32
+    /* The installer of WinFsp leaves its folder out of the search path */
+    if (!NT_SUCCESS(FspLoad(NULL))) {
+        fprintf(stderr, "Error: Cannot load WinFsp. Install it from https://winfsp.dev/\n");
+        return 1;
+    }
+#endif
 
     /* Verify source directory exists */
     if (!sa_dir_exists(g_options.source_dir)) {
