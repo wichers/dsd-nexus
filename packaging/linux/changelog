@@ -1,3 +1,18 @@
+sacd-vfs (0.2.0-1) unstable; urgency=medium
+
+  * Report the time of the image for its tracks instead of the current time,
+    which made music servers see every track as changed on every scan
+  * Read tracks by position instead of with a thread for every open file;
+    images are only open while one of their tracks is
+  * Decode DST several times faster with SIMD on x86-64 and ARM
+  * Decode valid DST frames with long codes, which were silent before
+  * Play silence for a damaged frame only, not for the rest of the track
+  * Survive damaged and incomplete images
+  * Keep sidecar files that cannot be read, and replace them in one step
+  * Remove the CACHE_TIMEOUT and MAX_ISOS settings, which have no use anymore
+
+ -- Alexander Wichers <sander.wichers@gmail.com>  Sat, 26 Dec 2026 00:00:00 +0000
+
 sacd-vfs (0.1.83-1) unstable; urgency=medium
 
   * Fix early-EOF deadlock when DST audio ends before TOC frame count

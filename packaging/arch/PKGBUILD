@@ -1,6 +1,6 @@
 # Maintainer: Alexander Wichers
 pkgname=sacd-vfs
-pkgver=0.1.81
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='SACD Virtual Filesystem - mount SACD ISOs as directories with DSF files'
 arch=('x86_64' 'aarch64')
@@ -9,7 +9,7 @@ license=('LGPL-2.1-or-later')
 depends=('fuse3' 'bash')
 makedepends=('cmake' 'gcc' 'git')
 backup=('etc/sacd-vfs/sacd-vfs.conf')
-source=("git+https://github.com/wichers/dsd-nexus.git#tag=v${pkgver}")
+source=("git+https://github.com/wichers/dsd-nexus.git#tag=${pkgver}")
 sha256sums=('SKIP')
 install="${pkgname}.install"
 
