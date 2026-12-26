@@ -41,6 +41,14 @@
 #include "iso_builder.h"
 #include "vfs_audio.h"
 
+#ifdef _WIN32
+#include <direct.h>
+#define remove_directory _rmdir
+#else
+#include <unistd.h>
+#define remove_directory rmdir
+#endif
+
 #define ISO_PATH "disc.iso"
 #define SIDECAR_PATH ISO_PATH ".xml"
 
@@ -624,6 +632,7 @@ static void test_seek(void **state)
     sacd_vfs_file_close(file);
 }
 
+#ifndef _WIN32 /* An open file cannot be renamed there */
 static void test_image_replaced_while_open(void **state)
 {
     fixture_t *f = *state;
@@ -658,6 +667,7 @@ static void test_image_replaced_while_open(void **state)
     used = open_file(f, "/Other album/Stereo/01. First.dsf", NULL);
     sacd_vfs_file_close(used);
 }
+#endif
 
 static void test_image_comes_and_goes(void **state)
 {
@@ -936,7 +946,7 @@ static void test_failed_save_is_reported(void **state)
     assert_int_equal(sa_mkdir_p(SIDECAR_PATH ".tmp", NULL, 0755), 0);
     assert_int_equal(sacd_vfs_file_flush(file), SACD_VFS_ERROR_IO);
     assert_saved_tag(f, 1, original, size);
-    remove(SIDECAR_PATH ".tmp");
+    assert_int_equal(remove_directory(SIDECAR_PATH ".tmp"), 0);
 
     /* The change is still there for the next try */
     assert_int_equal(sacd_vfs_file_close(file), SACD_VFS_OK);
@@ -1012,7 +1022,9 @@ int main(void)
         TEST(test_undecodable_frame_is_silent),
         TEST(test_truncated_image_ends_in_silence),
         TEST(test_seek),
+#ifndef _WIN32
         TEST(test_image_replaced_while_open),
+#endif
         TEST(test_image_comes_and_goes),
         TEST(test_tag_of_the_disc),
         TEST(test_tag_editor),

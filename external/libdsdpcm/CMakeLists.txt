@@ -321,6 +321,21 @@ set_target_properties(dsdpcm_core PROPERTIES
 # =============================================================================
 include(GNUInstallDirs)
 
+# Programs on Windows look for a shared TBB next to themselves
+get_target_property(_tbb_type TBB::tbb TYPE)
+if(WIN32 AND _tbb_type STREQUAL "SHARED_LIBRARY")
+    add_custom_command(TARGET dsdpcm_core POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/$<CONFIG>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:TBB::tbb>" "${CMAKE_BINARY_DIR}/bin/$<CONFIG>"
+        VERBATIM
+    )
+    install(FILES "$<TARGET_FILE:TBB::tbb>"
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
+        COMPONENT dsd_application
+    )
+endif()
+
 install(TARGETS dsdpcm_core
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )

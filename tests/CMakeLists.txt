@@ -75,6 +75,11 @@ function(add_unit_test name)
     file(MAKE_DIRECTORY ${_dir})
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${_dir} TIMEOUT 300)
+    if(WIN32)
+        # Shared libraries that the tests need are next to the programs
+        set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+    endif()
 endfunction()
 
 # Encoding takes most of the time of the tests that need DST audio

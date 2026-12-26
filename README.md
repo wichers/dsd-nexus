@@ -229,7 +229,7 @@ cd build
 cpack -G IFW -C Release
 ```
 
-The installer is output as `build/nexus-forge-<version>-win64-setup.exe`.
+The installer is output as `build/dsd-nexus-<version>-win64-setup.exe`.
 
 ### Installer Components
 
@@ -237,7 +237,7 @@ The installer presents three selectable components:
 
 | Component | Contents | Default |
 |-----------|----------|---------|
-| **Nexus Forge Application** | nexus-forge.exe, dsd.dll, Qt6 runtime DLLs and plugins | Always installed |
+| **Nexus Forge Application** | nexus-forge.exe, dsd.dll, tbb12.dll (when built with a shared oneTBB), Qt6 runtime DLLs and plugins | Always installed |
 | **Command-Line Tools** | dsdctl.exe, ps3drive-tool.exe, sacd-vfs.exe | Selected |
 | **Development Files** | C headers, dsd.lib import library, pkg-config and CMake config files | Not selected |
 
