@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Programs that read the progress of libdsdpipe have to be compiled again, because `dsdpipe_progress_t`
+has more fields. Nothing was removed.
 
 ### Added
+
+- **Linux:** packages for Nexus Forge, the command-line tools, the shared library and its headers, not
+  only for `sacd-vfs`. They are made as `.deb` and `.rpm`.
+- **Arm64:** packages for Linux and an installer for Windows on Arm.
 
 - `dsdpipe.h`: the progress tells how much of all tracks is done, how much was read, and how much time
   goes to waiting for the source, DST decoding, PCM conversion and each output.
@@ -23,6 +30,7 @@
 
 ### Fixed
 
+- **macOS:** the libraries did not compile, and a full disk was reported as a failed seek.
 - The overall progress of a conversion counts the playing time of the tracks, not their number.
 - **FLAC:** a chosen sample rate was ignored unless WAV was written too.
 - **Nexus Forge:** tasks could not be put in another order by dragging them.
