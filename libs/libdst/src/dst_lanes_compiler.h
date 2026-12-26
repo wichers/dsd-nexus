@@ -23,12 +23,15 @@
 #define leading_zeros32(x) __builtin_clz(x)
 #define byteswap64(x) __builtin_bswap64(x)
 #define ALIGNED(n) __attribute__((aligned(n)))
+/* Has an address computed once, instead of in every access through it */
+#define PIN_POINTER(p) __asm__("" : "+r"(p))
 #else
 #include <intrin.h>
 #define UNROLL(n)
 #define unlikely(x) (x)
 #define byteswap64(x) _byteswap_uint64(x)
 #define ALIGNED(n) __declspec(align(n))
+#define PIN_POINTER(p) ((void)0)
 
 static __forceinline int trailing_zeros32(uint32_t x)
 {

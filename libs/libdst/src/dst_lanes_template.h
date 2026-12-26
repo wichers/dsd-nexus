@@ -15,9 +15,9 @@
  * total negative weight; dst_lanes_supports() rejects filters that do not.
  *
  * The byte part of each prediction is accumulated in three ranges:
- *  - bits before the current 32-bit block: per lane, by adding one table row
- *    per 4 bits to the predictions of the samples that follow (fir_blocks);
- *  - bits inside the block: across lanes, by masked adds (push_*);
+ *  - bits before the current 16-sample part: per lane, by adding one table row
+ *    per 4 bits to the predictions of the samples that follow (fir_*);
+ *  - bits inside the part: across lanes, by masked adds (push_*);
  *  - the leading taps, in 16 bits, inside the sample loop (phase).
  *
  * Arithmetic decoding. Interval, code and prediction use 16 bits per lane, two
@@ -34,27 +34,38 @@
 
 /* Vector operations
  * -----------------
+ * constants_t holds what they need for the tables of one kernel, filled by
+ * set_constants(). Read from memory, constants do not take up registers.
  * Suffixes 8 and 16 give the element size. Masks are all ones or all zeros.
  *  LO8, HI8            interleave the low/high bytes of two vectors
  *  WIDEN_LO, WIDEN_HI  zero-extend the bytes LO8/HI8 would take
  *  PACK_MASKS          inverse of WIDEN_LO/HI for masks
  *  BLEND8(no, yes, m)  select by mask, or by the result of index_bit()
- *  DOUBLE_LO/HI(x, u)  2 * (byte - bias) for the bytes of WIDEN_LO/HI, where u
- *                      was filled with UNBIAS(bias)
+ *  DOUBLE_LO/HI        2 * (byte - bias) for the bytes of WIDEN_LO/HI, given
+ *                      a vector of UNBIAS(bias)
  *  table_index         min(|p| >> 3, length - 1) per lane; `scaled` leaves the
  *                      index in bits 3 and up, for tables of up to 16 entries
- *  index_bit           selects by one bit of such an index
+ *  index_bit           one bit of such an index, as a selector for LOOKUP8
+ *  LOOKUP8(e, o, b)    one node of a table lookup: the table is reduced by a
+ *                      factor of two per index bit, lowest bit first. If
+ *                      LOOKUP_XOR_FORM, entry i of the table is the exclusive or
+ *                      of the stored entries whose index is a subset of the bits
+ *                      of i, which makes a node e ^ (o & b).
  *  interval            range of the less likely symbol
  *  shift_counts        counts that bring ranges back to 12 bits, in whatever
  *                      form SHIFT_UP and SHIFT_IN take: x << n, x >> (16 - n)
  *  join_shifts         adds the counts of two consecutive shifts
  *  split_words         high and low halves of the 32-bit words of one half
  *  LOAD_PARTS          16 bytes of lane l and, in 256 bits, of lane l + 16
+ *  part_t, PART_*      a vector of 16 bytes and its operations
+ *  LOAD_ROW            load from a multiple of 16
+ *  SKIP4(x, y)         x without its first 4 bytes, followed by the first 4 of y
  *  WIDEN_FIRST/LAST    zero-extend the first/last LANES / 2 lanes in order
  */
 
 #define HALF_LANES (LANES / 2)
-#define BLOCK 32                /* samples between two fir_blocks() */
+#define BLOCK 64                /* samples between two fir_far() */
+#define PART 16                 /* samples between two fir_near() */
 #define STEP 4                  /* samples per kernel call */
 #define ROW 160                 /* bytes per table row */
 #define LAST_TAP (DST_MAX_FILTER_LENGTH + 1)
@@ -67,17 +78,17 @@ typedef struct {
     vec unbias[2];                      /* UNBIAS() of the byte taps */
     vec half_length[2];                 /* samples decoded at probability 1/2 */
     vec extra_tap[EXTRA_TAPS][2];
-    vec diff8[BLOCK];                   /* byte taps */
-    vec bit16[2][HISTORY + BLOCK];      /* decoded bits as 16-bit masks */
-    vec bit8[BLOCK];                    /* decoded bits as byte masks */
-    vec fir[BLOCK];                     /* biased byte sums */
+    vec diff8[PART];                    /* byte taps */
+    vec bit16[2][HISTORY + PART];       /* decoded bits as 16-bit masks */
+    vec bit8[PART];                     /* decoded bits as byte masks */
+    vec fir[PART];                      /* biased byte sums */
     vec out[BLOCK / 8];                 /* packed output of this block */
-    vec out_pair[2 * BLOCK / 8];        /* packed output of two blocks */
     vec prob[DST_MAX_PROB_LENGTH];
 } channel_t;
 
 struct dst_lanes_s {
     vec range[2], code[2], win1[2], win0[2];
+    constants_t constants;
     channel_t channel[DST_MAX_CHANNELS];
     ALIGNED(64) uint8_t future[LANES][DST_MAX_CHANNELS][256];
     ALIGNED(64) uint8_t table[DST_MAX_CHANNELS][LANES][16][ROW];
@@ -165,58 +176,75 @@ typedef struct {
 /* How a phase updates the code window: every phase, or once per two phases. */
 enum { WINDOW_EACH, WINDOW_FIRST, WINDOW_SECOND };
 
-#define AT(field, i) (((vec *)((char *)(ch->field) + offset))[i])
-#define BIT16(half, i) AT(bit16[half], HISTORY + (i))
+/** Pointers to a channel, displaced so that a constant index reaches the
+ *  samples of the current kernel call. */
+typedef struct {
+    channel_t *base;
+    channel_t *now;     /* arrays with an element per sample */
+    channel_t *out;     /* arrays with an element per 8 samples */
+} cursor_t;
+
+static sa_always_inline cursor_t next_channel(cursor_t c)
+{
+    c.base++;
+    c.now++;
+    c.out++;
+    return c;
+}
+
+#define BIT16(c, half, i) ((c).now->bit16[half][HISTORY + (i)])
 
 /**
- * Decode one sample of channel `ac` with the prediction in `in` (if ac), and
- * predict sample `pr_i` of channel `pr` into `next` (if pr).
+ * Decode one sample of channel `ac` with the prediction in `in` (if decode),
+ * and predict sample `pr_i` of channel `pr` into `next` (if predict).
  */
 static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t shape,
-                                   intptr_t offset, int time, int window,
-                                   channel_t *ac, int ac_i, const prediction_t *in,
-                                   channel_t *pr, int pr_i, prediction_t *next,
+                                   int time, int window,
+                                   int decode, cursor_t ac, int ac_i, const prediction_t *in,
+                                   int predict, cursor_t pr, int pr_i, prediction_t *next,
                                    vec carry[2], vec bits[2], int bits_valid)
 {
+    const constants_t *k = &s->constants;
     const int length = shape.prob_length;
-    const int scaled = length <= 16;
+    const int scaled = SCALED(length);
     vec q0, q1, rest0, rest1, hit0, hit1, r0, r1, c0, c1, v0, v1, up[2], in_count[2];
     vec sum, d0, d1, p0, p1, index, t[DST_MAX_PROB_LENGTH / 2];
-    channel_t *ch;
+    channel_t *const ch = pr.base;
     int n = length, i, level;
 
-    if (ac) {
-        q0 = interval(c->range[0], in->prob[0]);
-        q1 = interval(c->range[1], in->prob[1]);
+    /* Constants loaded anew in each phase need no register, nor stack, between */
+    PIN_POINTER(k);
+    if (decode) {
+        q0 = interval(k, c->range[0], in->prob[0]);
+        q1 = interval(k, c->range[1], in->prob[1]);
         PIN(q0);
         PIN(q1);
     }
-    if (pr) {
-        ch = pr;
-        sum = AT(fir, pr_i);
+    if (predict) {
+        sum = pr.now->fir[pr_i];
         if (pr_i == 3)
-            sum = ADD8(sum, AND(ch->diff8[2], AT(bit8, 0)));
-        d0 = DOUBLE_LO(sum, ch->unbias[0]);
-        d1 = DOUBLE_HI(sum, ch->unbias[1]);
+            sum = ADD8(sum, AND(ch->diff8[2], pr.now->bit8[0]));
+        d0 = DOUBLE_LO(k, sum, ch->unbias[0]);
+        d1 = DOUBLE_HI(k, sum, ch->unbias[1]);
         d0 = ADD16(d0, ch->slope[0]);
         d1 = ADD16(d1, ch->slope[1]);
         if (shape.wide) {
             UNROLL(4)
             for (i = 0; i < EXTRA_TAPS; i++) {
-                d0 = ADD16(d0, AND(ch->extra_tap[i][0], BIT16(0, pr_i - 3 - i)));
-                d1 = ADD16(d1, AND(ch->extra_tap[i][1], BIT16(1, pr_i - 3 - i)));
+                d0 = ADD16(d0, AND(ch->extra_tap[i][0], BIT16(pr, 0, pr_i - 3 - i)));
+                d1 = ADD16(d1, AND(ch->extra_tap[i][1], BIT16(pr, 1, pr_i - 3 - i)));
             }
         }
-        d0 = ADD16(d0, AND(ch->tap1[0], BIT16(0, pr_i - 2)));
-        d1 = ADD16(d1, AND(ch->tap1[1], BIT16(1, pr_i - 2)));
-        d0 = ADD16(d0, AND(ch->tap0[0], bits_valid ? bits[0] : BIT16(0, pr_i - 1)));
-        d1 = ADD16(d1, AND(ch->tap0[1], bits_valid ? bits[1] : BIT16(1, pr_i - 1)));
+        d0 = ADD16(d0, AND(ch->tap1[0], BIT16(pr, 0, pr_i - 2)));
+        d1 = ADD16(d1, AND(ch->tap1[1], BIT16(pr, 1, pr_i - 2)));
+        d0 = ADD16(d0, AND(ch->tap0[0], bits_valid ? bits[0] : BIT16(pr, 0, pr_i - 1)));
+        d1 = ADD16(d1, AND(ch->tap0[1], bits_valid ? bits[1] : BIT16(pr, 1, pr_i - 1)));
         ch->slope[0] = d0;
         ch->slope[1] = d1;
         PIN(d0);
         PIN(d1);
     }
-    if (ac) {
+    if (decode) {
         rest0 = SUB16(c->range[0], q0);
         rest1 = SUB16(c->range[1], q1);
         hit0 = GT16(rest0, c->code[0]);
@@ -224,7 +252,7 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
         PIN(hit0);
         PIN(hit1);
     }
-    if (pr) {
+    if (predict) {
         p0 = ADD16(ch->pred[0], d0);
         p1 = ADD16(ch->pred[1], d1);
         ch->pred[0] = p0;
@@ -232,51 +260,47 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
         PIN(p0);
         PIN(p1);
     }
-    if (ac) {
+    if (decode) {
         r0 = BLEND8(q0, rest0, hit0);
         r1 = BLEND8(q1, rest1, hit1);
         c0 = SUB16(c->code[0], ANDNOT(hit0, rest0));
         c1 = SUB16(c->code[1], ANDNOT(hit1, rest1));
         v0 = XOR(in->sign[0], hit0);
         v1 = XOR(in->sign[1], hit1);
-        ch = ac;
-        BIT16(0, ac_i) = v0;
-        BIT16(1, ac_i) = v1;
+        BIT16(ac, 0, ac_i) = v0;
+        BIT16(ac, 1, ac_i) = v1;
         bits[0] = v0;
         bits[1] = v1;
         PIN(r0);
         PIN(r1);
     }
-    if (pr) {
+    if (predict) {
         next->sign[0] = SIGN16(p0);
         next->sign[1] = SIGN16(p1);
-        index = table_index(p0, p1, length, scaled);
+        index = table_index(k, p0, p1, scaled);
         PIN(index);
     }
-    if (ac) {
-        vec *out, packed;
+    if (decode) {
+        vec packed;
 
-        shift_counts(r0, r1, up, in_count);
+        shift_counts(k, r0, r1, up, in_count);
 
-        ch = ac;
         packed = PACK_MASKS(v0, v1);
-        AT(bit8, ac_i) = packed;
-        out = (vec *)((char *)ch->out + ((offset >> 3) & ~(intptr_t)(sizeof(vec) - 1)));
-        *out = SUB8(ADD8(*out, *out), packed);
+        ac.now->bit8[ac_i] = packed;
+        ac.out->out[0] = SUB8(ADD8(ac.out->out[0], ac.out->out[0]), packed);
     }
-    if (pr) {
-        vec bit = index_bit(index, 0, scaled);
+    if (predict) {
+        vec bit = index_bit(k, index, 0, length, scaled);
 
-        ch = pr;
         UNROLL(32)
         for (i = 0; i < n / 2; i++)
-            t[i] = BLEND8(ch->prob[2 * i], ch->prob[2 * i + 1], bit);
+            t[i] = LOOKUP8(ch->prob[2 * i], ch->prob[2 * i + 1], bit);
         if (n & 1)
             t[n / 2] = ch->prob[n - 1];
         n = (n + 1) / 2;
         PIN(t[0]);
     }
-    if (ac) {
+    if (decode) {
         c->range[0] = SHIFT_UP(r0, up[0]);
         c->range[1] = SHIFT_UP(r1, up[1]);
         c->code[0] = OR(SHIFT_UP(c0, up[0]), SHIFT_IN(c->win1[0], in_count[0]));
@@ -284,17 +308,17 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
         PIN(c->range[0]);
         PIN(c->range[1]);
     }
-    if (pr) {
+    if (predict) {
         UNROLL(6)
         for (level = 1; level < 6; level++) {
             vec bit;
 
             if (n == 1)
                 break;
-            bit = index_bit(index, level, scaled);
+            bit = index_bit(k, index, level, length, scaled);
             UNROLL(32)
             for (i = 0; i < n / 2; i++)
-                t[i] = BLEND8(t[2 * i], t[2 * i + 1], bit);
+                t[i] = LOOKUP8(t[2 * i], t[2 * i + 1], bit);
             if (n & 1)
                 t[n / 2] = t[n - 1];
             n = (n + 1) / 2;
@@ -309,7 +333,7 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
             next->prob[1] = BLEND8(next->prob[1], even, GT16(ch->half_length[1], now));
         }
     }
-    if (ac) {
+    if (decode) {
         c->win1[0] = SHIFT_UP(c->win1[0], up[0]);
         c->win1[1] = SHIFT_UP(c->win1[1], up[1]);
         if (window == WINDOW_FIRST) {
@@ -344,12 +368,20 @@ static sa_always_inline void phase(dst_lanes_t *s, coder_t *c, const shape_t sha
 static sa_always_inline void kernel(dst_lanes_t *s, channel_t *end, intptr_t offset,
                                     int time, const shape_t shape)
 {
-    channel_t *first = s->channel, *ch;
+    const intptr_t out_offset = (time % BLOCK / 8) * (intptr_t)sizeof(vec);
+    cursor_t first = {
+        s->channel,
+        (channel_t *)((char *)s->channel + offset),
+        (channel_t *)((char *)s->channel + out_offset)
+    };
+    cursor_t ch;
     prediction_t a, b;
     vec carry[2], bits[2];
     coder_t c;
     int i;
 
+    PIN_POINTER(first.now);
+    PIN_POINTER(first.out);
     UNROLL(2)
     for (i = 0; i < 2; i++) {
         c.range[i] = s->range[i];
@@ -358,25 +390,30 @@ static sa_always_inline void kernel(dst_lanes_t *s, channel_t *end, intptr_t off
         c.win0[i] = s->win0[i];
     }
 
-    phase(s, &c, shape, offset, time, 0, NULL, 0, NULL, first, 0, &a, carry, bits, 0);
+    phase(s, &c, shape, time, 0, 0, first, 0, NULL, 1, first, 0, &a, carry, bits, 0);
     UNROLL(4)
     for (i = 0; i < STEP; i++) {
-        int more = i + 1 < STEP;
+        const int more = i + 1 < STEP;
 
         if (shape.stereo) {
-            phase(s, &c, shape, offset, time, WINDOW_FIRST, first, i, &a,
-                  first + 1, i, &b, carry, bits, i > 0);
-            phase(s, &c, shape, offset, time, WINDOW_SECOND, first + 1, i, &b,
-                  more ? first : NULL, i + 1, &a, carry, bits, 1);
+            const cursor_t second = next_channel(first);
+
+            phase(s, &c, shape, time, WINDOW_FIRST, 1, first, i, &a,
+                  1, second, i, &b, carry, bits, i > 0);
+            phase(s, &c, shape, time, WINDOW_SECOND, 1, second, i, &b,
+                  more, first, i + 1, &a, carry, bits, 1);
         } else {
             ch = first;
             do {
-                phase(s, &c, shape, offset, time, WINDOW_EACH, ch, i, &a,
-                      ch + 1, i, &b, carry, bits, 0);
+                const cursor_t next = next_channel(ch);
+
+                phase(s, &c, shape, time, WINDOW_EACH, 1, ch, i, &a,
+                      1, next, i, &b, carry, bits, 0);
                 a = b;
-            } while (++ch != end - 1);
-            phase(s, &c, shape, offset, time, WINDOW_EACH, ch, i, &a,
-                  more ? first : NULL, i + 1, &b, carry, bits, 0);
+                ch = next;
+            } while (ch.base != end - 1);
+            phase(s, &c, shape, time, WINDOW_EACH, 1, ch, i, &a,
+                  more, first, i + 1, &b, carry, bits, 0);
             a = b;
         }
     }
@@ -404,8 +441,8 @@ typedef void (*kernel_fn)(dst_lanes_t *s, channel_t *end, intptr_t offset, int t
     KERNEL(kernel_wide_##n, n, 1, 0, 0)
 
 KERNELS(2) KERNELS(3) KERNELS(4) KERNELS(5) KERNELS(6) KERNELS(7) KERNELS(8)
-KERNELS(12) KERNELS(16) KERNELS(24) KERNELS(64)
-KERNEL(kernel_start, 64, 1, 1, 0)
+KERNELS(12) KERNELS(16) KERNELS(24) KERNELS(32) KERNELS(48) KERNELS(64)
+KERNEL(kernel_start, DST_MAX_PROB_LENGTH, 1, 1, 0)
 
 #define KERNEL_ENTRY(n) { n, kernel_stereo_##n, kernel_multi_##n, kernel_wide_##n }
 
@@ -415,37 +452,13 @@ static const struct {
 } kernels[] = {
     KERNEL_ENTRY(2), KERNEL_ENTRY(3), KERNEL_ENTRY(4), KERNEL_ENTRY(5),
     KERNEL_ENTRY(6), KERNEL_ENTRY(7), KERNEL_ENTRY(8), KERNEL_ENTRY(12),
-    KERNEL_ENTRY(16), KERNEL_ENTRY(24), KERNEL_ENTRY(64),
+    KERNEL_ENTRY(16), KERNEL_ENTRY(24), KERNEL_ENTRY(32), KERNEL_ENTRY(48),
+    KERNEL_ENTRY(64),
 };
 
 /*============================================================================
  * Byte FIR, inside a block
  *============================================================================*/
-
-#define LOAD_BITS(p)                                                        \
-    const vec b0 = (p)[0], b1 = (p)[1], b2 = (p)[2], b3 = (p)[3],           \
-              b4 = (p)[4], b5 = (p)[5], b6 = (p)[6], b7 = (p)[7]
-
-static sa_always_inline void push_8bits(vec *fir, const vec *bit8, const vec *diff8, int count)
-{
-    LOAD_BITS(bit8);
-    int i;
-
-    for (i = 0; i < count; i++) {
-        const vec *d = diff8 + i;
-        vec f = fir[i];
-
-        f = ADD8(f, AND(b7, d[0]));
-        f = ADD8(f, AND(b6, d[1]));
-        f = ADD8(f, AND(b5, d[2]));
-        f = ADD8(f, AND(b4, d[3]));
-        f = ADD8(f, AND(b3, d[4]));
-        f = ADD8(f, AND(b2, d[5]));
-        f = ADD8(f, AND(b1, d[6]));
-        f = ADD8(f, AND(b0, d[7]));
-        fir[i] = f;
-    }
-}
 
 /** Bits [at, at + 4) onto samples [at + 4, at + 8). */
 static sa_noinline void push_4(channel_t *ch, channel_t *end, int at)
@@ -465,20 +478,29 @@ static sa_noinline void push_4(channel_t *ch, channel_t *end, int at)
     } while (++ch != end);
 }
 
-/** Bits [at, at + 8) onto samples [at + 8, at + 16). */
-static sa_noinline void push_8(channel_t *ch, channel_t *end, int at)
+/** Bits [0, 8) onto samples [8, 16). */
+static sa_noinline void push_8(channel_t *ch, channel_t *end)
 {
-    do {
-        push_8bits(ch->fir + at + 8, ch->bit8 + at, ch->diff8, 8);
-    } while (++ch != end);
-}
+    int i;
 
-/** Bits [0, 16) onto samples [16, 32). */
-static sa_noinline void push_16(channel_t *ch, channel_t *end)
-{
     do {
-        push_8bits(ch->fir + 16, ch->bit8 + 8, ch->diff8, 16);
-        push_8bits(ch->fir + 16, ch->bit8, ch->diff8 + 8, 16);
+        const vec b0 = ch->bit8[0], b1 = ch->bit8[1], b2 = ch->bit8[2], b3 = ch->bit8[3];
+        const vec b4 = ch->bit8[4], b5 = ch->bit8[5], b6 = ch->bit8[6], b7 = ch->bit8[7];
+
+        for (i = 0; i < 8; i++) {
+            const vec *d = ch->diff8 + i;
+            vec f = ch->fir[8 + i];
+
+            f = ADD8(f, AND(b7, d[0]));
+            f = ADD8(f, AND(b6, d[1]));
+            f = ADD8(f, AND(b5, d[2]));
+            f = ADD8(f, AND(b4, d[3]));
+            f = ADD8(f, AND(b3, d[4]));
+            f = ADD8(f, AND(b2, d[5]));
+            f = ADD8(f, AND(b1, d[6]));
+            f = ADD8(f, AND(b0, d[7]));
+            ch->fir[8 + i] = f;
+        }
     } while (++ch != end);
 }
 
@@ -507,24 +529,21 @@ static sa_always_inline void transpose16(vec *r)
     }
 }
 
-/** Spread the sums of the coming block from per-lane to per-sample order. */
-static sa_noinline void load_block(dst_lanes_t *s, int channels)
+/** Spread the sums of the coming part from per-lane to per-sample order. */
+static sa_noinline void load_sums(dst_lanes_t *s, int channels, int first)
 {
-    int c, part, i;
+    int c, i;
 
     for (c = 0; c < channels; c++) {
-        for (part = 0; part < BLOCK / 16; part++) {
-            vec *fir = s->channel[c].fir + 16 * part, r[16];
+        vec r[PART];
 
-            UNROLL(16)
-            for (i = 0; i < 16; i++) {
-                r[i] = LOAD_PARTS(s->future[i][c] + 16 * part, sizeof(s->future[0]));
-            }
-            transpose16(r);
-            UNROLL(16)
-            for (i = 0; i < 16; i++)
-                fir[i] = r[i];
-        }
+        UNROLL(16)
+        for (i = 0; i < PART; i++)
+            r[i] = LOAD_PARTS(s->future[i][c] + first, sizeof(s->future[0]));
+        transpose16(r);
+        UNROLL(16)
+        for (i = 0; i < PART; i++)
+            s->channel[c].fir[i] = r[i];
     }
 }
 
@@ -536,72 +555,134 @@ static sa_always_inline void store_row_offsets(uint16_t *dst, vec nibbles)
     ((vec *)dst)[1] = MUL16(WIDEN_LAST(nibbles), row);
 }
 
-/** Add the bits of the finished block to every later sample they reach. */
-static sa_always_inline void fir_lane(const uint8_t *rows, uint8_t *future, uint8_t bias,
-                                      uint16_t (*offset)[2][LANES], int lane)
-{
-    /* A nibble whose newest bit is `age` samples old reads its row from `age` */
-#define AGE(byte, high) ((BLOCK / 8 - 1 - (byte)) * 8 + (high) * 4)
-#define ROW_POINTER(byte, high) \
-    const uint8_t *r##byte##high = rows + offset[byte][high][lane] + AGE(byte, high)
-#define ADD_ROW(byte, high) \
-    if (at + AGE(byte, high) <= LAST_TAP) x = ADD8(x, LOADU(r##byte##high + at))
-    ROW_POINTER(3, 0);
-    ROW_POINTER(3, 1);
-    ROW_POINTER(2, 0);
-    ROW_POINTER(2, 1);
-    ROW_POINTER(1, 0);
-    ROW_POINTER(1, 1);
-    ROW_POINTER(0, 0);
-    ROW_POINTER(0, 1);
-    int at;
-
-    UNROLL(10)
-    for (at = 0; at < ROW; at += (int)sizeof(vec)) {
-        vec x = at + BLOCK < ROW ? *(const vec *)(future + at + BLOCK)
-                                 : SPLAT8(bias);
-
-        ADD_ROW(3, 0);
-        ADD_ROW(3, 1);
-        ADD_ROW(2, 0);
-        ADD_ROW(2, 1);
-        ADD_ROW(1, 0);
-        ADD_ROW(1, 1);
-        ADD_ROW(0, 0);
-        ADD_ROW(0, 1);
-        *(vec *)(future + at) = x;
-    }
-#undef ADD_ROW
-#undef ROW_POINTER
-#undef AGE
-}
-
-/* Channels usually share a filter, so visiting them lane by lane keeps the
- * table in the L1 cache. */
-static sa_noinline void fir_blocks(dst_lanes_t *s, int channels)
+/** Look up the table rows that the 16 samples from `first` select. */
+static sa_always_inline void find_rows(dst_lanes_t *s, int channels, int first)
 {
     const vec low = SPLAT8(15);
-    int lane, c, i;
+    int c, i;
 
     for (c = 0; c < channels; c++) {
-        for (i = 0; i < BLOCK / 8; i++) {
+        for (i = first / 8; i < (first + PART) / 8; i++) {
             const vec x = s->channel[c].out[i];
 
             store_row_offsets(s->row_offset[c][i][0], AND(x, low));
             store_row_offsets(s->row_offset[c][i][1], AND(SHR16(x, 4), low));
         }
     }
-    for (lane = 0; lane < LANES; lane++)
-        for (c = 0; c < channels; c++)
-            fir_lane(s->rows[lane][c], s->future[lane][c], s->bias[lane][c],
-                     s->row_offset[c], lane);
+}
+
+/** Table row for nibble `n` of the block, counted from the newest. */
+static sa_always_inline const uint8_t *row_of(const dst_lanes_t *s, int c, int lane, int n)
+{
+    return s->rows[lane][c] + s->row_offset[c][BLOCK / 8 - 1 - n / 2][n & 1][lane];
+}
+
+/* The tables of all lanes exceed the L1 cache. Channels usually share a filter,
+ * so the passes below visit them lane by lane, and alternate their direction:
+ * each starts with the tables that the previous one used last. */
+
+/** Add the `count` samples before sample `to` to the next `count` sums. */
+static sa_always_inline void fir_near(dst_lanes_t *s, int channels, int to, int count, int backward)
+{
+    const int newest = (BLOCK - to) / 4;
+    int i, c, n;
+
+    find_rows(s, channels, to - PART);
+    for (i = 0; i < LANES; i++) {
+        const int lane = backward ? LANES - 1 - i : i;
+
+        for (c = 0; c < channels; c++) {
+            part_t *sums = (part_t *)(s->future[lane][c] + to), x = sums[0], y = sums[count / PART - 1];
+
+            UNROLL(8)
+            for (n = newest; n < newest + count / 4; n++) {
+                const uint8_t *row = row_of(s, c, lane, n) + n * 4 - (BLOCK - to);
+
+                x = PART_ADD8(x, PART_LOADU(row));
+                if (count > PART)
+                    y = PART_ADD8(y, PART_LOADU(row + PART));
+            }
+            sums[0] = x;
+            if (count > PART)
+                sums[1] = y;
+        }
+    }
+}
+
+static sa_noinline void fir_near_16(dst_lanes_t *s, int channels, int to)
+{
+    if (to == PART)
+        fir_near(s, channels, PART, PART, 0);
+    else
+        fir_near(s, channels, 3 * PART, PART, 0);
+}
+
+static sa_noinline void fir_near_32(dst_lanes_t *s, int channels)
+{
+    fir_near(s, channels, 2 * PART, 2 * PART, 1);
+}
+
+/**
+ * Add the finished block to every sample it reaches in later blocks.
+ *
+ * Nibble n first reaches past the block with tap 4 n. Loads from there would
+ * often straddle cache lines, so all rows are read from multiples of 16: those
+ * with the same n % 4 are added up, and the sums are moved by 4 bytes in between.
+ */
+static sa_noinline void fir_far(dst_lanes_t *s, int channels)
+{
+    enum { COLUMNS = LAST_TAP / sizeof(vec) + 1, CARRIED = COLUMNS - BLOCK / sizeof(vec) };
+    int lane, c, class, m, i;
+
+    find_rows(s, channels, BLOCK - PART);
+    for (lane = LANES - 1; lane >= 0; lane--) {
+        for (c = 0; c < channels; c++) {
+            uint8_t *sums = s->future[lane][c];
+            const vec bias = SPLAT8(s->bias[lane][c]);
+            const uint8_t *row[4];
+            vec x[COLUMNS];
+
+            UNROLL(4)
+            for (class = 3; class >= 0; class--) {
+                UNROLL(4)
+                for (m = 0; m < 4; m++) {
+                    row[m] = row_of(s, c, lane, class + 4 * m);
+                    PIN_POINTER(row[m]);
+                }
+                UNROLL(4)
+                for (m = 0; m < 4; m++) {
+                    UNROLL(10)
+                    for (i = 0; i < COLUMNS; i++) {
+                        const int tap = i * (int)sizeof(vec) + 16 * m;
+
+                        if (tap > LAST_TAP)
+                            continue;
+                        if (m == 0 && class == 3)
+                            x[i] = LOAD_ROW(row[m] + tap);
+                        else
+                            x[i] = ADD8(x[i], LOAD_ROW(row[m] + tap));
+                        PIN(x[i]);
+                    }
+                }
+                if (class > 0) {
+                    UNROLL(10)
+                    for (i = 0; i < COLUMNS; i++)
+                        x[i] = SKIP4(x[i], i + 1 < COLUMNS ? x[i + 1] : ZERO);
+                }
+            }
+            UNROLL(10)
+            for (i = 0; i < COLUMNS; i++)
+                *(vec *)(sums + i * sizeof(vec)) =
+                    ADD8(x[i], i < CARRIED ? *(const vec *)(sums + BLOCK + i * sizeof(vec)) : bias);
+        }
+    }
 }
 
 /*============================================================================
  * Output
  *============================================================================*/
 
-/** Write the 64 samples of two blocks to the interleaved frame buffers. */
+/** Write the samples of a block to the interleaved frame buffers. */
 static sa_noinline void store_output(const dst_lanes_t *s, int channels,
                                      uint8_t *const outputs[LANES], int byte)
 {
@@ -609,7 +690,7 @@ static sa_noinline void store_output(const dst_lanes_t *s, int channels,
     int c, i, part, lane;
 
     for (c = 0; c < channels; c++) {
-        const vec *x = s->channel[c].out_pair;
+        const vec *x = s->channel[c].out;
         vec a[8], b[8], r[8];
 
         for (i = 0; i < 4; i++) {
@@ -719,7 +800,8 @@ static void setup_channel(dst_lanes_t *s, int lane, int c, const dst_frame_t *fr
     int half = HALF_OF(lane), element = ELEMENT_OF(lane);
     int first_tap = s->wide ? DST_LANES_WIDE_TAPS : DST_LANES_NARROW_TAPS;
     uint8_t taps[ROW + 32] = { 0 }, odd[ROW + 2] = { 0 };
-    int bias = 0, pred = 0, owner, i;
+    uint8_t probs[DST_MAX_PROB_LENGTH];
+    int bias = 0, pred = 0, owner, i, bit;
 
     for (i = first_tap; i < DST_LANES_DIFF_LENGTH; i++) {
         taps[i] = (uint8_t)diff[i];
@@ -750,7 +832,7 @@ static void setup_channel(dst_lanes_t *s, int lane, int c, const dst_frame_t *fr
     SET16(ch->tap1[half], element, 2 * diff[1]);
     for (i = 0; i < EXTRA_TAPS; i++)
         SET16(ch->extra_tap[i][half], element, s->wide ? 2 * diff[2 + i] : 0);
-    for (i = 0; i < BLOCK; i++)
+    for (i = 0; i < PART; i++)
         SET8(ch->diff8[i], lane, taps[i]);
     SET16(ch->unbias[half], element, UNBIAS(bias));
     s->bias[lane][c] = (uint8_t)bias;
@@ -760,8 +842,16 @@ static void setup_channel(dst_lanes_t *s, int lane, int c, const dst_frame_t *fr
     for (i = 0; i < DST_MAX_PROB_LENGTH; i++) {
         int last = (int)frame->header.probs.length[table] - 1;
 
-        SET8(ch->prob[i], lane, frame->header.probs.coeff[table][i < last ? i : last]);
+        probs[i] = (uint8_t)frame->header.probs.coeff[table][i < last ? i : last];
     }
+    if (LOOKUP_XOR_FORM) {
+        for (bit = 1; bit < DST_MAX_PROB_LENGTH; bit *= 2)
+            for (i = 0; i < DST_MAX_PROB_LENGTH; i++)
+                if (i & bit)
+                    probs[i] ^= probs[i - bit];
+    }
+    for (i = 0; i < DST_MAX_PROB_LENGTH; i++)
+        SET8(ch->prob[i], lane, probs[i]);
 }
 
 /*============================================================================
@@ -774,7 +864,7 @@ static void lanes_decode(dst_lanes_t *s, int channels, int samples,
     const intptr_t step = STEP * sizeof(vec);
     channel_t *end = s->channel + channels, *ch;
     int16_t diff[LANES][DST_MAX_ELEMENTS][DST_LANES_DIFF_LENGTH];
-    int longest = 1, lane, i, t;
+    int longest = 1, i_run, lane, i, t;
     kernel_fn run;
 
     s->wide = 0;
@@ -798,37 +888,40 @@ static void lanes_decode(dst_lanes_t *s, int channels, int samples,
 
     for (i = 0; kernels[i].prob_length < longest; i++)
         ;
+    i_run = i;
     run = s->wide ? kernels[i].wide : channels == 2 ? kernels[i].stereo : kernels[i].multi;
 
     for (t = 0; t < samples; t += BLOCK) {
-        kernel_fn f = t < DST_MAX_FILTER_LENGTH ? kernel_start : run;
+        const int start = t < DST_MAX_FILTER_LENGTH;
+        kernel_fn f = start ? kernel_start : run;
         int at;
 
-        load_block(s, channels);
-        for (at = 0; at < BLOCK; at += 16) {
-            const intptr_t offset = at * (intptr_t)sizeof(vec);
+        if (t == 0 || t == DST_MAX_FILTER_LENGTH)
+            set_constants(&s->constants, start ? DST_MAX_PROB_LENGTH : kernels[i_run].prob_length);
 
-            f(s, end, offset, t + at);
-            push_4(s->channel, end, at);
-            f(s, end, offset + step, t + at + 4);
-            push_8(s->channel, end, at);
-            f(s, end, offset + 2 * step, t + at + 8);
-            push_4(s->channel, end, at + 8);
-            f(s, end, offset + 3 * step, t + at + 12);
-            if (at == 0)
-                push_16(s->channel, end);
-        }
-        for (ch = s->channel; ch != end; ch++) {
-            for (i = 0; i < HISTORY; i++) {
-                ch->bit16[0][i] = ch->bit16[0][i + BLOCK];
-                ch->bit16[1][i] = ch->bit16[1][i + BLOCK];
+        for (at = 0; at < BLOCK; at += PART) {
+            load_sums(s, channels, at);
+            f(s, end, 0, t + at);
+            push_4(s->channel, end, 0);
+            f(s, end, step, t + at + STEP);
+            push_8(s->channel, end);
+            f(s, end, 2 * step, t + at + 2 * STEP);
+            push_4(s->channel, end, 8);
+            f(s, end, 3 * step, t + at + 3 * STEP);
+
+            for (ch = s->channel; ch != end; ch++) {
+                for (i = 0; i < HISTORY; i++) {
+                    ch->bit16[0][i] = ch->bit16[0][i + PART];
+                    ch->bit16[1][i] = ch->bit16[1][i + PART];
+                }
             }
-            for (i = 0; i < BLOCK / 8; i++)
-                ch->out_pair[(t & BLOCK) / 8 + i] = ch->out[i];
+            if (at == BLOCK / 2 - PART)
+                fir_near_32(s, channels);
+            else if (at < BLOCK - PART)
+                fir_near_16(s, channels, at + PART);
         }
-        if (t & BLOCK)
-            store_output(s, channels, outputs, (t - BLOCK) / 8);
-        fir_blocks(s, channels);
+        store_output(s, channels, outputs, t / 8);
+        fir_far(s, channels);
     }
 }
 
