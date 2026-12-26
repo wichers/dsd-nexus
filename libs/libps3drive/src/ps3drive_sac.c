@@ -109,6 +109,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
                                                  uint8_t *aes_key,
                                                  uint8_t *aes_iv)
 {
+    ps3drive_error_t result = PS3DRIVE_ERR_SAC_FAILED;
     int ret;
     uint8_t key_fmt;
     uint8_t ioctl_buffer[256];
@@ -124,14 +125,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
 
     memset(&work_buf, 0, sizeof(work_buf));
     memset(ioctl_buffer, 0, sizeof(ioctl_buffer));
-
-    /* Initialize crypto RNG */
-    ret = ps3drive_crypto_init();
-    if (ret != 0) {
-        ps3drive_set_error(handle, PS3DRIVE_ERR_CRYPTO_FAILED,
-                           "Failed to initialize RNG: %d", ret);
-        return PS3DRIVE_ERR_CRYPTO_FAILED;
-    }
 
     /* ========================================================================
      * CMD 0: Get key format from drive
@@ -172,7 +165,9 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
         memset(challenge, 0, sizeof(challenge));
 
         /* Generate 16-byte host random */
-        ps3drive_random_bytes(work_buf.host_random, 16);
+        if (ps3drive_random_bytes(work_buf.host_random, 16) != 0) {
+            goto random_failed;
+        }
         sac_hexline("host_random", work_buf.host_random, 16);
 
         /* Build packet - payload size is 201 (0xC9) bytes */
@@ -222,6 +217,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== SAC CMD 3: Validate Key 1 ===\n");
 
+    memset(ioctl_buffer, 0, sizeof(ioctl_buffer));
     ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 2, ioctl_buffer, 208,
                                     16, 0, key_fmt, 0,
                                     handle->noisy, handle->verbose);
@@ -283,7 +279,9 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
 
             /* Verify ISO 9796-2 signature format marker */
             if (rsa_decrypted[0] != 0x6a) {
-                printf("[SAC] WARNING: Unexpected signature format: 0x%02x (expected 0x6a)\n", rsa_decrypted[0]);
+                ps3drive_set_error(handle, PS3DRIVE_ERR_SAC_FAILED,
+                                   "Unexpected signature format: 0x%02x",
+                                   rsa_decrypted[0]);
                 goto stop;
             }
 
@@ -341,7 +339,9 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
         memset(sign_input, 0, sizeof(sign_input));
 
         /* Step 1: Generate host session random */
-        ps3drive_random_bytes(work_buf.host_session_random, 16);
+        if (ps3drive_random_bytes(work_buf.host_session_random, 16) != 0) {
+            goto random_failed;
+        }
         sac_hexline("host_session_random", work_buf.host_session_random, 16);
         ps3drive_debug_hex(handle, "Host session random", work_buf.host_session_random, 16);
 
@@ -370,11 +370,15 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
             *p++ = 0x02;
 
             /* Generate random non-zero padding bytes */
-            ps3drive_random_bytes(p, pad_len);
+            if (ps3drive_random_bytes(p, pad_len) != 0) {
+                goto random_failed;
+            }
             for (i = 0; i < pad_len; i++) {
                 /* Ensure no zero bytes in padding (PKCS#1 requirement) */
                 while (p[i] == 0) {
-                    ps3drive_random_bytes(&p[i], 1);
+                    if (ps3drive_random_bytes(&p[i], 1) != 0) {
+                        goto random_failed;
+                    }
                 }
             }
             p += pad_len;
@@ -501,6 +505,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== SAC CMD 5: Validate Key 2 ===\n");
 
+    memset(ioctl_buffer, 0, sizeof(ioctl_buffer));
     ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 3, ioctl_buffer, 180,
                                     16, 0, key_fmt, 0,
                                     handle->noisy, handle->verbose);
@@ -621,6 +626,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== SAC CMD 6: Derive Disc Key ===\n");
 
+    memset(ioctl_buffer, 0, sizeof(ioctl_buffer));
     ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 4, ioctl_buffer, 52,
                                     16, 0, key_fmt, 0,
                                     handle->noisy, handle->verbose);
@@ -670,7 +676,12 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
     }
 
     ps3drive_debug(handle, 1, "SAC key exchange completed successfully\n");
-    ret = 0;
+    result = PS3DRIVE_OK;
+    goto stop;
+
+random_failed:
+    ps3drive_set_error(handle, PS3DRIVE_ERR_CRYPTO_FAILED,
+                       "Random number generation failed");
 
 stop:
     /* Cleanup: notify drive that we're done */
@@ -684,9 +695,5 @@ stop:
     ps3drive_secure_zero(&work_buf, sizeof(work_buf));
     ps3drive_secure_zero(session_key, sizeof(session_key));
 
-    if (ret != 0) {
-        return PS3DRIVE_ERR_SAC_FAILED;
-    }
-
-    return PS3DRIVE_OK;
+    return result;
 }

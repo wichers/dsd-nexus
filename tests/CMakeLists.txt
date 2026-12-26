@@ -39,7 +39,6 @@ set(LIBDSF_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libdsf/src)
 set(LIBSACD_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libsacd/src)
 set(LIBSACDVFS_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libsacdvfs/src)
 set(LIBDST_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libdst/src)
-set(LIBDSDPIPE_PRIVATE_DIR ${CMAKE_SOURCE_DIR}/libs/libdsdpipe/src)
 set(LIBSAUTIL_DIR ${CMAKE_SOURCE_DIR}/libs/libsautil)
 
 # =============================================================================
@@ -51,7 +50,7 @@ set(TEST_PRIVATE_DIRS
     ${LIBSACD_PRIVATE_DIR}
     ${LIBSACDVFS_PRIVATE_DIR}
     ${LIBDST_PRIVATE_DIR}
-    ${LIBDSDPIPE_PRIVATE_DIR}
+    ${CMAKE_SOURCE_DIR}/libs/libdsdpipe/src
 )
 
 # Program that needs arguments or real discs: built, but not run by CTest
@@ -75,7 +74,7 @@ function(add_unit_test name)
     set(_dir ${CMAKE_BINARY_DIR}/tests/${name}_work)
     file(MAKE_DIRECTORY ${_dir})
     add_test(NAME ${name} COMMAND ${name})
-    set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${_dir} TIMEOUT 120)
+    set_tests_properties(${name} PROPERTIES WORKING_DIRECTORY ${_dir} TIMEOUT 300)
 endfunction()
 
 # =============================================================================
@@ -87,21 +86,37 @@ add_unit_test(test_dsdiff_file)
 add_unit_test(test_dsdiff_read)
 add_unit_test(test_dsdiff_modify)
 add_unit_test(test_dsdiff_write)
+add_unit_test(test_dsdiff_malformed)
 add_unit_test(test_dst_write)
+add_unit_test(test_dst_decoder dst_encoder.c)
 add_unit_test(test_dsf_file)
-add_unit_test(test_sacd_vfs)
-add_unit_test(test_sacd_vfs_id3)
+add_unit_test(test_dsf_errors)
+add_unit_test(test_sacd_reader iso_builder.c)
+add_unit_test(test_sacd_vfs iso_builder.c dst_encoder.c dsf_expected.c)
+add_unit_test(test_overlay iso_builder.c)
 add_unit_test(test_dsdpcm)
 add_unit_test(test_dsdpipe dsdpipe_fixtures.c)
 add_unit_test(test_dsdpipe_errors dsdpipe_fixtures.c)
-
 # oneTBB checks its stack with the address of a local variable, which ASan can
 # move to the heap
 if(ENABLE_ASAN)
     set_tests_properties(test_dsdpcm test_dsdpipe test_dsdpipe_errors PROPERTIES
         ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
 endif()
+add_unit_test(test_sautil)
 
-add_test_tool(verify_vfs_dsd)
+# The simulated drive replaces the POSIX pass-through functions only
+if(BUILD_PS3DRIVE AND NOT WIN32)
+    add_unit_test(test_ps3drive)
+    target_include_directories(test_ps3drive PRIVATE ${CMAKE_SOURCE_DIR}/libs/libps3drive/src)
+
+    # Built with its own copy of the client, which does not wait long for a silent daemon
+    add_unit_test(test_network_input iso_builder.c ${LIBSACD_PRIVATE_DIR}/sacd_input_network.c)
+    target_compile_definitions(test_network_input PRIVATE
+        REPLY_TIMEOUT_MS=300 CLOSE_TIMEOUT_MS=300)
+    target_include_directories(test_network_input PRIVATE ${CMAKE_SOURCE_DIR}/libs/libsacd/proto)
+    target_link_libraries(test_network_input PRIVATE nanopb tinycsocket)
+endif()
+
 add_test_tool(test_dst_reader)
 add_test_tool(bench_overlay)

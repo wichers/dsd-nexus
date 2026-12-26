@@ -63,19 +63,10 @@
 #endif
 #endif
 #else
-#if defined(__APPLE__) || defined(HAVE_FSEEKO)
-/* macOS and most modern POSIX systems have native fseeko/ftello */
+/* POSIX has fseeko/ftello; the build sets _FILE_OFFSET_BITS=64 for a 64-bit off_t */
 #define FLAC__off_t off_t
 #define FLAC__OFF_T_MAX (sizeof(off_t) == sizeof(int64_t) ? INT64_MAX : sizeof(off_t) == sizeof(int32_t) ? INT32_MAX : -999999)
-#else
-#define fseeko fseek
-#define ftello ftell
-#define FLAC__off_t long
-#define FLAC__OFF_T_MAX LONG_MAX
 #endif
-#endif
-
-
 
 #ifdef HAVE_INTTYPES_H
 #define __STDC_FORMAT_MACROS

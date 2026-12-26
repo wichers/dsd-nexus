@@ -37,6 +37,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <ctype.h>
 #include "sxmlc.h"
@@ -339,7 +340,7 @@ int XMLNode_copy(XMLNode* dst, const XMLNode* src, int copy_children)
 	}
 
 	/* Text */
-	if (dst->text != NULL) {
+	if (src->text != NULL) {
 		dst->text = sx_strdup(src->text);
 		if (dst->text == NULL) goto copy_err;
 	}
@@ -368,7 +369,9 @@ int XMLNode_copy(XMLNode* dst, const XMLNode* src, int copy_children)
 		if (dst->children == NULL) goto copy_err;
 		dst->n_children = src->n_children;
 		for (i = 0; i < src->n_children; i++) {
-			if (!XMLNode_copy(dst->children[i], src->children[i], TRUE)) goto copy_err;
+			dst->children[i] = XMLNode_dup(src->children[i], TRUE);
+			if (dst->children[i] == NULL) goto copy_err;
+			dst->children[i]->father = dst;
 		}
 	}
 	
@@ -1207,6 +1210,9 @@ static TagType _parse_special_tag(const SXML_CHAR* str, int len, _TAG* tag, XMLN
 	if (sx_strncmp(str, tag->start, tag->len_start))
 		return TAG_NONE;
 
+	if (len < tag->len_start + tag->len_end) /* Start and end overlap, as in '<!--->' */
+		return TAG_PARTIAL;
+
 	if (sx_strncmp(str + len - tag->len_end, tag->end, tag->len_end)) /* There probably is a '>' inside the tag */
 		return TAG_PARTIAL;
 
@@ -1498,7 +1504,7 @@ static int _parse_data_SAX(void* in, const DataSourceType in_type, const SAX_Cal
 					n0 = n1;
 					txt_end = sx_strchr(line, C2SX('<')); /* In case 'line' has been moved by the '__realloc' in 'read_line_alloc' */
 					tag_type = XML_parse_1string(txt_end, &node);
-					if (tag_type == TAG_ERROR) {
+					if (tag_type == TAG_ERROR || tag_type == TAG_NONE) {
 						ret = FALSE;
 						if (sax->on_error == NULL && sax->all_event == NULL) {
 							sx_fprintf(stderr, C2SX("%s:%d: PARSE ERROR.\n"), sd->name, sd->line_num);
@@ -1564,6 +1570,7 @@ int DOMXMLDoc_doc_start(SAX_Data* sd)
 	dom->current = NULL;
 	dom->error = PARSE_ERR_NONE;
 	dom->line_error = 0;
+	dom->depth = 0;
 
 	return TRUE;
 }
@@ -1573,6 +1580,12 @@ int DOMXMLDoc_node_start(const XMLNode* node, SAX_Data* sd)
 	DOM_through_SAX* dom = (DOM_through_SAX*)sd->user;
 	XMLNode* new_node;
 	int i;
+
+	if (dom->depth >= SXMLC_MAX_DEPTH) {
+		dom->error = PARSE_ERR_TOO_DEEP;
+		dom->line_error = sd->line_num;
+		return FALSE;
+	}
 
 	if ((new_node = XMLNode_dup(node, TRUE)) == NULL) goto node_start_err; /* No real need to put 'true' for 'XMLNode_dup', but cleaner */
 	
@@ -1587,6 +1600,7 @@ int DOMXMLDoc_node_start(const XMLNode* node, SAX_Data* sd)
 
 	new_node->father = dom->current;
 	dom->current = new_node;
+	dom->depth++;
 
 	return TRUE;
 
@@ -1617,6 +1631,7 @@ int DOMXMLDoc_node_end(const XMLNode* node, SAX_Data* sd)
 	}
 
 	dom->current = dom->current->father;
+	dom->depth--;
 
 	return TRUE;
 }
@@ -1704,6 +1719,7 @@ int DOMXMLDoc_doc_end(SAX_Data* sd)
 			case PARSE_ERR_EOF:					msg = C2SX("UNEXPECTED_END_OF_FILE"); break;
 			case PARSE_ERR_TEXT_OUTSIDE_NODE:	msg = C2SX("TEXT_OUTSIDE_NODE"); break;
 			case PARSE_ERR_UNEXPECTED_NODE_END:	msg = C2SX("UNEXPECTED_NODE_END"); break;
+			case PARSE_ERR_TOO_DEEP:			msg = C2SX("TOO_DEEP"); break;
 			default:							msg = C2SX("UNKNOWN"); break;
 		}
 		sx_fprintf(stderr, C2SX("%s:%d: An error was found (%s(%d)), loading aborted...\n"), sd->name, dom->line_error, msg, dom->error);
@@ -1961,6 +1977,23 @@ int _bgetc(DataSourceBuffer* ds)
 	return (int)(ds->buf[ds->cur_pos++]);
 }
 
+/* In proportion to the size, or long texts are copied over and over */
+static int grow_line(SXML_CHAR** line, int* sz_line)
+{
+	SXML_CHAR* pt;
+	int sz;
+
+	if (*sz_line > INT_MAX / 2 - (int)MEM_INCR_RLA)
+		return FALSE;
+	sz = *sz_line * 2 + (int)MEM_INCR_RLA;
+	pt = __realloc(*line, sz*sizeof(SXML_CHAR));
+	if (pt == NULL)
+		return FALSE;
+	*line = pt;
+	*sz_line = sz;
+	return TRUE;
+}
+
 /*
  * \brief Read a "line" from data source, eventually (re-)allocating a given buffer. A "line" is defined
  * as a portion starting with character `from` (usually `<`) ending at character `to` (usually `>`).
@@ -1990,7 +2023,7 @@ int _bgetc(DataSourceBuffer* ds)
 int read_line_alloc(void* in, DataSourceType in_type, SXML_CHAR** line, int* sz_line, int i0, SXML_CHAR from, SXML_CHAR to, int keep_fromto, SXML_CHAR interest, int* interest_count)
 {
 	int init_sz = 0;
-	SXML_CHAR ch, *pt;
+	SXML_CHAR ch;
 	int c;
 	int n, ret;
 	int (*mgetc)(void* ds) = (in_type == DATA_SOURCE_BUFFER ? (int(*)(void*))_bgetc : (int(*)(void*))sx_fgetc);
@@ -2039,14 +2072,8 @@ int read_line_alloc(void* in, DataSourceType in_type, SXML_CHAR** line, int* sz_
 	}
 	if (ch != from || keep_fromto) {
 		(*line)[n++] = ch;
-		if (n >= *sz_line) {
-			*sz_line += MEM_INCR_RLA;
-			pt = __realloc(*line, *sz_line*sizeof(SXML_CHAR));
-			if (pt == NULL) {
-				return 0;
-			} else
-				*line = pt;
-		}
+		if (n >= *sz_line && !grow_line(line, sz_line))
+			return 0;
 	}
 	(*line)[n] = NULC;
 	ret = 0;
@@ -2062,14 +2089,9 @@ int read_line_alloc(void* in, DataSourceType in_type, SXML_CHAR** line, int* sz_
 		(*line)[n] = ch;
 		if (ch != to || (keep_fromto && to != NULC && ch == to)) /* If we reached the 'to' character and we keep it, we still need to add the extra '\0' */
 			n++;
-		if (n >= *sz_line) { /* Too many characters for our line => realloc some more */
-			*sz_line += MEM_INCR_RLA;
-			pt = __realloc(*line, *sz_line*sizeof(SXML_CHAR));
-			if (pt == NULL) {
-				ret = 0;
-				break;
-			} else
-				*line = pt;
+		if (n >= *sz_line && !grow_line(line, sz_line)) { /* Too many characters for our line => realloc some more */
+			ret = 0;
+			break;
 		}
 		(*line)[n] = NULC; /* If we reached the 'to' character and we want to strip it, 'n' hasn't changed and 'line[n]' (which is 'to') will be replaced by '\0' */
 		if (ch == to) {

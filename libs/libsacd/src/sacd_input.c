@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief Common utilities and auto-detection for SACD input devices.
+ * @brief Source selection and dispatch to the backends.
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -20,180 +20,140 @@
 
 #include "sacd_input.h"
 
-#include <string.h>
-#include <stdlib.h>
 #include <ctype.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
 
-const char *sacd_input_error_string(sacd_input_error_t error)
-{
-    switch (error) {
-    case SACD_INPUT_OK:
-        return "success";
-    case SACD_INPUT_ERR_NULL_PTR:
-        return "null pointer";
-    case SACD_INPUT_ERR_OPEN_FAILED:
-        return "open failed";
-    case SACD_INPUT_ERR_READ_FAILED:
-        return "read failed";
-    case SACD_INPUT_ERR_SEEK_FAILED:
-        return "seek failed";
-    case SACD_INPUT_ERR_AUTH_FAILED:
-        return "authentication failed";
-    case SACD_INPUT_ERR_DECRYPT_FAILED:
-        return "decryption failed";
-    case SACD_INPUT_ERR_NOT_SUPPORTED:
-        return "operation not supported";
-    case SACD_INPUT_ERR_OUT_OF_MEMORY:
-        return "out of memory";
-    case SACD_INPUT_ERR_NETWORK:
-        return "network error";
-    case SACD_INPUT_ERR_TIMEOUT:
-        return "timeout";
-    case SACD_INPUT_ERR_INVALID_ARG:
-        return "invalid argument";
-    case SACD_INPUT_ERR_EOF:
-        return "end of file";
-    case SACD_INPUT_ERR_CLOSED:
-        return "device closed";
-    default:
-        return "unknown error";
-    }
-}
+#include <libsautil/log.h>
 
-const char *sacd_input_type_string(sacd_input_type_t type)
+/* Splits "host:port". A name without a dot is a host too, a single letter is a drive. */
+static bool parse_network_path(const char *path, char *host, size_t host_size, uint16_t *port)
 {
-    switch (type) {
-    case SACD_INPUT_TYPE_FILE:
-        return "file";
-    case SACD_INPUT_TYPE_MEMORY:
-        return "memory";
-    case SACD_INPUT_TYPE_NETWORK:
-        return "network";
-    case SACD_INPUT_TYPE_DEVICE:
-        return "device";
-    case SACD_INPUT_TYPE_UNKNOWN:
-    default:
-        return "unknown";
-    }
-}
-
-/**
- * @brief Check if a string looks like a network address (host:port).
- *
- * Simple heuristic: contains at least one dot and ends with :digits
- */
-static bool _is_network_path(const char *path)
-{
-    const char *colon;
+    const char *colon = strrchr(path, ':');
     const char *p;
-    int dot_count = 0;
+    unsigned long value = 0;
+    size_t length;
 
-    if (!path || !*path) {
+    if (!colon || strpbrk(path, "/\\")) {
         return false;
     }
 
-    /* Find the last colon */
-    colon = strrchr(path, ':');
-    if (!colon || colon == path) {
+    length = (size_t)(colon - path);
+    if (length < 2 || length >= host_size || colon[1] == '\0') {
         return false;
     }
 
-    /* Check if everything after colon is digits (port number) */
     for (p = colon + 1; *p; p++) {
         if (!isdigit((unsigned char)*p)) {
             return false;
         }
+        value = value * 10 + (unsigned long)(*p - '0');
+        if (value > UINT16_MAX) {
+            return false;
+        }
     }
-
-    /* Must have at least one digit after colon */
-    if (p == colon + 1) {
+    if (value == 0) {
         return false;
     }
 
-    /* Count dots before colon (IP address check) */
-    for (p = path; p < colon; p++) {
-        if (*p == '.') {
-            dot_count++;
-        }
-    }
-
-    /* IPv4 addresses have 3 dots, hostnames have at least one */
-    return dot_count >= 1;
+    memcpy(host, path, length);
+    host[length] = '\0';
+    *port = (uint16_t)value;
+    return true;
 }
 
-/**
- * @brief Check if a path refers to a physical device.
- */
-static bool _is_device_path(const char *path)
+static bool is_device_path(const char *path)
 {
-    if (!path || !*path) {
-        return false;
-    }
-
 #ifdef _WIN32
-    /* Windows: Check for drive letter patterns like "D:" or "\\.\D:" */
-    if (strlen(path) >= 2) {
-        /* Simple drive letter */
-        if (isalpha((unsigned char)path[0]) && path[1] == ':' &&
-            (path[2] == '\0' || path[2] == '\\' || path[2] == '/')) {
-            /* This is a drive root - could be file or device */
-            /* Treat as device only if it's just the drive letter */
-            return path[2] == '\0';
-        }
-        /* Device path like \\.\D: */
-        if (strncmp(path, "\\\\.\\", 4) == 0) {
-            return true;
-        }
-        if (strncmp(path, "//./", 4) == 0) {
-            return true;
-        }
-    }
-#else
-    /* Unix: Check for /dev/ prefix */
-    if (strncmp(path, "/dev/", 5) == 0) {
+    if (isalpha((unsigned char)path[0]) && path[1] == ':' && path[2] == '\0') {
         return true;
     }
+    return strncmp(path, "\\\\.\\", 4) == 0 || strncmp(path, "//./", 4) == 0;
+#else
+    return strncmp(path, "/dev/", 5) == 0;
 #endif
-
-    return false;
 }
 
 int sacd_input_open(const char *path, sacd_input_t **out)
 {
+    char host[256];
+    uint16_t port;
+
     if (!path || !out) {
         return SACD_INPUT_ERR_INVALID_ARG;
     }
+    *out = NULL;
 
-    /* Check for network path first (host:port pattern) */
-    if (_is_network_path(path)) {
-#ifdef SACD_NO_PS3DRIVE
-        return SACD_INPUT_ERR_NOT_SUPPORTED;
-#else
-        char host[256];
-        const char *colon = strrchr(path, ':');
-        size_t host_len = (size_t)(colon - path);
-        uint16_t port;
-
-        if (host_len >= sizeof(host)) {
-            host_len = sizeof(host) - 1;
-        }
-        memcpy(host, path, host_len);
-        host[host_len] = '\0';
-
-        port = (uint16_t)atoi(colon + 1);
-        return sacd_input_open_network(host, port, out);
-#endif
-    }
-
-    /* Check for device path */
-    if (_is_device_path(path)) {
-#ifdef SACD_NO_PS3DRIVE
-        return SACD_INPUT_ERR_NOT_SUPPORTED;
-#else
+    if (is_device_path(path)) {
+#ifndef SACD_NO_PS3DRIVE
         return sacd_input_open_device(path, out);
+#else
+        sa_log(NULL, SA_LOG_ERROR, "%s: built without drive support\n", path);
+        return SACD_INPUT_ERR_NOT_SUPPORTED;
 #endif
     }
 
-    /* Default to file */
+    if (parse_network_path(path, host, sizeof(host), &port)) {
+#ifndef SACD_NO_PS3DRIVE
+        return sacd_input_open_network(host, port, out);
+#else
+        sa_log(NULL, SA_LOG_ERROR, "%s: built without network support\n", path);
+        return SACD_INPUT_ERR_NOT_SUPPORTED;
+#endif
+    }
+
     return sacd_input_open_file(path, out);
+}
+
+void sacd_input_close(sacd_input_t *input)
+{
+    if (input) {
+        input->ops->close(input);
+    }
+}
+
+uint32_t sacd_input_total_sectors(sacd_input_t *input)
+{
+    return input ? input->ops->total_sectors(input) : 0;
+}
+
+int sacd_input_authenticate(sacd_input_t *input)
+{
+    if (!input) {
+        return SACD_INPUT_ERR_INVALID_ARG;
+    }
+    return input->ops->authenticate ? input->ops->authenticate(input) : SACD_INPUT_OK;
+}
+
+int sacd_input_decrypt(sacd_input_t *input, uint8_t *buffer, uint32_t sector_count)
+{
+    if (!input || !buffer) {
+        return SACD_INPUT_ERR_INVALID_ARG;
+    }
+    return input->ops->decrypt ? input->ops->decrypt(input, buffer, sector_count) : SACD_INPUT_OK;
+}
+
+int sacd_input_read_sectors(sacd_input_t *input, uint32_t sector_pos, uint32_t sector_count,
+                            uint8_t *buffer, uint32_t *sectors_read)
+{
+    int ret;
+
+    if (!sectors_read) {
+        return SACD_INPUT_ERR_INVALID_ARG;
+    }
+    *sectors_read = 0;
+
+    if (!input || !buffer) {
+        return SACD_INPUT_ERR_INVALID_ARG;
+    }
+    if (sector_count == 0) {
+        return SACD_INPUT_OK;
+    }
+
+    ret = input->ops->read_sectors(input, sector_pos, sector_count, buffer, sectors_read);
+    if (ret == SACD_INPUT_OK && *sectors_read != sector_count) {
+        return SACD_INPUT_ERR_READ_FAILED;
+    }
+    return ret;
 }

@@ -37,29 +37,17 @@ extern "C" {
  * Constants
  * ===========================================================================*/
 
-#define SACD_VFS_MAX_PATH           512
 #define SACD_VFS_MAX_FILENAME       256
-#define SACD_VFS_MAX_TRACKS         MAX_TRACK_COUNT
+#define SACD_VFS_MAX_PATH           (2 * SACD_VFS_MAX_FILENAME + 32)   /* Of a path in an image */
+#define SACD_VFS_MAX_TRACKS         255     /* In an area */
 
-/* DSF file structure constants */
+/* Layout of the virtual DSF files: DSD chunk, fmt chunk, and the data chunk with blocks of
+ * each channel in turn. sacd_vfs_file_info_t has the offsets for a file. */
 #define DSF_DSD_CHUNK_SIZE          28
 #define DSF_FMT_CHUNK_SIZE          52
 #define DSF_DATA_CHUNK_HEADER_SIZE  12
-#define DSF_AUDIO_DATA_OFFSET       (DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE)
+#define DSF_AUDIO_DATA_OFFSET       (DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE)   /* The data chunk */
 #define DSF_BLOCK_SIZE_PER_CHANNEL  4096
-
-/*
- * SACD frame size constants - use definitions from sacd_specification.h:
- *   SACD_FRAME_SIZE_64     = 4704 bytes per channel (588 samples * 64 bits / 8)
- *   MAX_CHANNEL_COUNT      = 6
- *   SACD_MAX_DSD_SIZE      = 28224 bytes (4704 * 6)
- *   SACD_FRAMES_PER_SEC    = 75
- *   SACD_SAMPLES_PER_FRAME = 588
- *   SACD_SAMPLING_FREQUENCY = 2822400
- */
-
-/* DST look-ahead buffer (25 seconds worth of frames) */
-#define DST_LOOKAHEAD_FRAMES        (25 * SACD_FRAMES_PER_SEC)
 
 /* =============================================================================
  * Error Codes
@@ -73,10 +61,11 @@ typedef enum {
     SACD_VFS_ERROR_MEMORY = -4,
     SACD_VFS_ERROR_NOT_OPEN = -5,
     SACD_VFS_ERROR_SEEK = -6,
-    SACD_VFS_ERROR_READ = -7,
-    SACD_VFS_ERROR_FORMAT = -8,
-    SACD_VFS_ERROR_DST_DECODE = -9,
-    SACD_VFS_ERROR_EOF = -10
+    SACD_VFS_ERROR_READ = -7,           /* Reserved: audio that can't be read is silent */
+    SACD_VFS_ERROR_FORMAT = -8,         /* Not a usable SACD image */
+    SACD_VFS_ERROR_DST_DECODE = -9,     /* Reserved, as SACD_VFS_ERROR_READ */
+    SACD_VFS_ERROR_EOF = -10,
+    SACD_VFS_ERROR_ACCESS = -11         /* Tag too large */
 } sacd_vfs_error_t;
 
 /* =============================================================================
@@ -87,7 +76,7 @@ typedef enum {
 typedef enum {
     SACD_VFS_AREA_STEREO = 0,
     SACD_VFS_AREA_MULTICHANNEL = 1,
-    SACD_VFS_AREA_UNKNOWN = 2
+    SACD_VFS_AREA_UNKNOWN = 2           /* Of the folders above the areas */
 } sacd_vfs_area_t;
 
 /** Entry type in virtual directory */
@@ -110,15 +99,18 @@ typedef struct {
     uint64_t size;              /* File size in bytes (0 for directories) */
     uint8_t track_num;          /* Track number (1-based, 0 for directories) */
     sacd_vfs_area_t area;       /* Area type */
+    int64_t mtime;              /* Newest of the image and its sidecar (Unix time) */
+    int64_t ctime;
+    int64_t atime;
 } sacd_vfs_entry_t;
 
 /** Virtual file info */
 typedef struct {
     uint64_t total_size;        /* Total virtual file size */
-    uint64_t header_size;       /* DSF header size (DSD + fmt chunks) */
+    uint64_t header_size;       /* Offset of the audio data */
     uint64_t audio_data_size;   /* Audio data size */
-    uint64_t metadata_offset;   /* ID3 metadata offset (0 if none) */
-    uint64_t metadata_size;     /* ID3 metadata size */
+    uint64_t metadata_offset;   /* ID3 tag offset, the end of the audio */
+    uint64_t metadata_size;     /* ID3 tag size (0 if none) */
     uint32_t channel_count;     /* Number of audio channels */
     uint32_t sample_rate;       /* Sample rate in Hz */
     uint64_t sample_count;      /* Total samples per channel */
@@ -126,10 +118,12 @@ typedef struct {
     sacd_vfs_frame_format_t frame_format;
 } sacd_vfs_file_info_t;
 
-/** Opaque VFS context handle */
+/** Opaque VFS context handle. Its functions can be called from several threads,
+ *  except sacd_vfs_open(), sacd_vfs_close() and sacd_vfs_destroy(). */
 typedef struct sacd_vfs_ctx sacd_vfs_ctx_t;
 
-/** Opaque virtual file handle */
+/** Opaque virtual file handle. Its functions can be called from several threads,
+ *  except sacd_vfs_file_close(). Close all files before their context. */
 typedef struct sacd_vfs_file sacd_vfs_file_t;
 
 /** Forward declaration for thread pool (from libsautil/sa_tpool.h) */
@@ -152,11 +146,24 @@ SACDVFS_API sacd_vfs_ctx_t *sacd_vfs_create(void);
 /**
  * Open an SACD ISO image for virtual filesystem access.
  *
+ * Reads the names, sizes and tags of all tracks. The image itself is not kept open.
+ * After a failure the context keeps the path, so sacd_vfs_refresh() can try again.
+ *
  * @param ctx       VFS context
- * @param iso_path  Path to the SACD ISO file
+ * @param iso_path  Path to the SACD ISO file (UTF-8)
  * @return SACD_VFS_OK on success, error code on failure
  */
 int SACDVFS_API sacd_vfs_open(sacd_vfs_ctx_t *ctx, const char *iso_path);
+
+/**
+ * Notice changes of the ISO image and its XML sidecar file.
+ *
+ * Costs two file lookups if nothing changed. Open files keep the contents they had.
+ *
+ * @param ctx  VFS context
+ * @return SACD_VFS_OK if the disc is usable, error code otherwise
+ */
+int SACDVFS_API sacd_vfs_refresh(sacd_vfs_ctx_t *ctx);
 
 /**
  * Close the VFS context and release resources.
@@ -215,20 +222,16 @@ int SACDVFS_API sacd_vfs_set_area_visibility(sacd_vfs_ctx_t *ctx, sacd_vfs_area_
  *
  * @param ctx   VFS context
  * @param area  Area type
- * @return true if area is set to be visible
+ * @return The value set with sacd_vfs_set_area_visibility(), true by default
  */
 bool SACDVFS_API sacd_vfs_get_area_visibility(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area);
 
 /**
- * Check if an area should be shown (considering fallback logic).
- *
- * Returns true if:
- * - The area exists AND visibility is enabled, OR
- * - The area exists AND it's the only available area (fallback)
+ * Check if an area is shown in listings.
  *
  * @param ctx   VFS context
  * @param area  Area type
- * @return true if area should be shown in listings
+ * @return true if the disc has the area and it is visible or the only one
  */
 bool SACDVFS_API sacd_vfs_should_show_area(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area);
 
@@ -253,9 +256,9 @@ int SACDVFS_API sacd_vfs_get_track_count(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t ar
  *
  * @param ctx       VFS context
  * @param path      Virtual path to list
- * @param callback  Callback function for each entry
+ * @param callback  Called for each entry; a result other than 0 stops the listing
  * @param userdata  User data passed to callback
- * @return SACD_VFS_OK on success, or number of entries
+ * @return Number of entries passed to the callback that it accepted, or an error code
  */
 int SACDVFS_API sacd_vfs_readdir(sacd_vfs_ctx_t *ctx, const char *path,
                      sacd_vfs_readdir_callback_t callback, void *userdata);
@@ -287,14 +290,9 @@ int SACDVFS_API sacd_vfs_file_open(sacd_vfs_ctx_t *ctx, const char *path, sacd_v
 /**
  * Open a virtual DSF file with multi-threaded DST decompression.
  *
- * For DST-encoded tracks, a dedicated reader thread reads compressed frames
- * ahead and dispatches decode jobs to the shared worker pool. Results are
- * consumed in dispatch order by the main read path. DSD (uncompressed)
- * tracks bypass the MT pipeline entirely.
- *
  * @param ctx    VFS context
  * @param path   Virtual path to the DSF file
- * @param pool   Thread pool (borrowed, not owned). May be NULL for ST fallback.
+ * @param pool   Decodes DST audio; must outlive the file. NULL to use one thread.
  * @param file   Output file handle
  * @return SACD_VFS_OK on success
  */
@@ -302,10 +300,10 @@ int SACDVFS_API sacd_vfs_file_open_mt(sacd_vfs_ctx_t *ctx, const char *path,
                            sa_tpool *pool, sacd_vfs_file_t **file);
 
 /**
- * Close a virtual file.
+ * Close a virtual file, also if saving a changed tag fails.
  *
  * @param file  File handle
- * @return SACD_VFS_OK on success
+ * @return SACD_VFS_OK on success, or the error of saving a changed tag
  */
 int SACDVFS_API sacd_vfs_file_close(sacd_vfs_file_t *file);
 
@@ -319,21 +317,67 @@ int SACDVFS_API sacd_vfs_file_close(sacd_vfs_file_t *file);
 int SACDVFS_API sacd_vfs_file_get_info(sacd_vfs_file_t *file, sacd_vfs_file_info_t *info);
 
 /**
- * Read data from a virtual file.
+ * Read data at an offset, without using or changing the current position.
  *
- * This function handles:
- * - DSF header generation (DSD and fmt chunks)
- * - On-the-fly DSD transformation (bit-reversal, block interleaving)
- * - DST decompression (using thread pool for look-ahead)
- * - ID3 metadata injection
+ * Audio that can't be read or decoded is returned as silence, for as long as the
+ * damaged frames last.
+ *
+ * @param file        File handle
+ * @param buffer      Output buffer
+ * @param size        Number of bytes to read
+ * @param offset      Offset in the virtual file
+ * @param bytes_read  Output: less than size only at the end of the file
+ * @return SACD_VFS_OK on success
+ */
+int SACDVFS_API sacd_vfs_file_pread(sacd_vfs_file_t *file, uint8_t *buffer, size_t size,
+                                    uint64_t offset, size_t *bytes_read);
+
+/**
+ * Read data from the current position and move it.
  *
  * @param file        File handle
  * @param buffer      Output buffer
  * @param size        Number of bytes to read
  * @param bytes_read  Output: actual bytes read
- * @return SACD_VFS_OK on success
+ * @return SACD_VFS_OK on success, SACD_VFS_ERROR_EOF at the end of the file
  */
 int SACDVFS_API sacd_vfs_file_read(sacd_vfs_file_t *file, uint8_t *buffer, size_t size, size_t *bytes_read);
+
+/**
+ * Write to the ID3 tag of a virtual file.
+ *
+ * The header and the audio are generated: writes to them are accepted, because
+ * programs that edit tags also update the header, but have no effect. This handle
+ * sees the change at once, others after sacd_vfs_file_flush().
+ *
+ * @param file    File handle
+ * @param buffer  Data
+ * @param size    Number of bytes
+ * @param offset  Offset in the virtual file
+ * @return SACD_VFS_OK if everything was accepted
+ */
+int SACDVFS_API sacd_vfs_file_write(sacd_vfs_file_t *file, const uint8_t *buffer, size_t size,
+                                    uint64_t offset);
+
+/**
+ * Change the size of a virtual file, which changes the size of its ID3 tag.
+ *
+ * The audio stays, whatever the size: a program that empties a file to write it
+ * again only replaces the tag.
+ *
+ * @param file  File handle
+ * @param size  New file size
+ * @return SACD_VFS_OK on success
+ */
+int SACDVFS_API sacd_vfs_file_truncate(sacd_vfs_file_t *file, uint64_t size);
+
+/**
+ * Save a tag that was changed with this handle to the XML sidecar file.
+ *
+ * @param file  File handle
+ * @return SACD_VFS_OK on success, or if nothing changed
+ */
+int SACDVFS_API sacd_vfs_file_flush(sacd_vfs_file_t *file);
 
 /**
  * Seek within a virtual file.
@@ -361,7 +405,7 @@ int SACDVFS_API sacd_vfs_file_tell(sacd_vfs_file_t *file, uint64_t *position);
 /**
  * Get ID3 tag data for a track.
  *
- * The returned buffer is allocated and must be freed by the caller.
+ * The returned buffer must be released with sa_free(). It is NULL if the tag was removed.
  *
  * @param ctx        VFS context
  * @param area       Area type
@@ -390,11 +434,12 @@ int SACDVFS_API sacd_vfs_set_id3_overlay(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t ar
                              uint8_t track_num, const uint8_t *buffer, size_t size);
 
 /**
- * Save all modified ID3 tag overlays to XML sidecar file.
+ * Save all ID3 tag overlays to the XML sidecar file, if any was modified.
  *
  * The sidecar file is created alongside the ISO with a .xml extension
  * (e.g., album.iso -> album.iso.xml). ID3 tags are stored as base64-encoded
- * data within the XML structure.
+ * data within the XML structure. The file is removed when no overlay is left. A file
+ * that can't be understood is renamed instead of overwritten.
  *
  * @param ctx  VFS context
  * @return SACD_VFS_OK on success, error code on failure

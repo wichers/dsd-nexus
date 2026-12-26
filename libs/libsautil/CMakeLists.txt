@@ -140,7 +140,6 @@ set(SAUTIL_HEADERS
     sa_tpool_internal.h
     sxmlc.h
     time.h
-    timer.h
     time_internal.h
     tree.h
     va_copy.h
@@ -179,24 +178,6 @@ endif()
 
 if(ARCH_RISCV AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/riscv/cpu.c")
     list(APPEND SAUTIL_SOURCES riscv/cpu.c)
-endif()
-
-###########################################################
-# Platform-Specific Compatibility Files
-###########################################################
-
-# Windows MSVC compatibility
-if(WIN32 AND MSVC)
-    list(APPEND SAUTIL_SOURCES
-        win_utf8_io.c
-    )
-endif()
-
-# Add getopt if needed (typically for Windows)
-if(WIN32)
-    list(APPEND SAUTIL_SOURCES
-        getopt.c
-    )
 endif()
 
 ###########################################################
@@ -278,13 +259,11 @@ target_compile_definitions(sautil PRIVATE
 # FFmpeg-style POSIX and feature test macros
 if(APPLE)
     target_compile_definitions(sautil PRIVATE
-        _FILE_OFFSET_BITS=64    # Large file support
         PIC                     # Position-independent code
     )
 elseif(UNIX)
     target_compile_definitions(sautil PRIVATE
         _ISOC11_SOURCE          # ISO C11 features
-        _FILE_OFFSET_BITS=64    # Large file support
         _LARGEFILE_SOURCE       # Large file support
         _POSIX_C_SOURCE=200112  # POSIX.1-2001 features
         _XOPEN_SOURCE=600       # X/Open 6 features

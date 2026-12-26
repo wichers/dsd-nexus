@@ -120,6 +120,12 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# Files over 2 GB on systems with a 32-bit off_t. Set for everything, because the
+# size of struct stat depends on it.
+if(UNIX)
+    add_compile_definitions(_FILE_OFFSET_BITS=64)
+endif()
+
 # Compiler flags
 if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -438,7 +444,6 @@ install(FILES
     libs/libsautil/sa_tpool_internal.h
     libs/libsautil/sxmlc.h
     libs/libsautil/time.h
-    libs/libsautil/timer.h
     libs/libsautil/time_internal.h
     libs/libsautil/tree.h
     libs/libsautil/va_copy.h

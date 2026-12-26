@@ -111,6 +111,9 @@ typedef enum {
 /** Maximum DSDIFF data size */
 #define DSDIFF_MAX_DATA_SIZE (INT64_MAX - 100000)
 
+/** Maximum number of channels in a file */
+#define DSDIFF_MAX_CHANNELS 1000
+
 /** DSDIFF format version constants */
 #define DSDIFF_FILE_VERSION_15  0x01050000  /**< DSDIFF v1.5 (latest) */
 
@@ -152,8 +155,8 @@ typedef enum {
  * Index for random access to DST frames.
  */
 typedef struct {
-    uint64_t offset;  /**< Offset in file (bytes) from start of DST data */
-    uint32_t length;  /**< Length of frame in bytes */
+    uint64_t offset;  /**< File position of the frame data, behind the DSTF chunk header */
+    uint32_t length;  /**< Length of the frame data in bytes */
 } dsdiff_index_t;
 
 /* =============================================================================

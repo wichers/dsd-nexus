@@ -39,6 +39,8 @@
 #include <libsacd/sacd.h>
 #include <libsautil/mem.h>
 #include <libsautil/compat.h>
+#include <libsautil/sa_path.h>
+#include <libsautil/sastring.h>
 #include <libsautil/time.h>
 
 /* Sector constants */
@@ -115,6 +117,7 @@ static int do_extract(const extract_opts_t *opts)
     uint32_t sectors_read_total = 0;
     uint8_t *buffer = NULL;
     FILE *output_file = NULL;
+    char *part_path = NULL;
     uint64_t start_ms, last_update_ms;
     uint64_t last_bytes = 0;
     double current_speed = 0.0;
@@ -129,6 +132,15 @@ static int do_extract(const extract_opts_t *opts)
         printf("Source:  PS3 Network (%s)\n", input_path);
     }
     printf("Output:  %s\n", opts->output_path);
+
+    if (sa_same_file(input_path, opts->output_path)) {
+        cli_error("Source and output are the same file");
+        return 1;
+    }
+    if (sa_path_exists(opts->output_path) && !sa_file_exists(opts->output_path)) {
+        cli_error("Output is not a regular file: %s", opts->output_path);
+        return 1;
+    }
 
     /* Install signal handler */
     cli_install_signal_handler();
@@ -171,10 +183,12 @@ static int do_extract(const extract_opts_t *opts)
         return 1;
     }
 
-    /* Open output file */
-    output_file = sa_fopen(opts->output_path, "wb");
+    /* An existing output file is only replaced by a complete image */
+    part_path = sa_asprintf("%s.part", opts->output_path);
+    output_file = part_path ? sa_fopen(part_path, "wb") : NULL;
     if (!output_file) {
-        cli_error("Failed to create output file: %s", opts->output_path);
+        cli_error("Failed to create output file: %s.part", opts->output_path);
+        sa_free(part_path);
         sa_free(buffer);
         sacd_close(reader);
         sacd_destroy(reader);
@@ -229,18 +243,24 @@ static int do_extract(const extract_opts_t *opts)
         cli_progress_clear();
     }
 
-    /* Close output file */
-    fclose(output_file);
-
-    /* Handle result */
-    if (cli_is_interrupted()) {
-        printf("Extraction cancelled by user.\n");
-        /* Remove incomplete file */
-        remove(opts->output_path);
+    /* Buffered data is written here, so this can fail on a full disk */
+    if (fclose(output_file) != 0 && ret == 0) {
+        cli_error("Failed to write output file: %s", part_path);
         ret = 1;
-    } else if (ret != 0) {
-        /* Remove incomplete file on error */
-        remove(opts->output_path);
+    }
+
+    if (ret == 0 && sectors_read_total < total_sectors) {
+        printf("Extraction cancelled by user.\n");
+        ret = 1;
+    }
+
+    if (ret == 0 && sa_rename(part_path, opts->output_path) != 0) {
+        cli_error("Failed to create output file: %s", opts->output_path);
+        ret = 1;
+    }
+
+    if (ret != 0) {
+        sa_unlink(part_path);
     } else {
         uint64_t end_ms = (uint64_t)(sa_gettime_relative() / 1000);
         uint64_t total_bytes = (uint64_t)sectors_read_total * SACD_SECTOR_SIZE;
@@ -249,6 +269,7 @@ static int do_extract(const extract_opts_t *opts)
     }
 
     /* Cleanup */
+    sa_free(part_path);
     sa_free(buffer);
     sacd_close(reader);
     sacd_destroy(reader);

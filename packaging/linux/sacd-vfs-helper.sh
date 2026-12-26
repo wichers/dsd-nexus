@@ -35,14 +35,6 @@ if [ -n "$THREADS" ] && [ "$THREADS" != "0" ]; then
     OPTS="$OPTS -o threads=$THREADS"
 fi
 
-if [ -n "$CACHE_TIMEOUT" ] && [ "$CACHE_TIMEOUT" != "0" ]; then
-    OPTS="$OPTS -o cache_timeout=$CACHE_TIMEOUT"
-fi
-
-if [ -n "$MAX_ISOS" ] && [ "$MAX_ISOS" != "0" ]; then
-    OPTS="$OPTS -o max_isos=$MAX_ISOS"
-fi
-
 V="${VERBOSE:-0}"
 i=0
 while [ "$i" -lt "$V" ]; do

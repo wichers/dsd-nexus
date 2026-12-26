@@ -141,6 +141,7 @@ int dsdiff_marker_list_remove(dsdiff_marker_list_t *list, uint32_t index);
  * @param list Marker list
  * @param index Index of marker to retrieve (0-based)
  * @param marker Pointer to receive marker copy
+ * @param sample_rate Pointer to receive the sample frequency (may be NULL)
  * @return 0 on success, negative error code on failure
  */
 int dsdiff_marker_list_get(const dsdiff_marker_list_t *list, uint32_t index,
@@ -180,24 +181,6 @@ dsdiff_marker_entry_t *dsdiff_marker_entry_create(const dsdiff_marker_t *marker,
  * @param entry Marker entry to free
  */
 void dsdiff_marker_entry_free(dsdiff_marker_entry_t *entry);
-
-/**
- * @brief Create a marker
- *
- * Allocates and initializes an empty marker.
- *
- * @return Pointer to new marker, or NULL on failure
- */
-dsdiff_marker_t *dsdiff_marker_create(void);
-
-/**
- * @brief Free a marker
- *
- * Frees the marker and its associated text data.
- *
- * @param marker Marker to free
- */
-void dsdiff_marker_free(dsdiff_marker_t *marker);
 
 #ifdef __cplusplus
 }
