@@ -124,6 +124,12 @@ int dsdiff_io_is_open(dsdiff_io_t *io, int *is_open) {
  * Position and Size Operations
  * ===========================================================================*/
 
+/* A seek writes what is still buffered, so it can also fail because the disk is full */
+static int seek_error(const dsdiff_io_t *io) {
+    return io->mode != DSDIFF_FILE_MODE_READ && ferror(io->file)
+               ? DSDIFF_ERROR_WRITE_FAILED : DSDIFF_ERROR_SEEK_FAILED;
+}
+
 int dsdiff_io_seek(dsdiff_io_t *io, int64_t offset, dsdiff_seek_dir_t origin,
                    uint64_t *new_pos) {
     if (!io || !io->file) {
@@ -131,7 +137,7 @@ int dsdiff_io_seek(dsdiff_io_t *io, int64_t offset, dsdiff_seek_dir_t origin,
     }
 
     if (sa_fseek64(io->file, offset, origin) != 0) {
-        return DSDIFF_ERROR_SEEK_FAILED;
+        return seek_error(io);
     }
 
     if (new_pos) {
@@ -164,7 +170,7 @@ int dsdiff_io_set_position(dsdiff_io_t *io, uint64_t position) {
     }
 
     if (sa_fseek64(io->file, (int64_t)position, SEEK_SET) != 0) {
-        return DSDIFF_ERROR_SEEK_FAILED;
+        return seek_error(io);
     }
     return DSDIFF_SUCCESS;
 }

@@ -39,7 +39,10 @@ if(WIN32)
     )
 
     # Find WinFSP library
-    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    if(CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64")
+        set(WINFSP_LIB_NAME "winfsp-a64")
+        set(WINFSP_LIB_SUFFIX "lib")
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
         set(WINFSP_LIB_NAME "winfsp-x64")
         set(WINFSP_LIB_SUFFIX "lib")
     else()
@@ -79,6 +82,9 @@ else()
 
     # Option to use installed FUSE vs fetched source (headers only)
     option(FUSE_USE_INSTALLED "Use installed libfuse3 instead of fetching from GitHub" ON)
+
+    # The name of the shared library differs between releases of a distribution
+    option(FUSE_STATIC "Link the installed libfuse3 statically" OFF)
 
     if(FUSE_USE_INSTALLED)
         # Use system-installed FUSE (recommended)
@@ -124,6 +130,11 @@ else()
             message(STATUS "  Or use -DFUSE_USE_INSTALLED=OFF to fetch headers from GitHub")
             message(STATUS "  Skipping sacd-vfs build")
             return()
+        endif()
+
+        if(FUSE_STATIC)
+            find_library(FUSE3_STATIC_LIBRARY libfuse3.a REQUIRED)
+            set(FUSE3_LIBRARIES ${FUSE3_STATIC_LIBRARY} pthread dl rt)
         endif()
 
         message(STATUS "sacd-vfs: Using installed FUSE")
@@ -257,16 +268,16 @@ set_target_properties(sacd-vfs PROPERTIES
 # Installation
 # =============================================================================
 
-install(TARGETS sacd-vfs
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    COMPONENT dsd_clitools
-)
-
-# Also install under sacd_vfs component for standalone Linux packaging
+# Linux has a package of its own for it, with a service
 if(UNIX AND NOT APPLE)
     install(TARGETS sacd-vfs
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT sacd_vfs
+    )
+else()
+    install(TARGETS sacd-vfs
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        COMPONENT dsd_clitools
     )
 endif()
 
