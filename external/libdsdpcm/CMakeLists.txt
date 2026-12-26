@@ -5,8 +5,6 @@ cmake_minimum_required(VERSION 3.20)
 
 project(libdsdpcm_core LANGUAGES CXX)
 
-option(DSDPCM_USE_IPP "Use Intel IPP for optimized signal processing" ON)
-
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -115,104 +113,6 @@ if(NOT TBB_FOUND)
 endif()
 
 # =============================================================================
-# Find Intel IPP if enabled
-# =============================================================================
-if(DSDPCM_USE_IPP)
-    # Try to find IPP via environment variable or standard paths
-    if(DEFINED ENV{IPPROOT})
-        set(IPP_ROOT "$ENV{IPPROOT}")
-    elseif(DEFINED ENV{IPP_ROOT})
-        set(IPP_ROOT "$ENV{IPP_ROOT}")
-    elseif(WIN32)
-        # Standard Intel oneAPI installation path on Windows
-        set(IPP_SEARCH_PATHS
-            "C:/Program Files (x86)/Intel/oneAPI/ipp/latest"
-            "C:/Program Files/Intel/oneAPI/ipp/latest"
-        )
-        foreach(path ${IPP_SEARCH_PATHS})
-            if(EXISTS "${path}/include/ipp.h")
-                set(IPP_ROOT "${path}")
-                break()
-            endif()
-        endforeach()
-    else()
-        # Standard paths on Linux
-        set(IPP_SEARCH_PATHS
-            "/opt/intel/oneapi/ipp/latest"
-            "/opt/intel/ipp"
-        )
-        foreach(path ${IPP_SEARCH_PATHS})
-            if(EXISTS "${path}/include/ipp.h")
-                set(IPP_ROOT "${path}")
-                break()
-            endif()
-        endforeach()
-    endif()
-
-    if(IPP_ROOT)
-        message(STATUS "Found Intel IPP at: ${IPP_ROOT}")
-        set(IPP_FOUND TRUE)
-        set(IPP_INCLUDE_DIR "${IPP_ROOT}/include")
-
-        # Determine library directory based on architecture
-        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-            if(WIN32)
-                set(IPP_LIB_DIR "${IPP_ROOT}/lib")
-            else()
-                set(IPP_LIB_DIR "${IPP_ROOT}/lib/intel64")
-            endif()
-        else()
-            if(WIN32)
-                set(IPP_LIB_DIR "${IPP_ROOT}/lib/ia32")
-            else()
-                set(IPP_LIB_DIR "${IPP_ROOT}/lib/ia32")
-            endif()
-        endif()
-
-        # Find the required libraries (static versions only)
-        if(WIN32)
-            # Static libraries on Windows: ippsmt.lib, ippcoremt.lib
-            # Use full path to ensure we get the static versions
-            set(IPP_IPPS_LIBRARY "${IPP_LIB_DIR}/ippsmt.lib")
-            set(IPP_IPPCORE_LIBRARY "${IPP_LIB_DIR}/ippcoremt.lib")
-            set(IPP_IPPVM_LIBRARY "${IPP_LIB_DIR}/ippvmmt.lib")
-
-            # Verify files exist
-            if(NOT EXISTS "${IPP_IPPS_LIBRARY}")
-                message(WARNING "IPP static library not found: ${IPP_IPPS_LIBRARY}")
-                set(IPP_IPPS_LIBRARY "")
-            endif()
-            if(NOT EXISTS "${IPP_IPPCORE_LIBRARY}")
-                message(WARNING "IPP static library not found: ${IPP_IPPCORE_LIBRARY}")
-                set(IPP_IPPCORE_LIBRARY "")
-            endif()
-            if(NOT EXISTS "${IPP_IPPVM_LIBRARY}")
-                set(IPP_IPPVM_LIBRARY "")
-            endif()
-        else()
-            # Static libraries on Linux
-            find_library(IPP_IPPS_LIBRARY NAMES libipps.a PATHS "${IPP_LIB_DIR}" NO_DEFAULT_PATH)
-            find_library(IPP_IPPCORE_LIBRARY NAMES libippcore.a PATHS "${IPP_LIB_DIR}" NO_DEFAULT_PATH)
-            find_library(IPP_IPPVM_LIBRARY NAMES libippvm.a PATHS "${IPP_LIB_DIR}" NO_DEFAULT_PATH)
-        endif()
-
-        if(IPP_IPPS_LIBRARY AND IPP_IPPCORE_LIBRARY)
-            message(STATUS "  IPP signal processing library: ${IPP_IPPS_LIBRARY}")
-            message(STATUS "  IPP core library: ${IPP_IPPCORE_LIBRARY}")
-            if(IPP_IPPVM_LIBRARY)
-                message(STATUS "  IPP VM library: ${IPP_IPPVM_LIBRARY}")
-            endif()
-        else()
-            message(WARNING "IPP libraries not found in ${IPP_LIB_DIR}")
-            set(IPP_FOUND FALSE)
-        endif()
-    else()
-        message(STATUS "Intel IPP not found - using standard FIR implementation")
-        set(IPP_FOUND FALSE)
-    endif()
-endif()
-
-# =============================================================================
 # Source files
 # =============================================================================
 set(DSDPCM_CORE_SOURCES
@@ -231,9 +131,8 @@ set(DSDPCM_CORE_HEADERS
     dsdpcm_filter_setup.h
     dsdpcm_constants.h
     dsdpcm_fir.h
-    dsdpcm_fir_ipp.h
+    dsdpcm_simd.h
     pcmpcm_fir.h
-    pcmpcm_fir_ipp.h
 )
 
 # =============================================================================
@@ -268,21 +167,6 @@ endif()
 # Link math library on Unix
 if(NOT WIN32)
     target_link_libraries(dsdpcm_core PRIVATE m)
-endif()
-
-# Link IPP if found (static linking)
-if(DSDPCM_USE_IPP AND IPP_FOUND)
-    target_include_directories(dsdpcm_core PRIVATE "${IPP_INCLUDE_DIR}")
-
-    # Link order matters for static libraries
-    set(IPP_LIBRARIES ${IPP_IPPS_LIBRARY} ${IPP_IPPCORE_LIBRARY})
-    if(IPP_IPPVM_LIBRARY)
-        list(APPEND IPP_LIBRARIES ${IPP_IPPVM_LIBRARY})
-    endif()
-
-    target_link_libraries(dsdpcm_core PRIVATE ${IPP_LIBRARIES})
-    target_compile_definitions(dsdpcm_core PRIVATE _USE_IPP=1)
-    message(STATUS "Building dsdpcm_core with Intel IPP optimization (static)")
 endif()
 
 # =============================================================================

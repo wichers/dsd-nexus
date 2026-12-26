@@ -116,37 +116,6 @@ source /opt/intel/oneapi/setvars.sh
 
 CMake will automatically detect and use Intel TBB if available.
 
-### Intel IPP (Optional, Highly Recommended for Performance)
-
-Intel IPP (Integrated Performance Primitives) provides **highly optimized** signal processing routines for DSD to PCM conversion. Using IPP can result in **significantly faster** conversion speeds compared to the standard implementation.
-
-**Installation:**
-
-Download and install Intel IPP from:
-- https://www.intel.com/content/www/us/en/developer/tools/oneapi/ipp-download.html
-
-Or on Ubuntu/Debian via APT:
-```bash
-# Add Intel repository
-wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
-echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" | sudo tee /etc/apt/sources.list.d/oneAPI.list
-sudo apt update
-
-# Install IPP
-sudo apt install intel-oneapi-ipp-devel
-```
-
-After installation, source the environment:
-```bash
-source /opt/intel/oneapi/setvars.sh
-```
-
-CMake will automatically detect and use IPP if available. You'll see:
-```
--- Found Intel IPP at: /opt/intel/oneapi/ipp/latest
--- Building dsdpcm_core with Intel IPP optimization (static)
-```
-
 ### Qt6 for Nexus Forge GUI (Optional)
 
 Qt6 is required to build the **Nexus Forge** desktop GUI application. If Qt6 is not found, CMake will skip building the GUI and only build the command-line tools and libraries.

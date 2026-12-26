@@ -64,3 +64,20 @@ To add an architecture: write a header with the operations listed in
 - `tests/dst_encoder.c` produces the frames.
 - To cover a variant the build machine lacks, run the test under a CPU emulator, such as
   `qemu-x86_64 -cpu phenom` or `qemu-aarch64`.
+
+## libdsdpcm: DSD-to-PCM conversion
+
+| Module | Responsibility |
+|---|---|
+| `libs/libdsdpcm/src/dsdpcm_wrapper.cpp` | Public C API: checks arguments and rates, splits input into frames |
+| `external/libdsdpcm/binding/` | Engine: separates the channels and converts them in parallel with TBB |
+| `dsdpcm_converter_<type>.h` | Chain of filters for a pair of rates |
+| `dsdpcm_fir.h` | First filter: DSD to PCM, one table lookup per byte |
+| `pcmpcm_fir.h` | Later filters: decimate, or resample by 160/147 or 80/147 for multiples of 48 kHz |
+| `dsdpcm_simd.h` | Vector type and dot product for `pcmpcm_fir.h` |
+
+- Each filter keeps the end of its input for the next call, so frames join without a gap.
+- `dsdpcm_simd.h` has versions for SSE2 and NEON and a general one. They use only what every
+  processor of the architecture has, so there is no selection at run time. 32-bit ARM uses the general
+  version for double precision, and for everything if the compiler does not target NEON.
+- `tests/test_dsdpcm.c` checks that a tone keeps its level and stays undistorted at each output rate.

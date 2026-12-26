@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief Input limits and frame handling of the libdsdpcm API
+ * @brief Sound quality, input limits and frame handling of the libdsdpcm API
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -18,9 +18,9 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-
 #include <libdsdpcm/dsdpcm.h>
 
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +32,8 @@
 #define DSD64      2822400u
 #define FRAME_RATE 75u
 #define FRAMES     3u
+#define TWO_PI     6.283185307179586
+#define TONE_LEVEL 0.5
 
 static dsdpcm_decoder_t *create_decoder(void)
 {
@@ -105,6 +107,93 @@ static void test_several_frames_per_call(void **state)
                      DSDPCM_PRECISION_FP64);
     }
     check_frames(decoder, 6, DSD64, 88200, DSDPCM_CONV_DIRECT, DSDPCM_PRECISION_FP32);
+    dsdpcm_destroy(decoder);
+}
+
+/** Tone of `periods` per frame in every channel, half as loud in each next channel */
+static uint8_t *make_tone(size_t channels, size_t frames, unsigned periods)
+{
+    const size_t frame_bits = DSD64 / FRAME_RATE;
+    uint8_t *dsd = calloc(frames * frame_bits / 8, channels);
+    assert_non_null(dsd);
+
+    for (size_t ch = 0; ch < channels; ch++) {
+        const double level = TONE_LEVEL / (double)(1u << ch);
+        double sum1 = 0.0, sum2 = 0.0, out = 1.0;
+        for (size_t i = 0; i < frames * frame_bits; i++) {
+            sum1 += level * sin(TWO_PI * periods * (double)(i % frame_bits) / frame_bits) - out;
+            sum2 += sum1 - out;
+            out = sum2 >= 0.0 ? 1.0 : -1.0;
+            if (out > 0.0) {
+                dsd[i / 8 * channels + ch] |= (uint8_t)(0x80u >> (i % 8));
+            }
+        }
+    }
+    return dsd;
+}
+
+/** A tone keeps its level, and little else comes out */
+static void check_tone(dsdpcm_decoder_t *decoder, size_t pcm_rate, dsdpcm_conv_type_t type,
+                       dsdpcm_precision_t precision)
+{
+    enum { CHANNELS = 2, PERIODS = 150 };
+    const size_t frame_bytes = DSD64 / 8 / FRAME_RATE * CHANNELS;
+    const size_t frame_samples = pcm_rate / FRAME_RATE;
+    uint8_t *dsd = make_tone(CHANNELS, FRAMES, PERIODS);
+    double *pcm = malloc(FRAMES * frame_samples * CHANNELS * sizeof(*pcm));
+    float *pcm32 = malloc(FRAMES * frame_samples * CHANNELS * sizeof(*pcm32));
+    size_t samples = 0;
+    assert_non_null(pcm);
+    assert_non_null(pcm32);
+
+    assert_int_equal(dsdpcm_init(decoder, CHANNELS, FRAME_RATE, DSD64, pcm_rate, type, precision,
+                                 NULL), DSDPCM_OK);
+    if (precision == DSDPCM_PRECISION_FP64) {
+        assert_int_equal(dsdpcm_convert_fp64(decoder, dsd, FRAMES * frame_bytes, pcm, &samples),
+                         DSDPCM_OK);
+    } else {
+        assert_int_equal(dsdpcm_convert_fp32(decoder, dsd, FRAMES * frame_bytes, pcm32, &samples),
+                         DSDPCM_OK);
+        for (size_t i = 0; i < samples; i++) {
+            pcm[i] = pcm32[i];
+        }
+    }
+    assert_int_equal(samples, FRAMES * frame_samples * CHANNELS);
+
+    for (size_t ch = 0; ch < CHANNELS; ch++) {
+        const double level = TONE_LEVEL / (double)(1u << ch);
+        /* The filters have settled after the first frame */
+        const double *x = pcm + frame_samples * CHANNELS + ch;
+        const size_t count = (FRAMES - 1) * frame_samples;
+        double re = 0.0, im = 0.0, power = 0.0;
+
+        for (size_t i = 0; i < count; i++) {
+            const double angle = TWO_PI * PERIODS * (double)(i % frame_samples) / frame_samples;
+            re += x[i * CHANNELS] * cos(angle) * 2.0 / count;
+            im += x[i * CHANNELS] * sin(angle) * 2.0 / count;
+            power += x[i * CHANNELS] * x[i * CHANNELS] * 2.0 / count;
+        }
+        const double tone = re * re + im * im;
+        assert_true(fabs(sqrt(tone) / level - 1.0) < 0.01);
+        assert_true((power - tone) / tone < 0.001);
+    }
+
+    free(pcm32);
+    free(pcm);
+    free(dsd);
+}
+
+static void test_tone_is_undistorted(void **state)
+{
+    (void)state;
+    static const size_t pcm_rates[] = {44100, 48000, 88200, 96000, 176400};
+    dsdpcm_decoder_t *decoder = create_decoder();
+
+    for (size_t i = 0; i < sizeof(pcm_rates) / sizeof(pcm_rates[0]); i++) {
+        check_tone(decoder, pcm_rates[i], DSDPCM_CONV_MULTISTAGE, DSDPCM_PRECISION_FP32);
+        check_tone(decoder, pcm_rates[i], DSDPCM_CONV_DIRECT, DSDPCM_PRECISION_FP32);
+        check_tone(decoder, pcm_rates[i], DSDPCM_CONV_MULTISTAGE, DSDPCM_PRECISION_FP64);
+    }
     dsdpcm_destroy(decoder);
 }
 
@@ -204,6 +293,7 @@ static void test_user_filter(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_tone_is_undistorted),
         cmocka_unit_test(test_several_frames_per_call),
         cmocka_unit_test(test_partial_frame_is_rejected),
         cmocka_unit_test(test_unsupported_rates_are_rejected),
