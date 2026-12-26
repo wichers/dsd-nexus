@@ -49,6 +49,18 @@ external/           Third-party vendored code
 
 All library subprojects are compiled as OBJECT libraries and combined into a single umbrella shared library (`libdsd` / `dsd.dll`).
 
+## Using the Libraries in Your Own Software
+
+Link against `libdsd` and include the headers of the library you need, such as `<libsacd/sacd.h>`. The headers document every function.
+
+| Start here | For |
+|---|---|
+| [docs/LIBDSDPIPE.md](docs/LIBDSDPIPE.md) | Converting SACD, DSDIFF and DSF to one or more formats |
+| [docs/LIBSACDVFS.md](docs/LIBSACDVFS.md) | Reading the tracks of an SACD image as DSF files, for example in a player |
+| `examples/dsd_tools.c` | A small converter built on libdsdpipe |
+| `examples/sacd_vfs_usage.c` | Listing and reading an image with libsacdvfs |
+| `examples/dsd_convert.c`, `examples/dsdiff.c` | Reading and writing DSF and DSDIFF files |
+
 ## Requirements
 
 - CMake 3.20+
