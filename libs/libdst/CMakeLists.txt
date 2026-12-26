@@ -19,7 +19,7 @@ set(LIBDST_SOURCES
 # SIMD variants, selected at run time; sources for other CPUs are empty
 if(APPLE)
     # Universal builds compile each source for several architectures
-    set(LIBDST_X86_PREFIX "SHELL:-Xarch_x86_64 ")
+    set(LIBDST_X86_PREFIX "-Xarch_x86_64;")
 elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|x64")
     set(LIBDST_NOT_X86 TRUE)
 endif()

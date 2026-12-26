@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Nexus Forge
+GenericName=DSD Audio Converter
+Comment=Convert DSD audio and extract SACD images
+Exec=nexus-forge
+Icon=nexus-forge
+Categories=AudioVideo;Audio;AudioVideoEditing;Qt;
+Keywords=DSD;DSF;DSDIFF;SACD;FLAC;
+Terminal=false

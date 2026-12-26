@@ -180,6 +180,20 @@ else()
     )
 endif()
 
+if(UNIX AND NOT APPLE)
+    install(FILES "${CMAKE_SOURCE_DIR}/packaging/linux/nexus-forge.desktop"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+        COMPONENT dsd_application
+    )
+    foreach(_size 16x16 32x32 64x64 128x128)
+        install(FILES icons/nexus_forge_${_size}.png
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_size}/apps
+            RENAME nexus-forge.png
+            COMPONENT dsd_application
+        )
+    endforeach()
+endif()
+
 # =============================================================================
 # Qt deploy: Collect Qt runtime frameworks/DLLs and plugins for packaging
 # =============================================================================

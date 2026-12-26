@@ -231,6 +231,9 @@ cpack -G IFW -C Release
 
 The installer is output as `build/dsd-nexus-<version>-win64-setup.exe`.
 
+On Windows on Arm, use `-A ARM64` and the Arm64 version of Qt. The installer name then has `win-arm64`.
+Building for Arm64 on an x64 computer is not supported.
+
 ### Installer Components
 
 The installer presents three selectable components:
@@ -301,45 +304,55 @@ cd build
 cpack -G IFW -C Release
 ```
 
-The installer is output as `build/nexus-forge-<version>-macos-universal-setup.dmg`.
+The installer is output as `build/dsd-nexus-<version>-macos-universal-setup.dmg`.
 
 Nexus Forge is built as a self-contained `.app` bundle with all Qt frameworks embedded via `macdeployqt`. The CLI tools (dsdctl, sacd-vfs) and libdsd.dylib are installed alongside.
 
-## Building Linux Packages (sacd-vfs)
+## Linux Packages
 
-The `sacd-vfs` FUSE daemon can be packaged as `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL/openSUSE), or Arch Linux packages. A devcontainer is provided for building packages from Windows or any Docker-capable host.
+| `.deb` | `.rpm` | Contents |
+|---|---|---|
+| `nexus-forge` | `nexus-forge` | Desktop application |
+| `dsd-nexus-tools` | `dsd-nexus-tools` | `dsdctl` and `ps3drive-tool` |
+| `libdsd` | `libdsd` | Shared library, needed by the other packages except `sacd-vfs` |
+| `libdsd-dev` | `libdsd-devel` | C headers |
+| `sacd-vfs` | `sacd-vfs` | FUSE filesystem with a systemd service; needs none of the others |
 
-### Using the Devcontainer
+Put the packages you want and `libdsd` in one directory, then install them together:
 
-Build the Docker image once:
+```bash
+sudo apt install ./*.deb                                    # Debian 12+, Ubuntu 24.04+
+sudo dnf install epel-release && sudo dnf install ./*.rpm   # RHEL 9 and compatible; Qt6 is in EPEL
+```
+
+### Building the Packages
+
+Install the [dependencies](#optional-system-dependencies-linux), and also
+`qt6-base-dev libqt6svg6-dev dpkg-dev file` for `.deb` packages or
+`qt6-qtbase-devel qt6-qtsvg-devel rpm-build` for `.rpm` packages.
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build -j$(nproc)
+cd build && cpack -G DEB -C Release   # or -G RPM
+```
+
+- `nexus-forge` is left out when Qt6 is not found, and `sacd-vfs` when libfuse3 is not found.
+- `-DSACD_VFS_ONLY=ON` with `--target sacd-vfs` builds and packages only `sacd-vfs`.
+- Packages depend on the shared libraries they were built with, and may not install on another release of
+  the distribution. `-DFUSE_STATIC=ON` builds libfuse3 in. Libraries that CMake fetches because their
+  development package is not installed are always built in.
+
+The devcontainer builds the `sacd-vfs` package on Windows or any host with Docker:
 
 ```bash
 docker build -t sacd-vfs-pkg .devcontainer/
-```
-
-Then build packages inside the container:
-
-```bash
 docker run --rm -v "$(pwd):/workspace" sacd-vfs-pkg bash -c '
-    dos2unix packaging/linux/deb/* packaging/linux/rpm/* packaging/linux/*.sh \
-             packaging/linux/*.service packaging/linux/*.conf
     cmake -B build-pkg -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
           -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DSACD_VFS_ONLY=ON
     cmake --build build-pkg --target sacd-vfs -j$(nproc)
     cd build-pkg && cpack -G DEB -C Release
 '
-```
-
-Replace `-G DEB` with `-G RPM` for an RPM package, or `-G TGZ` for a tarball.
-
-### Building on a Native Linux Host
-
-```bash
-sudo apt install libfuse3-dev   # Debian/Ubuntu
-cmake -B build-pkg -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
-      -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DSACD_VFS_ONLY=ON
-cmake --build build-pkg --target sacd-vfs -j$(nproc)
-cd build-pkg && cpack -G DEB -C Release
 ```
 
 ### Building the Arch Package
@@ -360,9 +373,9 @@ docker run --rm -v "$(pwd):/workspace:ro" archlinux:latest bash -c '
 '
 ```
 
-### Package Features
+### sacd-vfs Service
 
-The `.deb` package includes interactive configuration via debconf:
+The `sacd-vfs` `.deb` package includes interactive configuration via debconf:
 - Source directory (SACD ISO location)
 - Mount point
 - Service user
