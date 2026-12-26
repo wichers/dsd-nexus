@@ -33,7 +33,9 @@
  */
 
 
-/* dr_wav implementation (single-header library) */
+/* dr_wav implementation (single-header library). It closes a file when the write callback has the
+ * address of its own stdio callback, and a linker may give identical functions one address. */
+#define DR_WAV_NO_STDIO
 #define DR_WAV_IMPLEMENTATION
 #include <dr_wav.h>
 
