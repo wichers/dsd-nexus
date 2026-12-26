@@ -42,11 +42,4 @@ void sacd_fuse_init_ops(struct fuse_operations *ops);
  */
 void sacd_fuse_set_context(sacd_overlay_ctx_t *ctx);
 
-/**
- * Get the current overlay context.
- *
- * @return Overlay context
- */
-sacd_overlay_ctx_t *sacd_fuse_get_context(void);
-
 #endif /* SACD_VFS_FUSE_OPS_H */

@@ -33,8 +33,6 @@
 #include <libsacd/sacd.h>
 
 #include "sacd_frame_reader.h"
-#include "sacd_dst_reader.h"
-#include "sacd_dsd_reader.h"
 #include "sacd_input.h"
 #include "sacd_specification.h"
 
@@ -44,58 +42,15 @@
 extern "C" {
 #endif
 
-/**
- * @brief Return status codes for Area TOC operations
- *
- * These status codes are returned by various Area TOC functions to indicate
- * success or specific error conditions encountered during initialization,
- * parsing, or data access operations.
- */
 typedef enum {
-
-	SACD_AREA_TOC_OK = 0,
-	/**< Operation completed successfully. */
-
-	SACD_AREA_TOC_UNINITIALIZED,
-	/**< Area TOC context is uninitialized. Call sacd_area_toc_init() and
-	 * sacd_area_toc_read() before using other operations.
-	 */
-
+    SACD_AREA_TOC_OK = 0,
     SACD_AREA_TOC_IO_ERROR,
-	/**< An I/O error occurred while reading disc sectors. */
-
-	SACD_AREA_TOC_MEMORY_ALLOCATION_ERROR,
-	/**< Memory allocation failed during initialization or parsing. */
-
+    SACD_AREA_TOC_MEMORY_ALLOCATION_ERROR,
     SACD_AREA_TOC_INVALID_ARGUMENT,
-    /**< An invalid argument was provided (e.g., out-of-range track number,
-     * invalid text channel number).
-     */
-
-    SACD_AREA_TOC_NO_DATA,
-    /**< Incomplete or missing TOC data on disc. The Area TOC structure
-     * was not fully readable or is shorter than expected.
-     */
-
+    SACD_AREA_TOC_NO_DATA,              /**< Too short, or without a valid track area */
     SACD_AREA_TOC_INVALID_SIGNATURE,
-    /**< Invalid signature found in TOC structures. One or more TOC
-     * components (track list, access list, etc.) have incorrect magic
-     * numbers, indicating corrupted or non-standard disc data.
-     */
-
-    SACD_AREA_TOC_CHANNEL_COUNT,
-    /**< Invalid channel count for the specified area type. For example,
-     * a 2-channel area must have exactly 2 channels, not 5 or 6.
-     */
-
-    SACD_AREA_TOC_FRAME_FORMAT,
-    /**< Unsupported or invalid frame format. The frame format code must
-     * be 0 (DST), 2 (DSD 3-in-14), or 3 (DSD 3-in-16).
-     */
-
-    SACD_AREA_TOC_END_OF_AUDIO_DATA
-    /**< End of audio data reached during playback.
-     */
+    SACD_AREA_TOC_CHANNEL_COUNT,        /**< Does not fit the type of the area */
+    SACD_AREA_TOC_FRAME_FORMAT
 } area_toc_error_t;
 
 /**
@@ -106,7 +61,7 @@ typedef enum {
  */
 typedef struct {
     uint8_t text_type;      /**< Text type identifier (track_type_t: TITLE, PERFORMER, etc.) */
-    char* text;          /**< UTF-8 text string (null-terminated, converted from disc encoding) */
+    char* text;             /**< UTF-8, or NULL if the text on the disc is empty */
 } area_toc_text_track_t;
 
 /**
@@ -133,7 +88,6 @@ typedef struct {
     area_isrc_t isrc;                   /**< International Standard Recording Code (ISO 3901) */
     uint32_t track_length;              /**< Track length in frames (including pre-gap) */
     uint8_t track_mode;                 /**< Track mode flags (usage of Audio Channel 4) */
-    uint8_t track_flags;                /**< Combined track flags (raw value) */
     bool track_flag_tmf1;               /**< Track Mute Flag 1 (channel 1 not available) */
     bool track_flag_tmf2;               /**< Track Mute Flag 2 (channel 2 not available) */
     bool track_flag_tmf3;               /**< Track Mute Flag 3 (channel 3 not available) */
@@ -141,24 +95,25 @@ typedef struct {
     bool track_flag_ilp;                /**< Index List Present flag */
     area_toc_genre_t genre;             /**< Genre classification */
     area_toc_text_track_t* track_text[MAX_TEXT_CHANNEL_COUNT];  /**< Text items per channel */
-    uint8_t track_text_item_count;     /**< Number of text items per channel */
+    uint8_t track_text_item_count[MAX_TEXT_CHANNEL_COUNT];  /**< Number of text items per channel */
     uint32_t* index_start;              /**< Array of index start frames */
-    uint8_t index_count;                /**< Number of indices (includes index 0 and 1) */
+    uint16_t index_count;               /**< Number of indices (includes index 0 and 1) */
     uint32_t track_start_lsn;           /**< Logical Sector Number of track start */
     uint32_t track_sector_length;       /**< Track length in sectors */
 } area_toc_track_info_t;
 
+typedef struct {
+    uint32_t lsn;       /**< Sector in which the frame of the entry starts */
+    uint16_t margin;    /**< Sectors by which interpolating to the next entry can be off */
+} area_toc_access_entry_t;
+
 /**
- * @brief Frame access information for DST-coded audio areas
- *
- * Provides a lookup table for efficient seeking to specific time codes in
- * DST (Direct Stream Transfer) compressed audio. Not used for plain DSD audio.
+ * @brief Access list of a DST coded area
  */
 typedef struct {
-    uint8_t step_size;       /**< Time interval between entries (in frames, multiple of 10) */
-    uint16_t num_entries;    /**< Number of entries in the access list */
-    uint32_t* frame_start;   /**< Array of LSN addresses for frame starts */
-    uint16_t* access_margin; /**< Array of access margins for interpolation safety */
+    uint8_t step_size;                  /**< Frames between two entries */
+    uint16_t num_entries;               /**< 0 if the area has no usable list */
+    area_toc_access_entry_t *entries;
 } area_toc_frame_info_t;
 
 /**
@@ -179,7 +134,6 @@ typedef struct {
  * - Parsed Area TOC metadata (audio format, channels, timing)
  * - Track information array
  * - Text channel definitions
- * - Current playback position state
  * - Audio data reader (DST or DSD)
  * - Frame access list for seeking
  *
@@ -189,7 +143,6 @@ struct area_toc_s {
     /* === Specification and Text === */
     sacd_version_t version;             /**< SACD specification version (major.minor) */
     uint32_t text_channel_count;        /**< Number of text channels (languages) available */
-    uint32_t cur_text_channel;          /**< Currently selected text channel (0-based) */
     chan_info_t channel_info[MAX_TEXT_CHANNEL_COUNT];  /**< Language and character set per channel */
 
     /* === Audio Format === */
@@ -217,22 +170,7 @@ struct area_toc_s {
     area_toc_info_t area_info;          /**< Area-level text information */
     area_toc_frame_info_t frame_info;   /**< Frame access list (for DST seeking) */
 
-    /* === Current Playback State === */
-    uint32_t cur_frame_num_data;        /**< Current frame number for audio data */
-    uint8_t cur_track_num;              /**< Current track number (1-based) */
-    uint8_t cur_index_num;              /**< Current index number (1-based) */
-    uint32_t cur_frame_num_text;        /**< Current frame number for text */
-    uint32_t frame_start;               /**< Start frame for current operation */
-    uint32_t frame_stop;                /**< Stop frame for current operation */
-
-    /* === Audio Data Reader === */
-    sacd_frame_reader_t *frame_reader;  /**< Audio data reader (DST or DSD implementation) */
-
-    /* === Disc Access === */
-    sacd_input_t* input;  /**< Input device for disc sector access */
-
-    /* === Initialization State === */
-    bool initialized;     /**< True if context has been successfully initialized and TOC has been read */
+    sacd_frame_reader_t *frame_reader;
 };
 
 /* ========================================================================
@@ -240,63 +178,22 @@ struct area_toc_s {
  * ======================================================================== */
 
 /**
- * @brief Initialize an Area TOC context structure
+ * @brief Read and parse the TOC of an area
  *
- * Initializes all fields to default/empty values. Must be called before
- * using any other Area TOC functions.
+ * Track texts, index list and access list are left out if they are damaged;
+ * the audio can be read without them.
  *
- * @param ctx Pointer to the Area TOC context to initialize
- *
- * @note After calling this, you must call sacd_area_toc_read() to load actual TOC data
+ * @param[out] out         The area, or NULL on failure. Free with sacd_area_toc_destroy().
+ * @param[in]  toc_lsn     First sector of the copy to read
+ * @param[in]  toc_length  Number of sectors
+ * @param[in]  input       Must outlive the area
+ * @return SACD_AREA_TOC_OK or an area_toc_error_t
  */
-void sacd_area_toc_init(area_toc_t* ctx);
+int sacd_area_toc_read(area_toc_t **out, uint32_t toc_lsn, uint16_t toc_length,
+                       channel_t area_type, sacd_input_t *input);
 
-/**
- * @brief Destroy an Area TOC context and free all resources
- *
- * Releases all dynamically allocated memory including track info, text strings,
- * index lists, and audio data readers. Calls sacd_area_toc_close() internally.
- *
- * @param ctx Pointer to the Area TOC context to destroy
- */
-void sacd_area_toc_destroy(area_toc_t* ctx);
-
-/**
- * @brief Initialize Area TOC by reading and parsing disc data
- *
- * Reads the specified Area TOC from the disc, parses all structures (track lists,
- * ISRC/genre lists, access lists, track text, index lists), and initializes the
- * appropriate audio data reader (DST or DSD) based on the frame format.
- *
- * @param ctx                Pointer to Area TOC context (must be created first)
- * @param toc_copy_index     Which TOC copy to read (1 or 2, use 1 for primary)
- * @param toc_area1_start    LSN of Area TOC copy 1
- * @param toc_area2_start    LSN of Area TOC copy 2
- * @param toc_area_length    Length of Area TOC in sectors
- * @param area_type          Type of area (TWO_CHANNEL or MULTI_CHANNEL)
- * @param input              Input device for disc sector access
- *
- * @return SACD_AREA_TOC_OK on success, or error code:
- *         - SACD_AREA_TOC_MEMORY_ALLOCATION_ERROR: Memory allocation failed
- *         - SACD_AREA_TOC_IO_ERROR: Failed to read sectors
- *         - SACD_AREA_TOC_NO_DATA: Incomplete TOC data
- *         - SACD_AREA_TOC_INVALID_SIGNATURE: Invalid signatures in TOC structures
- *         - SACD_AREA_TOC_CHANNEL_COUNT: Invalid channel count for area type
- *         - SACD_AREA_TOC_FRAME_FORMAT: Unsupported frame format
- */
-int sacd_area_toc_read(area_toc_t* ctx, uint32_t toc_copy_index, uint32_t toc_area1_start,
-                        uint32_t toc_area2_start, uint16_t toc_area_length,
-                        channel_t area_type, sacd_input_t* input);
-
-/**
- * @brief Close and cleanup Area TOC resources
- *
- * Frees all dynamically allocated memory (track info, text, indices, audio readers)
- * and resets the context to empty state. Does not free the context structure itself.
- *
- * @param ctx Pointer to the Area TOC context to close
- */
-void sacd_area_toc_close(area_toc_t* ctx);
+/** @brief Free an area. NULL is allowed. */
+void sacd_area_toc_destroy(area_toc_t *ctx);
 
 /* ========================================================================
  * Specification and Text Channel Queries
@@ -330,71 +227,8 @@ int sacd_area_toc_get_text_channel_info(area_toc_t *ctx, uint8_t channel_number,
                                       char **out_language_code, uint8_t *out_charset_code);
 
 /* ========================================================================
- * Current Position Management
+ * Audio Format
  * ======================================================================== */
-
-/**
- * @brief Get the current track number
- * @param ctx Pointer to Area TOC context
- * @return Current track number (1-based)
- */
-uint8_t sacd_area_toc_get_current_track_num(area_toc_t* ctx);
-
-/**
- * @brief Get the current index number within the current track
- * @param ctx Pointer to Area TOC context
- * @return Current index number (1-based)
- */
-uint8_t sacd_area_toc_get_current_index_num(area_toc_t* ctx);
-
-/**
- * @brief Get the current frame number for audio data
- * @param ctx Pointer to Area TOC context
- * @return Current frame number (75 frames per second)
- */
-uint32_t sacd_area_toc_get_current_frame_num(area_toc_t* ctx);
-
-/**
- * @brief Set the current frame position for playback
- * @param ctx        Pointer to Area TOC context
- * @param frame_num  Frame number to seek to
- * @return true on success
- */
-bool sacd_area_toc_set_current_frame_num(area_toc_t* ctx, uint32_t frame_num);
-
-/**
- * @brief Set the current track number
- * @param ctx        Pointer to Area TOC context
- * @param track_num  Track number to set (1-based)
- * @return true on success
- */
-bool sacd_area_toc_set_current_track_num(area_toc_t* ctx, uint8_t track_num);
-
-/**
- * @brief Set the current index number within the track
- * @param ctx        Pointer to Area TOC context
- * @param index_num  Index number to set (1-based)
- * @return true on success
- */
-bool sacd_area_toc_set_current_index_num(area_toc_t* ctx, uint8_t index_num);
-
-/* ========================================================================
- * Frame and Sector Operations
- * ======================================================================== */
-
-/**
- * @brief Get the Logical Sector Number (LSN) for a specific frame
- *
- * Uses the Access List (for DST-coded audio) to determine the disc sector
- * address containing the specified frame number. For DST audio, this performs
- * a lookup in the frame_info access table. For plain DSD, returns 0.
- *
- * @param ctx        Pointer to Area TOC context
- * @param frame_num  Frame number to look up (0 to total_area_play_time-1)
- *
- * @return LSN of the sector containing the frame, or 0 if not available
- */
-uint32_t sacd_area_toc_get_frame_lsn(area_toc_t* ctx, uint32_t frame_num);
 
 /**
  * @brief Get the frame format for the audio area
@@ -406,38 +240,6 @@ uint32_t sacd_area_toc_get_frame_lsn(area_toc_t* ctx, uint32_t frame_num);
  *         - FRAME_FORMAT_DSD_3_IN_16 (3): Fixed DSD 2Ch/16 sectors
  */
 frame_format_t sacd_area_toc_get_frame_format_enum(area_toc_t* ctx);
-
-/**
- * @brief Read audio data for a specific frame
- *
- * Retrieves decoded audio data for the specified frame. Automatically advances
- * the current frame position if FRAME_START_USE_CURRENT is used.
- *
- * @param ctx        Pointer to Area TOC context
- * @param out_data   Output buffer for audio data
- * @param length     Input/Output: Buffer size on input, actual data length on output
- * @param frame_num  Frame number to read, or FRAME_START_USE_CURRENT for current position
- * @param data_type  Type of data to extract (DATA_TYPE_AUDIO, DATA_TYPE_SUPPLEMENTARY, etc.)
- *
- * @return SACD_AREA_TOC_OK on success, SACD_AREA_TOC_END_OF_AUDIO_DATA at end of area, or error code
- */
-int sacd_area_toc_get_audio_data(area_toc_t* ctx, uint8_t* out_data, uint32_t* length,
-                             uint32_t frame_num, audio_packet_data_type_t data_type);
-
-/**
- * @brief Get sector information for a specific frame
- *
- * Determines which disc sectors contain the audio data for the specified frame.
- *
- * @param ctx              Pointer to Area TOC context
- * @param frame            Frame number to query
- * @param out_start_sector Output: LSN of first sector for this frame
- * @param out_sector_count Output: Number of sectors for this frame
- *
- * @return SACD_AREA_TOC_OK on success, or error code
- */
-int sacd_area_toc_get_frame_sector_range(area_toc_t* ctx, uint32_t frame,
-                                 uint32_t* out_start_sector, int* out_sector_count);
 
 /* ========================================================================
  * Area Properties
@@ -707,57 +509,23 @@ char* sacd_area_toc_get_area_text(area_toc_t* ctx, uint8_t channel_number,
                           area_text_type_t text_type);
 
 /**
- * @brief Get track-specific text metadata
+ * @brief Get a text of a track
  *
- * Retrieves text metadata for a specific track (title, performer, composer, etc.).
- *
- * @param ctx              Pointer to Area TOC context
- * @param track_num        Track number (1-based)
- * @param channel_number   Text channel (language) number (1-based)
- * @param text_item        Type of text to retrieve (track_type_t):
- *                         - TRACK_TYPE_TITLE (0x01): Track title
- *                         - TRACK_TYPE_PERFORMER (0x02): Performer/artist
- *                         - TRACK_TYPE_SONGWRITER (0x03): Songwriter
- *                         - TRACK_TYPE_COMPOSER (0x04): Composer
- *                         - TRACK_TYPE_ARRANGER (0x05): Arranger
- *                         - TRACK_TYPE_MESSAGE (0x06): Message
- *                         - TRACK_TYPE_EXTRA_MESSAGE (0x07): Extra message
- *                         - 0x81-0x87: Phonetic versions of the above
- * @param out_available    Output: Set to false if text item not available
- *
- * @return Pointer to UTF-8 text string, or NULL if not available
+ * @param ctx             Pointer to Area TOC context
+ * @param track_num       Track number (1-based)
+ * @param channel_number  Text channel number (1-based)
+ * @return UTF-8 text owned by the area, or NULL if the disc does not have it
  */
-char* sacd_area_toc_get_track_text(area_toc_t* ctx, uint8_t track_num,
-                           uint8_t channel_number, track_type_t text_item,
-                           bool* out_available);
+char *sacd_area_toc_get_track_text(area_toc_t *ctx, uint8_t track_num, uint8_t channel_number,
+                                   track_type_t text_item);
 
 /**
- * @brief Calculate the search range for a frame using the access list.
+ * @brief Get the sectors in which a frame starts, according to the access list
  *
- * Uses the access list (frame_info) from the Area TOC to calculate the
- * LSN range where a specific frame should be located. This enables fast
- * seeking without scanning the entire track area.
- *
- * The access list provides LSN addresses at regular frame intervals
- * (step_size). This function calculates:
- * - from_lsn: Lower bound from access list entry
- * - to_lsn: Upper bound from next access list entry or track area end
- *
- * @param[in]  ctx              Pointer to the Area TOC context
- * @param[in]  frame            Target frame number
- * @param[in]  start_lsn        First sector (LSN) of the Track Area
- * @param[in]  end_lsn          Last sector (LSN) of the Track Area
- * @param[out] out_from_lsn     Receives the starting LSN for the search
- * @param[out] out_to_lsn       Receives the ending LSN for the search
- *
- * @return SACD_AREA_TOC_OK on success, or error code
+ * @return false if there is no list, or not one with plausible values
  */
-int sacd_area_toc_get_access_list_range(area_toc_t *ctx,
-                                    uint32_t frame,
-                                    uint32_t start_lsn,
-                                    uint32_t end_lsn,
-                                    uint32_t *out_from_lsn,
-                                    uint32_t *out_to_lsn);
+bool sacd_area_toc_get_access_list_range(const area_toc_t *ctx, uint32_t frame,
+                                         uint32_t *first_lsn, uint32_t *last_lsn);
 
 /* ========================================================================
  * Format String Helpers

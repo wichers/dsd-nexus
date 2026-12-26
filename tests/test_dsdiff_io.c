@@ -62,14 +62,15 @@ static void cleanup_test_file(void)
 static void test_io_open_write(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     int ret;
 
     cleanup_test_file();
 
     ret = dsdiff_io_open_write(io, TEST_FILE);
     assert_int_equal(ret, DSDIFF_SUCCESS);
-    assert_non_null(io);
+    assert_non_null(io->file);
 
     ret = dsdiff_io_close(io);
     assert_int_equal(ret, DSDIFF_SUCCESS);
@@ -80,7 +81,8 @@ static void test_io_open_write(void **state)
 static void test_io_open_write_null_params(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     int ret;
 
     ret = dsdiff_io_open_write(NULL, TEST_FILE);
@@ -93,8 +95,10 @@ static void test_io_open_write_null_params(void **state)
 static void test_io_open_read_write_cycle(void **state)
 {
     (void)state;
-    dsdiff_io_t *io_write = NULL;
-    dsdiff_io_t *io_read = NULL;
+    dsdiff_io_t io_write_storage = {0};
+    dsdiff_io_t *io_write = &io_write_storage;
+    dsdiff_io_t io_read_storage = {0};
+    dsdiff_io_t *io_read = &io_read_storage;
     int ret;
 
     cleanup_test_file();
@@ -109,7 +113,7 @@ static void test_io_open_read_write_cycle(void **state)
     /* Read file */
     ret = dsdiff_io_open_read(io_read, TEST_FILE);
     assert_int_equal(ret, DSDIFF_SUCCESS);
-    assert_non_null(io_read);
+    assert_non_null(io_read->file);
 
     ret = dsdiff_io_close(io_read);
     assert_int_equal(ret, DSDIFF_SUCCESS);
@@ -120,21 +124,24 @@ static void test_io_open_read_write_cycle(void **state)
 static void test_io_open_read_nonexistent(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     int ret;
 
     cleanup_test_file();
 
     ret = dsdiff_io_open_read(io, "nonexistent_file_12345.tmp");
-    assert_int_not_equal(ret, DSDIFF_SUCCESS);
-    assert_null(io);
+    assert_int_equal(ret, DSDIFF_ERROR_FILE_NOT_FOUND);
+    assert_null(io->file);
 }
 
 static void test_io_open_modify(void **state)
 {
     (void)state;
-    dsdiff_io_t *io_write = NULL;
-    dsdiff_io_t *io_modify = NULL;
+    dsdiff_io_t io_write_storage = {0};
+    dsdiff_io_t *io_write = &io_write_storage;
+    dsdiff_io_t io_modify_storage = {0};
+    dsdiff_io_t *io_modify = &io_modify_storage;
     int ret;
 
     cleanup_test_file();
@@ -148,7 +155,7 @@ static void test_io_open_modify(void **state)
     /* Open for modification */
     ret = dsdiff_io_open_modify(io_modify, TEST_FILE);
     assert_int_equal(ret, DSDIFF_SUCCESS);
-    assert_non_null(io_modify);
+    assert_non_null(io_modify->file);
 
     ret = dsdiff_io_close(io_modify);
     assert_int_equal(ret, DSDIFF_SUCCESS);
@@ -168,7 +175,8 @@ static void test_io_close_null(void **state)
 static void test_io_remove_file(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     int ret;
     int exists;
 
@@ -176,6 +184,9 @@ static void test_io_remove_file(void **state)
 
     /* Create file */
     ret = dsdiff_io_open_write(io, TEST_FILE);
+    assert_int_equal(ret, DSDIFF_SUCCESS);
+
+    ret = dsdiff_io_close(io);
     assert_int_equal(ret, DSDIFF_SUCCESS);
 
     /* Remove file */
@@ -191,7 +202,8 @@ static void test_io_remove_file(void **state)
 static void test_io_get_filename(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     char filename[256];
     int ret;
 
@@ -211,7 +223,8 @@ static void test_io_get_filename(void **state)
 static void test_io_is_file_open(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     int is_open;
     int ret;
 
@@ -235,7 +248,8 @@ static void test_io_is_file_open(void **state)
 static void test_io_uint8_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint8_t write_val = 0x42;
     uint8_t read_val = 0;
     int ret;
@@ -264,7 +278,8 @@ static void test_io_uint8_write_read(void **state)
 static void test_io_uint16_be_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint16_t write_val = 0x1234;
     uint16_t read_val = 0;
     int ret;
@@ -293,7 +308,8 @@ static void test_io_uint16_be_write_read(void **state)
 static void test_io_uint32_be_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint32_t write_val = 0x12345678;
     uint32_t read_val = 0;
     int ret;
@@ -322,7 +338,8 @@ static void test_io_uint32_be_write_read(void **state)
 static void test_io_uint64_be_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint64_t write_val = 0x123456789ABCDEF0ULL;
     uint64_t read_val = 0;
     int ret;
@@ -355,7 +372,8 @@ static void test_io_uint64_be_write_read(void **state)
 static void test_io_chunk_id_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint32_t write_id = 0x464D5438; /* "FMT8" */
     uint32_t read_id = 0;
     int ret;
@@ -388,7 +406,8 @@ static void test_io_chunk_id_write_read(void **state)
 static void test_io_seek_and_position(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint64_t position;
     int ret;
 
@@ -431,7 +450,8 @@ static void test_io_seek_and_position(void **state)
 static void test_io_get_file_size(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint64_t size;
     int ret;
 
@@ -460,11 +480,12 @@ static void test_io_get_file_size(void **state)
 static void test_io_pstring_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     const char *write_str = "Hello, World!";
     char read_str[256];
     uint16_t write_len = (uint16_t)strlen(write_str);
-    uint16_t read_len = 256;  /* Initialize to buffer capacity (FileSIAL.cpp line 672) */
+    uint16_t read_len = 0;
     int ret;
 
     cleanup_test_file();
@@ -492,9 +513,10 @@ static void test_io_pstring_write_read(void **state)
 static void test_io_pstring_empty(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     char read_str[256];
-    uint16_t read_len = 256;  /* Initialize to buffer capacity (FileSIAL.cpp line 672) */
+    uint16_t read_len = 0;
     int ret;
 
     cleanup_test_file();
@@ -521,7 +543,8 @@ static void test_io_pstring_empty(void **state)
 static void test_io_string_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     const char *write_str = "Test String";
     char read_str[256];
     uint32_t str_len = (uint32_t)strlen(write_str);
@@ -555,7 +578,8 @@ static void test_io_string_write_read(void **state)
 static void test_io_bytes_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint8_t write_data[16] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
                                0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10};
     uint8_t read_data[16] = {0};
@@ -593,7 +617,8 @@ static void test_io_bytes_write_read(void **state)
 static void test_io_bytes_partial_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint8_t write_data[8] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
     uint8_t read_data[4] = {0};
     size_t bytes_read = 0;
@@ -627,7 +652,8 @@ static void test_io_bytes_partial_read(void **state)
 static void test_io_pad_byte_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     int ret;
 
     cleanup_test_file();
@@ -662,7 +688,8 @@ static void test_io_pad_byte_write_read(void **state)
 static void test_io_read_write_null_params(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint32_t value;
     int ret;
 
@@ -688,7 +715,8 @@ static void test_io_read_write_null_params(void **state)
 static void test_io_read_beyond_eof(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint32_t value;
     int ret;
 
@@ -718,7 +746,8 @@ static void test_io_read_beyond_eof(void **state)
 static void test_io_mixed_write_read(void **state)
 {
     (void)state;
-    dsdiff_io_t *io = NULL;
+    dsdiff_io_t io_storage = {0};
+    dsdiff_io_t *io = &io_storage;
     uint8_t val8_w = 0x12, val8_r;
     uint16_t val16_w = 0x3456, val16_r;
     uint32_t val32_w = 0x789ABCDE, val32_r;

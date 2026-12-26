@@ -322,7 +322,8 @@ static int dsdiff_source_open(void *ctx, const char *path)
 
     result = dsdiff_open(dsdiff_ctx->dsdiff, path);
     if (result != DSDIFF_SUCCESS) {
-        dsdiff_ctx->dsdiff = NULL;  /* Freed by the failed dsdiff_open() */
+        dsdiff_close(dsdiff_ctx->dsdiff);
+        dsdiff_ctx->dsdiff = NULL;
         return DSDPIPE_ERROR_SOURCE_OPEN;
     }
 

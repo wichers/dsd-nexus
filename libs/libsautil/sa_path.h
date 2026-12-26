@@ -89,19 +89,30 @@ SACD_API int sa_dir_exists(const char *path);
 SACD_API int sa_file_exists(const char *path);
 
 /**
+ * Check if two paths lead to the same existing file, also through links.
+ *
+ * @param a UTF-8 encoded path
+ * @param b UTF-8 encoded path
+ * @return 1 if both exist and are the same file, 0 otherwise
+ */
+SACD_API int sa_same_file(const char *a, const char *b);
+
+/**
  * Construct a file path from components.
  *
  * Builds a path by joining the provided components with the appropriate
  * path separator. All components are optional and may be NULL.
  *
- * @param base      Base directory path (without trailing separator)
- * @param subdir    Subdirectory name (without separators)
+ * @param base      Base directory path, used unchanged
+ * @param subdir    Name of one subdirectory (will be sanitized)
  * @param filename  File name (will be sanitized)
  * @param extension File extension (without leading dot)
  * @return Newly allocated path string, or NULL on error.
  *         Caller must free with sa_free().
  *
- * @note The filename is automatically sanitized for filesystem safety.
+ * @note Names are sanitized with sa_sanitize_filename() and shortened at a
+ *       UTF-8 character boundary so that they fit in SA_FILENAME_MAX bytes,
+ *       extension included.
  */
 sa_warn_unused_result
 SACD_API char * sa_make_path(const char *base, const char *subdir,
@@ -111,13 +122,14 @@ SACD_API char * sa_make_path(const char *base, const char *subdir,
  * Recursively create directories.
  *
  * Creates all directories in the given path that do not exist.
- * Similar to `mkdir -p` on Unix systems.
+ * Like `mkdir -p`, leaves the permissions of existing directories alone and
+ * applies the umask to new ones.
  *
  * @param path     UTF-8 encoded path to create
  * @param base_dir Optional base directory (already exists, don't try to create).
  *                 May be NULL.
  * @param mode     Permission mode for created directories (ignored on Windows)
- * @return 0 on success, -1 on error
+ * @return 0 if the directory exists afterwards, -1 on error (errno is set)
  */
 SACD_API int sa_mkdir_p(const char *path, const char *base_dir, sa_mode_t mode);
 
@@ -149,7 +161,8 @@ SACD_API char * sa_unique_path(const char *dir, const char *filename, const char
  * @param[in,out] path UTF-8 string to sanitize (modified in place)
  * @param[in]     size Size of the path buffer
  *
- * @note Leading/trailing spaces and dots in path components are trimmed.
+ * @note Leading and trailing spaces and dots in path components are trimmed;
+ *       the components "." and ".." stay as they are.
  */
 SACD_API void sa_sanitize_filepath(char *path, size_t size);
 

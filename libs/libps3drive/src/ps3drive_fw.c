@@ -60,6 +60,9 @@ const char *ps3drive_sense_message(unsigned int req_sense)
  * Firmware Update
  * ============================================================================ */
 
+/** Pause between two readiness checks while the drive installs the firmware */
+#define FW_POLL_INTERVAL_MS 100
+
 ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
                                            const uint8_t *firmware,
                                            size_t firmware_len,
@@ -68,7 +71,7 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
 {
     unsigned int offset;
     unsigned int req_sense;
-    unsigned int timeout_usec;
+    uint64_t polls_left;
     int ret;
     size_t chunk_size;
 
@@ -197,9 +200,9 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== TEST UNIT READY (0x00) - Polling ===\n");
 
-    timeout_usec = (unsigned int)timeout_sec * 1000 * 1000;
+    polls_left = (uint64_t)timeout_sec * 1000 / FW_POLL_INTERVAL_MS;
 
-    while (timeout_usec > 0) {
+    while (polls_left > 0) {
         ps3drive_debug(handle, 2, "=== TEST UNIT READY (0x00) ===\n");
 
         req_sense = 0;
@@ -223,12 +226,11 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
             return PS3DRIVE_ERR_FW_UPDATE;
         }
 
-        /* Sleep 100ms and decrement timeout */
-        sa_usleep(100000);
-        timeout_usec -= 100000;
+        sa_usleep(FW_POLL_INTERVAL_MS * 1000);
+        polls_left--;
     }
 
-    if (timeout_usec == 0) {
+    if (polls_left == 0) {
         ps3drive_set_error(handle, PS3DRIVE_ERR_FW_UPDATE,
                            "Firmware update timed out after %d seconds",
                            timeout_sec);

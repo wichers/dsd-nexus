@@ -96,7 +96,12 @@ static void json_print_string(const char *key, const char *value, bool comma)
         case '\n': printf("\\n"); break;
         case '\r': printf("\\r"); break;
         case '\t': printf("\\t"); break;
-        default:   putchar(*p); break;
+        default:
+            if ((unsigned char)*p < 0x20)
+                printf("\\u%04x", (unsigned char)*p);
+            else
+                putchar(*p);
+            break;
         }
     }
     printf("\"%s\n", comma ? "," : "");
@@ -155,9 +160,9 @@ static void print_info_text(dsdpipe_t *pipe, bool verbose)
         printf("==========\n\n");
 
         if (verbose || track_count > 0) {
-            for (uint8_t i = 1; i <= track_count; i++) {
+            for (int i = 1; i <= track_count; i++) {
                 dsdpipe_metadata_init(&meta);
-                if (dsdpipe_get_track_metadata(pipe, i, &meta) == DSDPIPE_OK) {
+                if (dsdpipe_get_track_metadata(pipe, (uint8_t)i, &meta) == DSDPIPE_OK) {
                     int minutes = (int)(meta.duration_seconds / 60);
                     int seconds = (int)(meta.duration_seconds) % 60;
 
@@ -226,19 +231,19 @@ static void print_info_json(dsdpipe_t *pipe)
     /* Tracks */
     dsdpipe_get_track_count(pipe, &track_count);
     printf("  \"tracks\": [\n");
-    for (uint8_t i = 1; i <= track_count; i++) {
+    for (int i = 1; i <= track_count; i++) {
         dsdpipe_metadata_init(&meta);
         printf("    {\n");
 
-        if (dsdpipe_get_track_metadata(pipe, i, &meta) == DSDPIPE_OK) {
-            printf("      \"number\": %u,\n", i);
+        if (dsdpipe_get_track_metadata(pipe, (uint8_t)i, &meta) == DSDPIPE_OK) {
+            printf("      \"number\": %d,\n", i);
             json_print_string("title", meta.track_title, true);
             json_print_string("performer", meta.track_performer, true);
             printf("      \"duration_seconds\": %.1f,\n", meta.duration_seconds);
             json_print_string("isrc", meta.isrc, false);
             dsdpipe_metadata_free(&meta);
         } else {
-            printf("      \"number\": %u\n", i);
+            printf("      \"number\": %d\n", i);
         }
 
         printf("    }%s\n", (i < track_count) ? "," : "");
@@ -287,6 +292,7 @@ static int do_info(const info_opts_t *opts)
 
     switch (in_type) {
     case CLI_INPUT_SACD:
+    case CLI_INPUT_PS3_DEVICE:
         result = dsdpipe_set_source_sacd(pipe, opts->input_path, channel_type);
         break;
     case CLI_INPUT_DSF:

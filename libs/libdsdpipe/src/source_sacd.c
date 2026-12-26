@@ -38,10 +38,6 @@
 /** Text channel to use for metadata (1 = primary language) */
 #define SACD_TEXT_CHANNEL               1
 
-/** Entries in libsacd's genre tables */
-#define SACD_GENRE_GENERAL_COUNT        30
-#define SACD_GENRE_JAPANESE_COUNT       25
-
 /*============================================================================
  * SACD Source Context
  *============================================================================*/
@@ -82,19 +78,6 @@ typedef struct dsdpipe_source_sacd_ctx_s {
 static channel_t map_channel_type(dsdpipe_channel_type_t type)
 {
     return (type == DSDPIPE_CHANNEL_MULTICHANNEL) ? MULTI_CHANNEL : TWO_CHANNEL;
-}
-
-/**
- * @brief Gets genre string from genre table and index
- */
-static const char *get_genre_string(uint8_t genre_table, uint16_t genre_index)
-{
-    if (genre_table == CATEGORY_GENERAL && genre_index < SACD_GENRE_GENERAL_COUNT) {
-        return album_genre_general[genre_index];
-    } else if (genre_table == CATEGORY_JAPANESE && genre_index < SACD_GENRE_JAPANESE_COUNT) {
-        return album_genre_japanese[genre_index];
-    }
-    return NULL;
 }
 
 /**
@@ -478,7 +461,7 @@ static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadat
     /* Genre */
     result = sacd_get_disc_genre(sacd_ctx->sacd, 1, &genre_table, &genre_index);
     if (result == SACD_OK) {
-        const char *genre_str = get_genre_string(genre_table, genre_index);
+        const char *genre_str = sacd_genre_string(genre_table, genre_index);
         if (genre_str) {
             dsdpipe_metadata_set_string(&metadata->genre, genre_str);
         }
@@ -602,7 +585,7 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     result = sacd_get_track_genre(sacd_ctx->sacd, track_number,
                                          &genre_table, &genre_index);
     if (result == SACD_OK) {
-        const char *genre_str = get_genre_string(genre_table, genre_index);
+        const char *genre_str = sacd_genre_string(genre_table, genre_index);
         if (genre_str) {
             dsdpipe_metadata_set_string(&metadata->genre, genre_str);
         }

@@ -31,7 +31,7 @@
  * File Open Operations
  * ===========================================================================*/
 
-int dsdiff_chunk_file_open_modify(dsdiff_chunk_t **chunk, const char *filename) {
+int dsdiff_chunk_file_open(dsdiff_chunk_t **chunk, const char *filename, dsdiff_file_mode_t mode) {
     dsdiff_chunk_t *cf;
     int ret;
 
@@ -39,12 +39,17 @@ int dsdiff_chunk_file_open_modify(dsdiff_chunk_t **chunk, const char *filename) 
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    cf = (dsdiff_chunk_t *)sa_malloc(sizeof(dsdiff_chunk_t));
+    cf = (dsdiff_chunk_t *)sa_mallocz(sizeof(dsdiff_chunk_t));
     if (!cf) {
         return DSDIFF_ERROR_OUT_OF_MEMORY;
     }
 
-    ret = dsdiff_io_open_modify((dsdiff_io_t *)cf, filename);
+    switch (mode) {
+        case DSDIFF_FILE_MODE_READ:   ret = dsdiff_io_open_read(cf, filename); break;
+        case DSDIFF_FILE_MODE_WRITE:  ret = dsdiff_io_open_write(cf, filename); break;
+        case DSDIFF_FILE_MODE_MODIFY: ret = dsdiff_io_open_modify(cf, filename); break;
+        default:                      ret = DSDIFF_ERROR_INVALID_MODE; break;
+    }
     if (ret != DSDIFF_SUCCESS) {
         sa_free(cf);
         return ret;
@@ -54,185 +59,181 @@ int dsdiff_chunk_file_open_modify(dsdiff_chunk_t **chunk, const char *filename) 
     return DSDIFF_SUCCESS;
 }
 
-int dsdiff_chunk_file_open_read(dsdiff_chunk_t **chunk, const char *filename) {
-    dsdiff_chunk_t *cf;
-    int ret;
+int dsdiff_chunk_file_close(dsdiff_chunk_t *chunk) {
+    int ret = dsdiff_io_close(chunk);
 
-    if (!chunk) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    cf = (dsdiff_chunk_t *)sa_malloc(sizeof(dsdiff_chunk_t));
-    if (!cf) {
-        return DSDIFF_ERROR_OUT_OF_MEMORY;
-    }
-
-    ret = dsdiff_io_open_read((dsdiff_io_t *)cf, filename);
-    if (ret != DSDIFF_SUCCESS) {
-        sa_free(cf);
-        return ret;
-    }
-
-    *chunk = cf;
-    return DSDIFF_SUCCESS;
-}
-
-int dsdiff_chunk_file_open_write(dsdiff_chunk_t **chunk, const char *filename) {
-    dsdiff_chunk_t *cf;
-    int ret;
-
-    if (!chunk) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    cf = (dsdiff_chunk_t *)sa_malloc(sizeof(dsdiff_chunk_t));
-    if (!cf) {
-        return DSDIFF_ERROR_OUT_OF_MEMORY;
-    }
-
-    ret = dsdiff_io_open_write((dsdiff_io_t *)cf, filename);
-    if (ret != DSDIFF_SUCCESS) {
-        sa_free(cf);
-        return ret;
-    }
-
-    *chunk = cf;
-    return DSDIFF_SUCCESS;
+    sa_free(chunk);
+    return ret;
 }
 
 /* =============================================================================
  * Generic Chunk Operations
  * ===========================================================================*/
 
-int dsdiff_chunk_read_contents(dsdiff_chunk_t *chunk, uint64_t file_pos,
-                               size_t byte_count, uint8_t *data) {
-    uint64_t saved_pos = 0;
-    uint64_t new_pos = 0;
-    size_t actual_read;
-    int ret;
-
-    if (!chunk || !data) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    ret = dsdiff_io_get_position(chunk, &saved_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_seek(chunk, file_pos, DSDIFF_SEEK_SET, &new_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_read_bytes(chunk, data, byte_count, &actual_read);
-    if (ret != DSDIFF_SUCCESS) {
-        dsdiff_io_seek(chunk, saved_pos, DSDIFF_SEEK_SET, &new_pos);
-        return ret;
-    }
-
-    ret = dsdiff_io_seek(chunk, saved_pos, DSDIFF_SEEK_SET, &new_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    return DSDIFF_SUCCESS;
-}
-
-int dsdiff_chunk_skip(dsdiff_chunk_t *chunk) {
-    uint64_t chunk_size;
-    int ret;
-
-    if (!chunk) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_seek(chunk, chunk_size, DSDIFF_SEEK_CUR, NULL);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if ((chunk_size % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-    }
-
-    return ret;
-}
-
-int dsdiff_chunk_read_header(dsdiff_chunk_t *chunk,
-                              dsdiff_chunk_type_t *chunk_type) {
+int dsdiff_chunk_read_header(dsdiff_chunk_t *chunk, dsdiff_chunk_info_t *info) {
     uint32_t fourcc;
     int ret;
 
-    if (!chunk || !chunk_type) {
+    if (!chunk || !info) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *chunk_type = DSDIFF_CHUNK_UNKNOWN;
+    ret = dsdiff_io_get_position(chunk, &info->header_pos);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
 
     ret = dsdiff_io_read_chunk_id(chunk, &fourcc);
     if (ret != DSDIFF_SUCCESS) {
         return ret;
     }
 
+    ret = dsdiff_io_read_uint64_be(chunk, &info->size);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    info->data_start = info->header_pos + DSDIFF_CHUNK_HEADER_SIZE;
+
     switch (fourcc) {
 #define AS_CASE(name, a, b, c, d, desc) \
-    case name##_FOURCC:           \
-      *chunk_type = DSDIFF_CHUNK_##name; \
-      break;
-      DSDIFF_CHUNK_LIST(AS_CASE)
+        case name##_FOURCC: \
+            info->type = DSDIFF_CHUNK_##name; \
+            break;
+        DSDIFF_CHUNK_LIST(AS_CASE)
 #undef AS_CASE
-        default:          *chunk_type = DSDIFF_CHUNK_UNKNOWN; break;
+        default:
+            info->type = DSDIFF_CHUNK_UNKNOWN;
+            break;
     }
 
     return DSDIFF_SUCCESS;
+}
+
+int dsdiff_chunk_next(dsdiff_chunk_t *chunk, uint64_t parent_end, dsdiff_chunk_info_t *info) {
+    uint64_t position;
+    int ret;
+
+    if (!info) {
+        return DSDIFF_ERROR_INVALID_ARG;
+    }
+
+    ret = dsdiff_io_get_position(chunk, &position);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    if (position > parent_end || parent_end - position < DSDIFF_CHUNK_HEADER_SIZE) {
+        return DSDIFF_ERROR_END_OF_DATA;
+    }
+
+    ret = dsdiff_chunk_read_header(chunk, info);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    if (info->size > parent_end - info->data_start) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
+    /* Some writers leave out the pad byte after the last chunk */
+    info->data_end = info->data_start + info->size;
+    info->next = info->data_end;
+    if (info->size % 2 != 0 && info->next < parent_end) {
+        info->next++;
+    }
+
+    return DSDIFF_SUCCESS;
+}
+
+/**
+ * @brief Read text that the caller has checked to lie inside the chunk
+ */
+static int dsdiff_chunk_read_text(dsdiff_chunk_t *chunk, uint64_t length, char **text) {
+    char *buffer;
+    int ret;
+
+    if (length >= INT32_MAX) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
+    buffer = (char *)sa_malloc((size_t)length + 1);
+    if (!buffer) {
+        return DSDIFF_ERROR_OUT_OF_MEMORY;
+    }
+
+    ret = dsdiff_io_read_string(chunk, (size_t)length, buffer);
+    if (ret != DSDIFF_SUCCESS) {
+        sa_free(buffer);
+        return ret;
+    }
+
+    *text = buffer;
+    return DSDIFF_SUCCESS;
+}
+
+/**
+ * @brief Read a chunk body that is a 32-bit length followed by text
+ */
+static int dsdiff_chunk_read_counted_text(dsdiff_chunk_t *chunk, uint64_t size, char **text) {
+    uint32_t length;
+    int ret;
+
+    if (!chunk || !text) {
+        return DSDIFF_ERROR_INVALID_ARG;
+    }
+
+    *text = NULL;
+
+    if (size < sizeof(length)) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
+    ret = dsdiff_io_read_uint32_be(chunk, &length);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    if (length > size - sizeof(length)) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
+    return dsdiff_chunk_read_text(chunk, length, text);
+}
+
+int dsdiff_chunk_write_header(dsdiff_chunk_t *chunk, uint32_t fourcc, uint64_t size,
+                              uint64_t *header_pos) {
+    int ret;
+
+    ret = dsdiff_io_get_position(chunk, header_pos);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    ret = dsdiff_io_write_chunk_id(chunk, fourcc);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    return dsdiff_io_write_uint64_be(chunk, size);
+}
+
+int dsdiff_chunk_patch_size(dsdiff_chunk_t *chunk, uint64_t header_pos, uint64_t size) {
+    int ret;
+
+    ret = dsdiff_io_set_position(chunk, header_pos + sizeof(uint32_t));
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    return dsdiff_io_write_uint64_be(chunk, size);
 }
 
 /* =============================================================================
  * FRM8 Container Chunk (Form Container)
  * ===========================================================================*/
 
-int dsdiff_chunk_read_frm8_header(dsdiff_chunk_t *chunk,
-                            uint64_t *chunk_size,
-                            dsdiff_audio_type_t *file_type) {
-    dsdiff_chunk_type_t chunk_type;
-    int ret;
-
-    if (!chunk || !chunk_size || !file_type) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *chunk_size = 0;
-    *file_type = DSDIFF_AUDIO_DSD;
-
-    ret = dsdiff_io_read_uint64_be(chunk, chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_chunk_read_header(chunk, &chunk_type);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_type == DSDIFF_CHUNK_DST) {
-        *file_type = DSDIFF_AUDIO_DST;
-    } else if (chunk_type == DSDIFF_CHUNK_DSD) {
-        *file_type = DSDIFF_AUDIO_DSD;
-    } else {
-        return DSDIFF_ERROR_INVALID_FILE;
-    }
-
-    return DSDIFF_SUCCESS;
-}
-
-int dsdiff_chunk_write_frm8_header(dsdiff_chunk_t *chunk, uint64_t chunk_size,
-                             dsdiff_audio_type_t audio_type) {
+int dsdiff_chunk_write_frm8_header(dsdiff_chunk_t *chunk, uint64_t chunk_size) {
     int ret;
 
     if (!chunk) {
@@ -249,12 +250,7 @@ int dsdiff_chunk_write_frm8_header(dsdiff_chunk_t *chunk, uint64_t chunk_size,
         return ret;
     }
 
-    /*
-     * FRM8 form type is always "DSD " for DSDIFF files, regardless of
-     * whether the audio is DST-compressed or uncompressed DSD.
-     * The compression type is indicated in the CMPR chunk inside PROP.
-     */
-    (void)audio_type;  /* Unused - form type is always DSD */
+    /* The form type is "DSD " for DST audio too; the CMPR chunk tells them apart */
     return dsdiff_io_write_chunk_id(chunk, DSD_FOURCC);
 }
 
@@ -282,22 +278,12 @@ int dsdiff_chunk_write_fver(dsdiff_chunk_t *chunk, uint32_t version) {
     return dsdiff_io_write_uint32_be(chunk, version);
 }
 
-int dsdiff_chunk_read_fver(dsdiff_chunk_t *chunk, uint32_t *version) {
-    uint64_t chunk_size;
-    int ret;
-
+int dsdiff_chunk_read_fver(dsdiff_chunk_t *chunk, uint64_t size, uint32_t *version) {
     if (!chunk || !version) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *version = 0;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_size != sizeof(uint32_t)) {
+    if (size != sizeof(*version)) {
         return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
@@ -328,20 +314,16 @@ int dsdiff_chunk_write_prop_header(dsdiff_chunk_t *chunk, uint64_t chunk_size) {
     return dsdiff_io_write_chunk_id(chunk, SND_FOURCC);
 }
 
-int dsdiff_chunk_read_prop_header(dsdiff_chunk_t *chunk,
-                            uint64_t *chunk_size) {
+int dsdiff_chunk_read_prop_type(dsdiff_chunk_t *chunk, uint64_t size) {
     uint32_t prop_type;
     int ret;
 
-    if (!chunk || !chunk_size) {
+    if (!chunk) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *chunk_size = 0;
-
-    ret = dsdiff_io_read_uint64_be(chunk, chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
+    if (size < sizeof(prop_type)) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
     ret = dsdiff_io_read_chunk_id(chunk, &prop_type);
@@ -349,11 +331,7 @@ int dsdiff_chunk_read_prop_header(dsdiff_chunk_t *chunk,
         return ret;
     }
 
-    if (prop_type != SND_FOURCC) {
-        return DSDIFF_ERROR_INVALID_FILE;
-    }
-
-    return DSDIFF_SUCCESS;
+    return prop_type == SND_FOURCC ? DSDIFF_SUCCESS : DSDIFF_ERROR_INVALID_FILE;
 }
 
 /* =============================================================================
@@ -380,22 +358,12 @@ int dsdiff_chunk_write_fs(dsdiff_chunk_t *chunk, uint32_t sample_rate) {
     return dsdiff_io_write_uint32_be(chunk, sample_rate);
 }
 
-int dsdiff_chunk_read_fs(dsdiff_chunk_t *chunk, uint32_t *sample_rate) {
-    uint64_t chunk_size;
-    int ret;
-
+int dsdiff_chunk_read_fs(dsdiff_chunk_t *chunk, uint64_t size, uint32_t *sample_rate) {
     if (!chunk || !sample_rate) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *sample_rate = 0;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_size != sizeof(uint32_t)) {
+    if (size != sizeof(*sample_rate)) {
         return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
@@ -406,32 +374,66 @@ int dsdiff_chunk_read_fs(dsdiff_chunk_t *chunk, uint32_t *sample_rate) {
  * CHNL Chunk (Channel Configuration)
  * ===========================================================================*/
 
+int dsdiff_channel_id_to_fourcc(dsdiff_channel_id_t channel_id, uint32_t *fourcc) {
+    switch ((int)channel_id) {
+#define AS_CASE(name, a, b, c, d, id, desc) \
+        case id: \
+            *fourcc = name##_FOURCC; \
+            return DSDIFF_SUCCESS;
+        DSDIFF_CHANNEL_LIST(AS_CASE)
+#undef AS_CASE
+        default:
+            break;
+    }
+
+    if ((int)channel_id < DSDIFF_CHAN_C000 || (int)channel_id > DSDIFF_CHAN_C999) {
+        return DSDIFF_ERROR_INVALID_CHANNELS;
+    }
+
+    *fourcc = MAKE_MARKER('C', '0' + (uint32_t)channel_id / 100,
+                          '0' + (uint32_t)channel_id / 10 % 10,
+                          '0' + (uint32_t)channel_id % 10);
+    return DSDIFF_SUCCESS;
+}
+
+static dsdiff_channel_id_t dsdiff_channel_id_from_fourcc(uint32_t fourcc) {
+    uint8_t c[4];
+
+    switch (fourcc) {
+#define AS_CASE(name, a, b, c, d, id, desc) \
+        case name##_FOURCC: \
+            return DSDIFF_CHAN_##name;
+        DSDIFF_CHANNEL_LIST(AS_CASE)
+#undef AS_CASE
+        default:
+            break;
+    }
+
+    /* A fourcc holds its characters in file order */
+    memcpy(c, &fourcc, sizeof(c));
+    if (c[0] != 'C' || c[1] < '0' || c[1] > '9' || c[2] < '0' || c[2] > '9' ||
+        c[3] < '0' || c[3] > '9') {
+        return DSDIFF_CHAN_INVALID;
+    }
+
+    return (dsdiff_channel_id_t)((c[1] - '0') * 100 + (c[2] - '0') * 10 + (c[3] - '0'));
+}
+
 int dsdiff_chunk_write_chnl(dsdiff_chunk_t *chunk,
                              uint16_t channel_count,
                              const dsdiff_channel_id_t *channel_ids) {
-    static const uint32_t channel_code_map[] = {
-#define AS_ARRAY(name, a, b, c, d, id, desc) \
-        [DSDIFF_CHAN_##name] = name##_FOURCC,
-      DSDIFF_CHANNEL_LIST(AS_ARRAY)
-#undef AS_ARRAY
-        [DSDIFF_CHAN_INVALID] = 0xfeedfeed
-    };
-    uint64_t chunk_size;
     int ret;
-    uint16_t i;
 
     if (!chunk || !channel_ids) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
-
-    chunk_size = 2 + (channel_count * 4);
 
     ret = dsdiff_io_write_chunk_id(chunk, CHNL_FOURCC);
     if (ret != DSDIFF_SUCCESS) {
         return ret;
     }
 
-    ret = dsdiff_io_write_uint64_be(chunk, chunk_size);
+    ret = dsdiff_io_write_uint64_be(chunk, 2 + (uint64_t)channel_count * 4);
     if (ret != DSDIFF_SUCCESS) {
         return ret;
     }
@@ -441,19 +443,12 @@ int dsdiff_chunk_write_chnl(dsdiff_chunk_t *chunk,
         return ret;
     }
 
-    for (i = 0; i < channel_count; i++) {
+    for (uint16_t i = 0; i < channel_count; i++) {
         uint32_t code;
-        int ch_id = (int)channel_ids[i];
 
-        if (ch_id >= 0 && ch_id < (int)(sizeof(channel_code_map) / sizeof(channel_code_map[0])) && channel_code_map[ch_id] != 0) {
-            code = channel_code_map[ch_id];
-        } else if (ch_id >= 0 && ch_id <= 999) {
-            int d0 = ch_id / 100;
-            int d1 = (ch_id % 100) / 10;
-            int d2 = ch_id % 10;
-            code = ('C' << 24) | ((d0 + '0') << 16) | ((d1 + '0') << 8) | (d2 + '0');
-        } else {
-            return DSDIFF_ERROR_INVALID_ARG;
+        ret = dsdiff_channel_id_to_fourcc(channel_ids[i], &code);
+        if (ret != DSDIFF_SUCCESS) {
+            return ret;
         }
 
         ret = dsdiff_io_write_chunk_id(chunk, code);
@@ -465,25 +460,19 @@ int dsdiff_chunk_write_chnl(dsdiff_chunk_t *chunk,
     return DSDIFF_SUCCESS;
 }
 
-int dsdiff_chunk_read_chnl(dsdiff_chunk_t *chunk,
+int dsdiff_chunk_read_chnl(dsdiff_chunk_t *chunk, uint64_t size,
                             uint16_t *channel_count,
                             dsdiff_channel_id_t **channel_ids) {
-    uint64_t chunk_size;
     uint16_t num_ch;
     dsdiff_channel_id_t *ch_ids;
     int ret;
-    uint16_t i;
 
     if (!chunk || !channel_count || !channel_ids) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *channel_count = 0;
-    *channel_ids = NULL;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
+    if (size < sizeof(num_ch)) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
     ret = dsdiff_io_read_uint16_be(chunk, &num_ch);
@@ -491,8 +480,8 @@ int dsdiff_chunk_read_chnl(dsdiff_chunk_t *chunk,
         return ret;
     }
 
-    if (num_ch <= 0 || num_ch > 1000 ||
-        chunk_size != (sizeof(uint16_t) + sizeof(uint32_t) * num_ch)) {
+    if (num_ch == 0 || num_ch > DSDIFF_MAX_CHANNELS ||
+        size != sizeof(uint16_t) + sizeof(uint32_t) * num_ch) {
         return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
@@ -501,9 +490,8 @@ int dsdiff_chunk_read_chnl(dsdiff_chunk_t *chunk,
         return DSDIFF_ERROR_OUT_OF_MEMORY;
     }
 
-    for (i = 0; i < num_ch; i++) {
+    for (uint16_t i = 0; i < num_ch; i++) {
         uint32_t code;
-        dsdiff_channel_id_t ch_id;
 
         ret = dsdiff_io_read_chunk_id(chunk, &code);
         if (ret != DSDIFF_SUCCESS) {
@@ -511,31 +499,7 @@ int dsdiff_chunk_read_chnl(dsdiff_chunk_t *chunk,
             return ret;
         }
 
-        switch (code) {
-#define AS_CASE(name, a, b, c, d, id, desc)    \
-            case name##_FOURCC: \
-          ch_id = DSDIFF_CHAN_##name;       \
-          break;
-          DSDIFF_CHANNEL_LIST(AS_CASE)
-#undef AS_CASE
-            default: {
-                uint8_t b0 = (code >> 24) & 0xFF;
-                uint8_t b1 = (code >> 16) & 0xFF;
-                uint8_t b2 = (code >> 8) & 0xFF;
-                uint8_t b3 = code & 0xFF;
-
-                if (b0 == 'C' && b1 >= '0' && b1 <= '9' &&
-                    b2 >= '0' && b2 <= '9' && b3 >= '0' && b3 <= '9') {
-                    int number = (b3 - '0') + 10 * (b2 - '0') + 100 * (b1 - '0');
-                    ch_id = (dsdiff_channel_id_t)number;
-                } else {
-                    ch_id = DSDIFF_CHAN_INVALID;
-                }
-                break;
-            }
-        }
-
-        ch_ids[i] = ch_id;
+        ch_ids[i] = dsdiff_channel_id_from_fourcc(code);
     }
 
     *channel_count = num_ch;
@@ -590,21 +554,17 @@ int dsdiff_chunk_write_cmpr(dsdiff_chunk_t *chunk,
     return ret;
 }
 
-int dsdiff_chunk_read_cmpr(dsdiff_chunk_t *chunk,
-                            dsdiff_audio_type_t *compression_type,
-                            char *compression_name, size_t name_buffer_size) {
-    uint64_t chunk_size;
+int dsdiff_chunk_read_cmpr(dsdiff_chunk_t *chunk, uint64_t size,
+                            dsdiff_audio_type_t *compression_type) {
     uint32_t fourcc;
-    uint16_t name_len;
     int ret;
 
-    if (!chunk || !compression_type || !compression_name) {
+    if (!chunk || !compression_type) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
+    if (size < sizeof(fourcc)) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
     ret = dsdiff_io_read_chunk_id(chunk, &fourcc);
@@ -615,21 +575,13 @@ int dsdiff_chunk_read_cmpr(dsdiff_chunk_t *chunk,
     switch (fourcc) {
         case DSD_FOURCC:
             *compression_type = DSDIFF_AUDIO_DSD;
-            break;
+            return DSDIFF_SUCCESS;
         case DST_FOURCC:
             *compression_type = DSDIFF_AUDIO_DST;
-            break;
+            return DSDIFF_SUCCESS;
         default:
-            return DSDIFF_ERROR_INVALID_CHUNK;
+            return DSDIFF_ERROR_UNSUPPORTED_COMPRESSION;
     }
-
-    ret = dsdiff_io_read_pstring(chunk, &name_len, compression_name,
-                                 name_buffer_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    return DSDIFF_SUCCESS;
 }
 
 /* =============================================================================
@@ -672,21 +624,15 @@ int dsdiff_chunk_write_abss(dsdiff_chunk_t *chunk,
     return dsdiff_io_write_uint32_be(chunk, timecode->samples);
 }
 
-int dsdiff_chunk_read_abss(dsdiff_chunk_t *chunk,
+int dsdiff_chunk_read_abss(dsdiff_chunk_t *chunk, uint64_t size,
                             dsdiff_timecode_t *timecode) {
-    uint64_t chunk_size;
     int ret;
 
     if (!chunk || !timecode) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_size != 8) {
+    if (size != 8) {
         return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
@@ -733,9 +679,8 @@ int dsdiff_chunk_write_lsco(dsdiff_chunk_t *chunk,
     return dsdiff_io_write_uint16_be(chunk, config);
 }
 
-int dsdiff_chunk_read_lsco(dsdiff_chunk_t *chunk,
+int dsdiff_chunk_read_lsco(dsdiff_chunk_t *chunk, uint64_t size,
                             dsdiff_loudspeaker_config_t *config) {
-    uint64_t chunk_size;
     uint16_t cfg;
     int ret;
 
@@ -743,12 +688,7 @@ int dsdiff_chunk_read_lsco(dsdiff_chunk_t *chunk,
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_size != 2) {
+    if (size != 2) {
         return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
@@ -765,146 +705,9 @@ int dsdiff_chunk_read_lsco(dsdiff_chunk_t *chunk,
  * DSD Sound Data Chunk
  * ===========================================================================*/
 
-int dsdiff_chunk_write_snd_header(dsdiff_chunk_t *chunk,
-                                   uint64_t sound_data_size,
-                                   uint64_t *data_start_pos,
-                                   uint64_t *data_stop_pos) {
-    int ret;
-
-    if (!chunk || !data_start_pos || !data_stop_pos) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *data_start_pos = 0;
-    *data_stop_pos = 0;
-
-    ret = dsdiff_io_write_chunk_id(chunk, DSD_FOURCC);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_write_uint64_be(chunk, sound_data_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_get_position(chunk, data_start_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    *data_stop_pos = *data_start_pos + sound_data_size;
-
-    return DSDIFF_SUCCESS;
-}
-
-int dsdiff_chunk_read_snd_header(dsdiff_chunk_t *chunk,
-                                  uint64_t *sound_data_size,
-                                  uint64_t *data_start_pos,
-                                  uint64_t *data_stop_pos) {
-    uint64_t chunk_size;
-    int ret;
-
-    if (!chunk || !sound_data_size ||
-        !data_start_pos || !data_stop_pos) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *sound_data_size = 0;
-    *data_start_pos = 0;
-    *data_stop_pos = 0;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    *sound_data_size = chunk_size;
-
-    ret = dsdiff_io_get_position(chunk, data_start_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_seek(chunk, chunk_size, DSDIFF_SEEK_CUR, data_stop_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if ((chunk_size % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-    }
-
-    return ret;
-}
-
 /* =============================================================================
  * DST Sound Data Chunk (Compressed Audio)
  * ===========================================================================*/
-
-int dsdiff_chunk_write_dst_header(dsdiff_chunk_t *chunk,
-                                   uint64_t chunk_data_size,
-                                   uint64_t *data_start_pos,
-                                   uint64_t *data_stop_pos) {
-    int ret;
-
-    if (!chunk || !data_start_pos || !data_stop_pos) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *data_start_pos = 0;
-    *data_stop_pos = 0;
-
-    ret = dsdiff_io_write_chunk_id(chunk, DST_FOURCC);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_write_uint64_be(chunk, chunk_data_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_get_position(chunk, data_start_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    *data_stop_pos = *data_start_pos + chunk_data_size;
-
-    return DSDIFF_SUCCESS;
-}
-
-int dsdiff_chunk_read_dst_header(dsdiff_chunk_t *chunk,
-                                  uint64_t *chunk_data_size,
-                                  uint64_t *data_start_pos,
-                                  uint64_t *data_stop_pos) {
-    uint64_t chunk_size;
-    int ret;
-
-    if (!chunk || !chunk_data_size ||
-        !data_start_pos || !data_stop_pos) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *chunk_data_size = 0;
-    *data_start_pos = 0;
-    *data_stop_pos = 0;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    *chunk_data_size = chunk_size;
-
-    ret = dsdiff_io_get_position(chunk, data_start_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    return DSDIFF_SUCCESS;
-}
 
 /* =============================================================================
  * FRTE Chunk (DST Frame Information)
@@ -937,22 +740,16 @@ int dsdiff_chunk_write_frte(dsdiff_chunk_t *chunk,
     return dsdiff_io_write_uint16_be(chunk, frame_rate);
 }
 
-int dsdiff_chunk_read_frte(dsdiff_chunk_t *chunk,
+int dsdiff_chunk_read_frte(dsdiff_chunk_t *chunk, uint64_t size,
                             uint32_t *frame_count,
                             uint16_t *frame_rate) {
-    uint64_t chunk_size;
     int ret;
 
     if (!chunk || !frame_rate || !frame_count) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_size != 6) {
+    if (size != 6) {
         return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
@@ -1012,38 +809,6 @@ int dsdiff_chunk_write_dstf(dsdiff_chunk_t *chunk, size_t frame_size,
     return DSDIFF_SUCCESS;
 }
 
-int dsdiff_chunk_read_dstf(dsdiff_chunk_t *chunk, size_t *frame_size,
-                           uint8_t *frame_data) {
-    int ret;
-    size_t bytes_read;
-
-    if (!chunk || !frame_size || !frame_data) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    ret = dsdiff_io_read_uint64_be(chunk, frame_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_read_bytes(chunk, frame_data, (uint32_t) *frame_size, &bytes_read);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-    if (bytes_read != *frame_size) {
-        return DSDIFF_ERROR_UNEXPECTED_EOF;
-    }
-
-    if ((*frame_size % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            return ret;
-        }
-    }
-
-    return DSDIFF_SUCCESS;
-}
-
 /* =============================================================================
  * DSTC Chunk (DST CRC Data)
  * ===========================================================================*/
@@ -1085,46 +850,6 @@ int dsdiff_chunk_write_dstc(dsdiff_chunk_t *chunk, size_t crc_size,
     return DSDIFF_SUCCESS;
 }
 
-int dsdiff_chunk_get_dstc_size(dsdiff_chunk_t *chunk, uint64_t *crc_size) {
-    if (!chunk || !crc_size) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    return dsdiff_io_read_uint64_be(chunk, crc_size);
-}
-
-int dsdiff_chunk_read_dstc(dsdiff_chunk_t *chunk, size_t *crc_size,
-                           uint8_t *crc_data) {
-    int ret;
-    size_t bytes_read;
-
-    if (!chunk || !crc_size || !crc_data) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    ret = dsdiff_io_read_uint64_be(chunk, crc_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_read_bytes(chunk, crc_data, (size_t)*crc_size, &bytes_read);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-    if (bytes_read != (size_t)*crc_size) {
-        return DSDIFF_ERROR_UNEXPECTED_EOF;
-    }
-
-    if ((*crc_size % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            return ret;
-        }
-    }
-
-    return DSDIFF_SUCCESS;
-}
-
 /* =============================================================================
  * DSTI Chunk (DST Sound Index)
  * ===========================================================================*/
@@ -1140,7 +865,7 @@ int dsdiff_chunk_write_dsti_contents(dsdiff_chunk_t *chunk,
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    chunk_size = frame_count * 12;
+    chunk_size = frame_count * DSDIFF_INDEX_ENTRY_SIZE;
 
     ret = dsdiff_io_write_chunk_id(chunk, DSTI_FOURCC);
     if (ret != DSDIFF_SUCCESS) {
@@ -1167,85 +892,28 @@ int dsdiff_chunk_write_dsti_contents(dsdiff_chunk_t *chunk,
     return DSDIFF_SUCCESS;
 }
 
-int dsdiff_chunk_read_dsti_header(dsdiff_chunk_t *chunk,
-                                   uint64_t *chunk_data_size,
-                                   uint64_t *data_start_pos,
-                                   uint64_t *data_stop_pos) {
-    uint64_t chunk_size;
-    int ret;
-
-    if (!chunk || !chunk_data_size ||
-        !data_start_pos || !data_stop_pos) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *chunk_data_size = 0;
-    *data_start_pos = 0;
-    *data_stop_pos = 0;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    *chunk_data_size = chunk_size;
-
-    ret = dsdiff_io_get_position(chunk, data_start_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_seek(chunk, chunk_size, DSDIFF_SEEK_CUR, data_stop_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if ((chunk_size % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-    }
-
-    return ret;
-}
-
 int dsdiff_chunk_read_dsti_contents(dsdiff_chunk_t *chunk,
-                                     uint64_t offset, uint64_t frame_count,
+                                     uint64_t frame_count,
                                      dsdiff_index_t *indexes) {
-    uint64_t cur_pos;
-    uint64_t read_back_pos;
-    uint64_t i;
     int ret;
 
     if (!chunk || !indexes) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    ret = dsdiff_io_get_position(chunk, &cur_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_seek(chunk, offset, DSDIFF_SEEK_SET, &read_back_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    for (i = 0; i < frame_count; i++) {
+    for (uint64_t i = 0; i < frame_count; i++) {
         ret = dsdiff_io_read_uint64_be(chunk, &indexes[i].offset);
         if (ret != DSDIFF_SUCCESS) {
-            dsdiff_io_seek(chunk, cur_pos, DSDIFF_SEEK_SET, &read_back_pos);
             return ret;
         }
 
         ret = dsdiff_io_read_uint32_be(chunk, &indexes[i].length);
         if (ret != DSDIFF_SUCCESS) {
-            dsdiff_io_seek(chunk, cur_pos, DSDIFF_SEEK_SET, &read_back_pos);
             return ret;
         }
     }
 
-    ret = dsdiff_io_seek(chunk, cur_pos, DSDIFF_SEEK_SET, &read_back_pos);
-
-    return ret;
+    return DSDIFF_SUCCESS;
 }
 
 /* =============================================================================
@@ -1265,7 +933,7 @@ int dsdiff_chunk_write_comt(dsdiff_chunk_t *chunk,
 
     for (i = 0; i < comment_count; i++) {
         uint32_t text_len = comments[i].text ? (uint32_t)strlen(comments[i].text) : 0;
-        chunk_size += 14;
+        chunk_size += DSDIFF_COMMENT_HEADER_SIZE;
         chunk_size += text_len;
         if ((text_len % 2) != 0) {
             chunk_size++;
@@ -1324,24 +992,78 @@ int dsdiff_chunk_write_comt(dsdiff_chunk_t *chunk,
     return DSDIFF_SUCCESS;
 }
 
-int dsdiff_chunk_read_comt(dsdiff_chunk_t *chunk, uint16_t *comment_count,
+void dsdiff_comments_free(dsdiff_comment_t *comments, uint16_t comment_count) {
+    if (!comments) {
+        return;
+    }
+
+    for (uint16_t i = 0; i < comment_count; i++) {
+        sa_free(comments[i].text);
+    }
+    sa_free(comments);
+}
+
+static int dsdiff_chunk_read_comment(dsdiff_chunk_t *chunk, uint64_t *remaining,
+                                     dsdiff_comment_t *comment) {
+    int ret;
+
+    if (*remaining < DSDIFF_COMMENT_HEADER_SIZE) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
+    ret = dsdiff_io_read_uint16_be(chunk, &comment->year);
+    if (ret != DSDIFF_SUCCESS) return ret;
+    ret = dsdiff_io_read_uint8(chunk, &comment->month);
+    if (ret != DSDIFF_SUCCESS) return ret;
+    ret = dsdiff_io_read_uint8(chunk, &comment->day);
+    if (ret != DSDIFF_SUCCESS) return ret;
+    ret = dsdiff_io_read_uint8(chunk, &comment->hour);
+    if (ret != DSDIFF_SUCCESS) return ret;
+    ret = dsdiff_io_read_uint8(chunk, &comment->minute);
+    if (ret != DSDIFF_SUCCESS) return ret;
+    ret = dsdiff_io_read_uint16_be(chunk, &comment->comment_type);
+    if (ret != DSDIFF_SUCCESS) return ret;
+    ret = dsdiff_io_read_uint16_be(chunk, &comment->comment_ref);
+    if (ret != DSDIFF_SUCCESS) return ret;
+    ret = dsdiff_io_read_uint32_be(chunk, &comment->text_length);
+    if (ret != DSDIFF_SUCCESS) return ret;
+
+    *remaining -= DSDIFF_COMMENT_HEADER_SIZE;
+    if (comment->text_length > *remaining) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
+    if (comment->text_length == 0) {
+        return DSDIFF_SUCCESS;
+    }
+
+    ret = dsdiff_chunk_read_text(chunk, comment->text_length, &comment->text);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
+    *remaining -= comment->text_length;
+    if (comment->text_length % 2 != 0 && *remaining > 0) {
+        *remaining -= 1;
+        ret = dsdiff_io_read_pad_byte(chunk);
+    }
+
+    return ret;
+}
+
+int dsdiff_chunk_read_comt(dsdiff_chunk_t *chunk, uint64_t size, uint16_t *comment_count,
                             dsdiff_comment_t **comments) {
-    uint64_t chunk_size;
+    uint64_t remaining;
     uint16_t num;
-    dsdiff_comment_t *comment_array = NULL;
-    uint16_t i;
+    dsdiff_comment_t *comment_array;
     int ret;
 
     if (!chunk || !comment_count || !comments) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *comment_count = 0;
-    *comments = NULL;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
+    if (size < sizeof(num)) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
     ret = dsdiff_io_read_uint16_be(chunk, &num);
@@ -1349,143 +1071,36 @@ int dsdiff_chunk_read_comt(dsdiff_chunk_t *chunk, uint16_t *comment_count,
         return ret;
     }
 
+    remaining = size - sizeof(num);
+    if (num > remaining / DSDIFF_COMMENT_HEADER_SIZE) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
     if (num == 0) {
         return DSDIFF_SUCCESS;
     }
 
-    comment_array = (dsdiff_comment_t *)sa_malloc(num * sizeof(dsdiff_comment_t));
+    comment_array = (dsdiff_comment_t *)sa_calloc(num, sizeof(dsdiff_comment_t));
     if (!comment_array) {
         return DSDIFF_ERROR_OUT_OF_MEMORY;
     }
-    memset(comment_array, 0, num * sizeof(dsdiff_comment_t));
 
-    for (i = 0; i < num; i++) {
-        uint32_t text_len;
-
-        ret = dsdiff_io_read_uint16_be(chunk, &comment_array[i].year);
-        if (ret != DSDIFF_SUCCESS) goto error;
-        ret = dsdiff_io_read_uint8(chunk, &comment_array[i].month);
-        if (ret != DSDIFF_SUCCESS) goto error;
-        ret = dsdiff_io_read_uint8(chunk, &comment_array[i].day);
-        if (ret != DSDIFF_SUCCESS) goto error;
-        ret = dsdiff_io_read_uint8(chunk, &comment_array[i].hour);
-        if (ret != DSDIFF_SUCCESS) goto error;
-        ret = dsdiff_io_read_uint8(chunk, &comment_array[i].minute);
-        if (ret != DSDIFF_SUCCESS) goto error;
-
-        ret = dsdiff_io_read_uint16_be(chunk, &comment_array[i].comment_type);
-        if (ret != DSDIFF_SUCCESS) goto error;
-
-        ret = dsdiff_io_read_uint16_be(chunk, &comment_array[i].comment_ref);
-        if (ret != DSDIFF_SUCCESS) goto error;
-
-        ret = dsdiff_io_read_uint32_be(chunk, &text_len);
-        if (ret != DSDIFF_SUCCESS) goto error;
-
-        comment_array[i].text_length = text_len;
-
-        if (text_len > 0) {
-            comment_array[i].text = (char *)sa_malloc(text_len + 1);
-            if (!comment_array[i].text) {
-                ret = DSDIFF_ERROR_OUT_OF_MEMORY;
-                goto error;
-            }
-
-            ret = dsdiff_io_read_string(chunk, text_len, comment_array[i].text);
-            if (ret != DSDIFF_SUCCESS) goto error;
-
-            if ((text_len % 2) != 0) {
-                ret = dsdiff_io_read_pad_byte(chunk);
-                if (ret != DSDIFF_SUCCESS) goto error;
-            }
+    for (uint16_t i = 0; i < num; i++) {
+        ret = dsdiff_chunk_read_comment(chunk, &remaining, &comment_array[i]);
+        if (ret != DSDIFF_SUCCESS) {
+            dsdiff_comments_free(comment_array, num);
+            return ret;
         }
     }
 
     *comment_count = num;
     *comments = comment_array;
     return DSDIFF_SUCCESS;
-
-error:
-    if (comment_array) {
-        for (i = 0; i < num; i++) {
-            if (comment_array[i].text) {
-                sa_free(comment_array[i].text);
-            }
-        }
-        sa_free(comment_array);
-    }
-    *comment_count = 0;
-    *comments = NULL;
-    return ret;
 }
 
 /* =============================================================================
  * DIIN Chunk (Edited Master Information)
  * ===========================================================================*/
-
-int dsdiff_chunk_write_diin_header(dsdiff_chunk_t *chunk,
-                                    uint64_t chunk_data_size,
-                                    uint64_t *data_start_pos,
-                                    uint64_t *data_stop_pos) {
-    int ret;
-
-    if (!chunk || !data_start_pos || !data_stop_pos) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *data_start_pos = 0;
-    *data_stop_pos = 0;
-
-    ret = dsdiff_io_write_chunk_id(chunk, DIIN_FOURCC);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_write_uint64_be(chunk, chunk_data_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_get_position(chunk, data_start_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    *data_stop_pos = *data_start_pos + chunk_data_size;
-
-    return DSDIFF_SUCCESS;
-}
-
-int dsdiff_chunk_read_diin_header(dsdiff_chunk_t *chunk,
-                                   uint64_t *chunk_data_size,
-                                   uint64_t *data_start_pos,
-                                   uint64_t *data_stop_pos) {
-    uint64_t chunk_size;
-    int ret;
-
-    if (!chunk || !chunk_data_size ||
-        !data_start_pos || !data_stop_pos) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *chunk_data_size = 0;
-    *data_start_pos = 0;
-    *data_stop_pos = 0;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    *chunk_data_size = chunk_size;
-
-    ret = dsdiff_io_get_position(chunk, data_start_pos);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    return DSDIFF_SUCCESS;
-}
 
 /* =============================================================================
  * EMID Chunk (Edited Master ID)
@@ -1523,46 +1138,13 @@ int dsdiff_chunk_write_emid(dsdiff_chunk_t *chunk, size_t text_length, const cha
     return ret;
 }
 
-int dsdiff_chunk_read_emid(dsdiff_chunk_t *chunk, char **emid) {
-    uint64_t chunk_size;
-    uint32_t num_chars;
-    char *text;
-    int ret;
-
+int dsdiff_chunk_read_emid(dsdiff_chunk_t *chunk, uint64_t size, char **emid) {
     if (!chunk || !emid) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
     *emid = NULL;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    num_chars = (uint32_t)chunk_size;
-
-    text = (char *)sa_malloc(num_chars + 1);
-    if (!text) {
-        return DSDIFF_ERROR_OUT_OF_MEMORY;
-    }
-
-    ret = dsdiff_io_read_string(chunk, num_chars, text);
-    if (ret != DSDIFF_SUCCESS) {
-        sa_free(text);
-        return ret;
-    }
-
-    if ((num_chars % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            sa_free(text);
-            return ret;
-        }
-    }
-
-    *emid = text;
-    return DSDIFF_SUCCESS;
+    return dsdiff_chunk_read_text(chunk, size, emid);
 }
 
 /* =============================================================================
@@ -1580,7 +1162,7 @@ int dsdiff_chunk_write_mark(dsdiff_chunk_t *chunk,
     }
 
     text_len = marker->marker_text ? (uint32_t)strlen(marker->marker_text) : 0;
-    chunk_size = text_len + 22;
+    chunk_size = (uint64_t)text_len + DSDIFF_MARKER_HEADER_SIZE;
 
     if (chunk_size % 2 != 0) {
         chunk_size++;
@@ -1624,19 +1206,15 @@ int dsdiff_chunk_write_mark(dsdiff_chunk_t *chunk,
                                   marker->marker_text ? marker->marker_text : "");
     if (ret != DSDIFF_SUCCESS) return ret;
 
-    if ((text_len + 22) % 2 != 0) {
+    if (text_len % 2 != 0) {
         ret = dsdiff_io_write_pad_byte(chunk);
     }
 
     return ret;
 }
 
-int dsdiff_chunk_read_mark(dsdiff_chunk_t *chunk,
+int dsdiff_chunk_read_mark(dsdiff_chunk_t *chunk, uint64_t size,
                                dsdiff_marker_t *marker) {
-    uint64_t chunk_size;
-    uint32_t size_read = 0;
-    uint32_t text_len;
-    char *text = NULL;
     int ret;
 
     if (!chunk || !marker) {
@@ -1645,94 +1223,55 @@ int dsdiff_chunk_read_mark(dsdiff_chunk_t *chunk,
 
     marker->marker_text = NULL;
 
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
+    if (size < DSDIFF_MARKER_HEADER_SIZE) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
     ret = dsdiff_io_read_uint16_be(chunk, &marker->time.hours);
     if (ret != DSDIFF_SUCCESS) return ret;
-    size_read += 2;
-
     ret = dsdiff_io_read_uint8(chunk, &marker->time.minutes);
     if (ret != DSDIFF_SUCCESS) return ret;
-    size_read += 1;
-
     ret = dsdiff_io_read_uint8(chunk, &marker->time.seconds);
     if (ret != DSDIFF_SUCCESS) return ret;
-    size_read += 1;
-
     ret = dsdiff_io_read_uint32_be(chunk, &marker->time.samples);
     if (ret != DSDIFF_SUCCESS) return ret;
-    size_read += 4;
 
     ret = dsdiff_io_read_int32_be(chunk, &marker->offset);
     if (ret != DSDIFF_SUCCESS) return ret;
-    size_read += 4;
 
     {
         uint16_t mark_type_temp;
         ret = dsdiff_io_read_uint16_be(chunk, &mark_type_temp);
         if (ret != DSDIFF_SUCCESS) return ret;
         marker->mark_type = (dsdiff_mark_type_t)mark_type_temp;
-        size_read += 2;
-    }
+        }
 
     {
         uint16_t mark_channel_temp;
         ret = dsdiff_io_read_uint16_be(chunk, &mark_channel_temp);
         if (ret != DSDIFF_SUCCESS) return ret;
         marker->mark_channel = (dsdiff_mark_channel_t)mark_channel_temp;
-        size_read += 2;
-    }
+        }
 
     {
         uint16_t track_flags_temp;
         ret = dsdiff_io_read_uint16_be(chunk, &track_flags_temp);
         if (ret != DSDIFF_SUCCESS) return ret;
         marker->track_flags = (dsdiff_track_flags_t)track_flags_temp;
-        size_read += 2;
-    }
+        }
 
-    ret = dsdiff_io_read_uint32_be(chunk, &text_len);
+    ret = dsdiff_io_read_uint32_be(chunk, &marker->text_length);
     if (ret != DSDIFF_SUCCESS) return ret;
-    size_read += 4;
 
-    marker->text_length = text_len;
-
-    if ((text_len + size_read) != chunk_size) {
-        if ((text_len + size_read + 1) != chunk_size) {
-            return DSDIFF_ERROR_INVALID_FILE;
-        }
+    if (marker->text_length > size - DSDIFF_MARKER_HEADER_SIZE) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
-    if (text_len > 0) {
-      text = (char *)sa_malloc((text_len + 1) * sizeof(char));
-        if (text == NULL) {
-            return DSDIFF_ERROR_OUT_OF_MEMORY;
-        }
-
-        ret = dsdiff_io_read_string(chunk, text_len, text);
-        if (ret != DSDIFF_SUCCESS) {
-            sa_free(text);
-            return ret;
-        }
-
-        marker->marker_text = text;
+    if (marker->text_length == 0) {
+        return DSDIFF_SUCCESS;
     }
 
-    if (text_len % 2 != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            if (marker->marker_text) {
-                sa_free(marker->marker_text);
-                marker->marker_text = NULL;
-            }
-            return ret;
-        }
-    }
-
-    return DSDIFF_SUCCESS;
+    return dsdiff_chunk_read_text(chunk, marker->text_length, &marker->marker_text);
 }
 
 /* =============================================================================
@@ -1783,49 +1322,8 @@ int dsdiff_chunk_write_diar(dsdiff_chunk_t *chunk, size_t text_length, const cha
     return ret;
 }
 
-int dsdiff_chunk_read_diar(dsdiff_chunk_t *chunk, char **artist) {
-    uint64_t chunk_size;
-    uint32_t num_chars;
-    char *text;
-    int ret;
-
-    if (!chunk || !artist) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *artist = NULL;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_read_uint32_be(chunk, &num_chars);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    text = (char *)sa_malloc(num_chars + 1);
-    if (!text) {
-        return DSDIFF_ERROR_OUT_OF_MEMORY;
-    }
-
-    ret = dsdiff_io_read_string(chunk, num_chars, text);
-    if (ret != DSDIFF_SUCCESS) {
-        sa_free(text);
-        return ret;
-    }
-
-    if ((num_chars % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            sa_free(text);
-            return ret;
-        }
-    }
-
-    *artist = text;
-    return DSDIFF_SUCCESS;
+int dsdiff_chunk_read_diar(dsdiff_chunk_t *chunk, uint64_t size, char **artist) {
+    return dsdiff_chunk_read_counted_text(chunk, size, artist);
 }
 
 /* =============================================================================
@@ -1876,49 +1374,8 @@ int dsdiff_chunk_write_diti(dsdiff_chunk_t *chunk, size_t text_length, const cha
     return ret;
 }
 
-int dsdiff_chunk_read_diti(dsdiff_chunk_t *chunk, char **title) {
-    uint64_t chunk_size;
-    uint32_t num_chars;
-    char *text;
-    int ret;
-
-    if (!chunk || !title) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    *title = NULL;
-
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    ret = dsdiff_io_read_uint32_be(chunk, &num_chars);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    text = (char *)sa_malloc(num_chars + 1);
-    if (!text) {
-        return DSDIFF_ERROR_OUT_OF_MEMORY;
-    }
-
-    ret = dsdiff_io_read_string(chunk, num_chars, text);
-    if (ret != DSDIFF_SUCCESS) {
-        sa_free(text);
-        return ret;
-    }
-
-    if ((num_chars % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            sa_free(text);
-            return ret;
-        }
-    }
-
-    *title = text;
-    return DSDIFF_SUCCESS;
+int dsdiff_chunk_read_diti(dsdiff_chunk_t *chunk, uint64_t size, char **title) {
+    return dsdiff_chunk_read_counted_text(chunk, size, title);
 }
 
 /* =============================================================================
@@ -1958,49 +1415,39 @@ int dsdiff_chunk_write_id3(dsdiff_chunk_t *chunk, uint8_t *tag_data, uint32_t ta
     return ret;
 }
 
-int dsdiff_chunk_read_id3(dsdiff_chunk_t *chunk, uint8_t **out_tag_data, uint32_t *out_tag_size) {
-    uint64_t chunk_data_size;
-    uint8_t *tag_buffer;
-    size_t actual_read;
+int dsdiff_chunk_read_blob(dsdiff_chunk_t *chunk, uint64_t size,
+                           uint8_t **out_data, uint32_t *out_size) {
+    uint8_t *data;
     int ret;
 
-    if (!chunk || !out_tag_data || !out_tag_size) {
+    if (!chunk || !out_data || !out_size) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *out_tag_data = NULL;
-    *out_tag_size = 0;
+    *out_data = NULL;
+    *out_size = 0;
 
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_data_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_data_size == 0) {
+    if (size == 0) {
         return DSDIFF_SUCCESS;
     }
 
-    tag_buffer = (uint8_t *)sa_malloc((size_t)chunk_data_size);
-    if (!tag_buffer) {
+    if (size > INT32_MAX) {
+        return DSDIFF_ERROR_INVALID_CHUNK;
+    }
+
+    data = (uint8_t *)sa_malloc((size_t)size);
+    if (!data) {
         return DSDIFF_ERROR_OUT_OF_MEMORY;
     }
 
-    ret = dsdiff_io_read_bytes(chunk, tag_buffer, (size_t)chunk_data_size, &actual_read);
+    ret = dsdiff_io_read_bytes(chunk, data, (size_t)size, NULL);
     if (ret != DSDIFF_SUCCESS) {
-        sa_free(tag_buffer);
+        sa_free(data);
         return ret;
     }
 
-    if ((chunk_data_size % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            sa_free(tag_buffer);
-            return ret;
-        }
-    }
-
-    *out_tag_size = (uint32_t)chunk_data_size;
-    *out_tag_data = tag_buffer;
+    *out_data = data;
+    *out_size = (uint32_t)size;
     return DSDIFF_SUCCESS;
 }
 
@@ -2008,70 +1455,25 @@ int dsdiff_chunk_read_id3(dsdiff_chunk_t *chunk, uint8_t **out_tag_data, uint32_
  * Manufacturer Specific Chunk
  * ===========================================================================*/
 
-int dsdiff_chunk_read_manf(dsdiff_chunk_t *chunk, uint8_t *man_id,
+int dsdiff_chunk_read_manf(dsdiff_chunk_t *chunk, uint64_t size, uint8_t *man_id,
                            uint8_t **data, uint32_t *data_size)
 {
-    uint64_t chunk_size;
-    uint32_t man_data_size;
-    uint8_t *man_data;
-    size_t bytes_read;
     int ret;
 
     if (!chunk || !man_id || !data || !data_size) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    *data = NULL;
-    *data_size = 0;
-
-    /* Read chunk size */
-    ret = dsdiff_io_read_uint64_be(chunk, &chunk_size);
-    if (ret != DSDIFF_SUCCESS) {
-        return ret;
-    }
-
-    if (chunk_size < 4) {
+    if (size < 4) {
         return DSDIFF_ERROR_INVALID_CHUNK;
     }
 
-    /* Read manufacturer ID (4 bytes) */
-    ret = dsdiff_io_read_bytes(chunk, man_id, 4, &bytes_read);
+    ret = dsdiff_io_read_bytes(chunk, man_id, 4, NULL);
     if (ret != DSDIFF_SUCCESS) {
         return ret;
     }
 
-    /* Read manufacturer data */
-    man_data_size = (uint32_t)(chunk_size - 4);
-    if (man_data_size > 0) {
-        man_data = (uint8_t *)sa_malloc(man_data_size);
-        if (!man_data) {
-            return DSDIFF_ERROR_OUT_OF_MEMORY;
-        }
-
-        ret = dsdiff_io_read_bytes(chunk, man_data, man_data_size, &bytes_read);
-        if (ret != DSDIFF_SUCCESS) {
-            sa_free(man_data);
-            return ret;
-        }
-
-        *data = man_data;
-        *data_size = man_data_size;
-    }
-
-    /* Handle padding byte */
-    if ((chunk_size % 2) != 0) {
-        ret = dsdiff_io_read_pad_byte(chunk);
-        if (ret != DSDIFF_SUCCESS) {
-            if (*data) {
-                sa_free(*data);
-                *data = NULL;
-                *data_size = 0;
-            }
-            return ret;
-        }
-    }
-
-    return DSDIFF_SUCCESS;
+    return dsdiff_chunk_read_blob(chunk, size - 4, data, data_size);
 }
 
 int dsdiff_chunk_write_manf(dsdiff_chunk_t *chunk, const uint8_t *man_id,

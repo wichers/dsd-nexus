@@ -58,11 +58,6 @@ typedef dsf_io_t dsf_chunk_t;
 int dsf_chunk_file_close(dsf_chunk_t *chunk);
 
 /**
- * @brief Get current file position
- */
-int dsf_chunk_file_get_position(dsf_chunk_t *chunk, uint64_t *position);
-
-/**
  * @brief Open chunk file for modification
  */
 int dsf_chunk_file_open_modify(dsf_chunk_t **chunk, const char *filename);
@@ -76,43 +71,6 @@ int dsf_chunk_file_open_read(dsf_chunk_t **chunk, const char *filename);
  * @brief Open chunk file for writing
  */
 int dsf_chunk_file_open_write(dsf_chunk_t **chunk, const char *filename);
-
-/**
- * @brief Read bytes from chunk file
- */
-int dsf_chunk_file_read_bytes(dsf_chunk_t *chunk, uint8_t *buffer,
-                               size_t num_bytes, size_t *bytes_read);
-
-/**
- * @brief Seek in chunk file
- */
-int dsf_chunk_file_seek(dsf_chunk_t *chunk, int64_t offset,
-                        dsf_seek_dir_t origin, uint64_t *new_pos);
-
-/**
- * @brief Write bytes to chunk file
- */
-int dsf_chunk_file_write_bytes(dsf_chunk_t *chunk, const uint8_t *buffer,
-                                size_t num_bytes, size_t *bytes_written);
-
-/**
- * @brief Get file size
- */
-int dsf_chunk_file_get_size(dsf_chunk_t *chunk, uint64_t *size);
-
-/**
- * @brief Get filename
- */
-int dsf_chunk_file_get_filename(dsf_chunk_t *chunk, char *filename,
-                                 size_t buffer_size);
-
-/**
- * @brief Flush pending writes
- *
- * Ensures all buffered writes are committed to storage.
- * Should be called before seeking backwards to update headers.
- */
-int dsf_chunk_file_flush(dsf_chunk_t *chunk);
 
 /* =============================================================================
  * DSD Chunk Operations (28 bytes total)
@@ -148,50 +106,6 @@ int dsf_chunk_read_dsd_header(dsf_chunk_t *chunk,
 int dsf_chunk_write_dsd_header(dsf_chunk_t *chunk,
                                 uint64_t file_size,
                                 uint64_t metadata_offset);
-
-/**
- * @brief Update DSD chunk file size field
- *
- * Seeks to file size field in DSD chunk and updates it.
- *
- * @param chunk Chunk file handle
- * @param file_size Total file size
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_update_file_size(dsf_chunk_t *chunk, uint64_t file_size);
-
-/**
- * @brief Update DSD chunk metadata offset field
- *
- * Seeks to metadata offset field in DSD chunk and updates it.
- *
- * @param chunk Chunk file handle
- * @param metadata_offset Metadata offset (or 0 if no metadata)
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_update_metadata_offset(dsf_chunk_t *chunk, uint64_t metadata_offset);
-
-/**
- * @brief Update data chunk size field
- *
- * Seeks to chunk size field in data chunk and updates it.
- *
- * @param chunk Chunk file handle
- * @param data_size Audio data size in bytes
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_update_data_size(dsf_chunk_t *chunk, uint64_t data_size);
-
-/**
- * @brief Update fmt chunk sample count field
- *
- * Seeks to sample count field in fmt chunk and updates it.
- *
- * @param chunk Chunk file handle
- * @param sample_count Number of samples per channel
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_update_sample_count(dsf_chunk_t *chunk, uint64_t sample_count);
 
 /* =============================================================================
  * fmt Chunk Operations (52 bytes total)
@@ -268,34 +182,6 @@ int dsf_chunk_write_data_header(dsf_chunk_t *chunk,
                                  uint64_t data_size,
                                  uint64_t *data_offset);
 
-/**
- * @brief Read audio data
- *
- * @param chunk Chunk file handle
- * @param buffer Buffer to receive audio data
- * @param num_bytes Number of bytes to read
- * @param bytes_read Pointer to receive actual bytes read
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_read_audio_data(dsf_chunk_t *chunk,
-                               uint8_t *buffer,
-                               size_t num_bytes,
-                               size_t *bytes_read);
-
-/**
- * @brief Write audio data
- *
- * @param chunk Chunk file handle
- * @param buffer Buffer containing audio data
- * @param num_bytes Number of bytes to write
- * @param bytes_written Pointer to receive actual bytes written
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_write_audio_data(dsf_chunk_t *chunk,
-                                const uint8_t *buffer,
-                                size_t num_bytes,
-                                size_t *bytes_written);
-
 /* =============================================================================
  * Metadata Operations (ID3v2)
  * ===========================================================================*/
@@ -308,12 +194,16 @@ int dsf_chunk_write_audio_data(dsf_chunk_t *chunk,
  *
  * @param chunk Chunk file handle
  * @param metadata_offset Offset to metadata chunk
+ * @param audio_end File offset of the first byte behind the audio
  * @param metadata_size Pointer to receive metadata size
  * @param metadata_buffer Pointer to receive allocated metadata buffer
- * @return 0 on success, negative error code on failure
+ * @return 0 on success, DSF_ERROR_NO_METADATA if the offset is not between the
+ *         end of the audio and the end of the file, other negative error code
+ *         if there is metadata that cannot be read
  */
 int dsf_chunk_read_metadata(dsf_chunk_t *chunk,
                              uint64_t metadata_offset,
+                             uint64_t audio_end,
                              uint64_t *metadata_size,
                              uint8_t **metadata_buffer);
 
@@ -344,24 +234,6 @@ int dsf_chunk_write_metadata(dsf_chunk_t *chunk,
  * @return 0 if valid, negative error code if invalid
  */
 int dsf_chunk_validate_file(dsf_chunk_t *chunk);
-
-/**
- * @brief Read chunk ID at current position
- *
- * @param chunk Chunk file handle
- * @param chunk_id Pointer to receive chunk ID
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_read_id(dsf_chunk_t *chunk, uint32_t *chunk_id);
-
-/**
- * @brief Write chunk ID
- *
- * @param chunk Chunk file handle
- * @param chunk_id Chunk ID to write
- * @return 0 on success, negative error code on failure
- */
-int dsf_chunk_write_id(dsf_chunk_t *chunk, uint32_t chunk_id);
 
 #ifdef __cplusplus
 }

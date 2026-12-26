@@ -21,12 +21,11 @@
 #include "dsf_chunks.h"
 #include "dsf_io.h"
 
+#include <libsautil/compat.h>
 #include <libsautil/reverse.h>
 #include <libsautil/mem.h>
 
-#include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 
 /* =============================================================================
  * Internal File Structure
@@ -37,176 +36,162 @@ struct dsf_s {
     dsf_file_mode_t mode;
     dsf_file_info_t info;
 
-    /* Writing state */
-    uint64_t samples_written;
-    uint64_t bytes_written;
-
-    /* Metadata */
+    /* ID3v2 tag, written by dsf_finalize() */
     uint8_t *metadata_buffer;
     uint64_t metadata_size;
-    int metadata_modified;
 
-    /* Block accumulation buffers for writing.
-     * DSF requires continuous DSD data in 4096-byte blocks per channel,
-     * with padding only at the very end of the file.
-     * We buffer partial blocks until we have complete block groups to write.
+    /* One block group in file order: [Ch0 block][Ch1 block]...[ChN block].
+     * Collects samples when writing, holds file data when reading.
      */
-    uint8_t channel_buffers[DSF_MAX_CHANNELS][DSF_BLOCK_SIZE_PER_CHANNEL];
-    size_t bytes_buffered;  /* Bytes buffered per channel (same for all) */
+    uint8_t block_group[DSF_MAX_CHANNELS][DSF_BLOCK_SIZE_PER_CHANNEL];
+    size_t bytes_buffered;  /* Bytes to write per channel (same for all) */
+    int padded;             /* The last block group was filled up with zeros */
 
-    /* Read buffer for converting DSF blocks to byte-interleaved output.
-     * Holds one block group worth of converted byte-interleaved data.
-     */
+    /* The last block group read, as byte-interleaved output */
     uint8_t read_buffer[DSF_BLOCK_SIZE_PER_CHANNEL * DSF_MAX_CHANNELS];
     size_t read_buffer_pos;    /* Current read position in buffer */
     size_t read_buffer_valid;  /* Valid bytes in read buffer */
+    uint64_t read_offset;      /* Output offset of the end of the read buffer */
+    uint64_t read_size;        /* Output bytes the audio data can supply */
 
-    /* Scratch buffer for block I/O */
-    uint8_t scratch_buffer[DSF_BLOCK_SIZE_PER_CHANNEL * DSF_MAX_CHANNELS];
+    /* First error of audio I/O, after which the file position is unknown */
+    int io_error;
 };
 
 /* =============================================================================
  * Internal Helper Functions
  * ===========================================================================*/
 
-static void dsf_reset_file_state(dsf_t *handle) {
-    if (!handle) return;
+/* Closes the file, if any, and returns the handle to its state after dsf_alloc() */
+static int dsf_release(dsf_t *handle) {
+    int ret = DSF_SUCCESS;
 
-    handle->io = NULL;
-    handle->mode = DSF_FILE_MODE_CLOSED;
-    memset(&handle->info, 0, sizeof(dsf_file_info_t));
-    handle->samples_written = 0;
-    handle->bytes_written = 0;
-
-    if (handle->metadata_buffer) {
-        sa_free(handle->metadata_buffer);
-        handle->metadata_buffer = NULL;
+    if (handle->io) {
+        ret = dsf_chunk_file_close(handle->io);
     }
-    handle->metadata_size = 0;
-    handle->metadata_modified = 0;
+    sa_free(handle->metadata_buffer);
+    memset(handle, 0, sizeof(*handle));
+    handle->mode = DSF_FILE_MODE_CLOSED;
 
-    /* Reset write block accumulation state */
-    handle->bytes_buffered = 0;
-    memset(handle->channel_buffers, 0, sizeof(handle->channel_buffers));
+    return ret;
+}
 
-    /* Reset read buffer state */
-    handle->read_buffer_pos = 0;
-    handle->read_buffer_valid = 0;
+static size_t dsf_block_group_size(const dsf_t *handle) {
+    return (size_t)DSF_BLOCK_SIZE_PER_CHANNEL * handle->info.channel_count;
+}
+
+static uint64_t dsf_audio_end(const dsf_t *handle) {
+    return handle->info.audio_data_offset + handle->info.audio_data_size;
+}
+
+/* A short last block group supplies only as much as its last channel has */
+static uint64_t dsf_calculate_read_size(const dsf_t *handle) {
+    const uint64_t channels = handle->info.channel_count;
+    const uint64_t rest = handle->info.audio_data_size % dsf_block_group_size(handle);
+    const uint64_t other_channels = (channels - 1) * DSF_BLOCK_SIZE_PER_CHANNEL;
+    uint64_t size = handle->info.audio_data_size - rest;
+
+    if (rest > other_channels) {
+        size += (rest - other_channels) * channels;
+    }
+
+    return size;
 }
 
 static int dsf_read_file_structure(dsf_t *handle) {
+    dsf_file_info_t *info = &handle->info;
     uint64_t file_size;
     uint64_t metadata_offset;
-    uint64_t data_size;
-    uint64_t data_offset;
+    uint64_t max_samples;
     int ret;
 
-    if (!handle || !handle->io) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    /* Read DSD chunk */
     ret = dsf_chunk_read_dsd_header(handle->io, &file_size, &metadata_offset);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
 
-    handle->info.file_size = file_size;
-    handle->info.metadata_offset = metadata_offset;
-
-    /* Read fmt chunk */
-    ret = dsf_chunk_read_fmt(handle->io, &handle->info);
+    ret = dsf_chunk_read_fmt(handle->io, info);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
+    info->file_size = file_size;
 
-    /* Read data chunk header */
-    ret = dsf_chunk_read_data_header(handle->io, &data_size, &data_offset);
+    ret = dsf_chunk_read_data_header(handle->io, &info->audio_data_size, &info->audio_data_offset);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
+    handle->read_size = dsf_calculate_read_size(handle);
 
-    handle->info.audio_data_offset = data_offset;
-
-    /* Validate data size matches calculated size */
-    if (data_size != handle->info.audio_data_size) {
-        /* Use the actual data size from file */
-        handle->info.audio_data_size = data_size;
-
-        /* Recalculate sample count from actual data size */
-        if (handle->info.bits_per_sample == 1) {
-            uint64_t bytes_per_channel;
-            uint64_t blocks_per_channel;
-            uint64_t samples_per_block;
-            uint64_t temp_samples;
-
-            /* Validate channel count to prevent division by zero */
-            if (handle->info.channel_count == 0) {
-                return DSF_ERROR_INVALID_CHANNELS;
-            }
-
-            bytes_per_channel = data_size / handle->info.channel_count;
-            blocks_per_channel = bytes_per_channel / DSF_BLOCK_SIZE_PER_CHANNEL;
-
-            /* Safe multiplication: blocks_per_channel * DSF_BLOCK_SIZE_PER_CHANNEL */
-            if (dsf_uint64_mul_overflow(blocks_per_channel, DSF_BLOCK_SIZE_PER_CHANNEL, &samples_per_block)) {
-                return DSF_ERROR_INVALID_CHUNK;
-            }
-
-            /* Safe multiplication: samples_per_block * 8 */
-            if (dsf_uint64_mul_overflow(samples_per_block, 8, &temp_samples)) {
-                return DSF_ERROR_INVALID_CHUNK;
-            }
-
-            handle->info.sample_count = temp_samples;
+    if (info->bits_per_sample == DSF_BITS_PER_SAMPLE_1) {
+        /* Bounded by the file size, so the product cannot overflow */
+        max_samples = handle->read_size / info->channel_count * 8;
+        if (info->sample_count == 0 || info->sample_count > max_samples) {
+            info->sample_count = max_samples;
+            info->duration_seconds = dsf_calculate_duration(info->sample_count,
+                                                            info->sampling_frequency);
         }
     }
 
-    /* Read metadata if present */
-    if (metadata_offset > 0 && handle->mode != DSF_FILE_MODE_WRITE) {
-        ret = dsf_chunk_read_metadata(handle->io,
-                                       metadata_offset,
-                                       &handle->metadata_size,
-                                       &handle->metadata_buffer);
-        if (ret != DSF_SUCCESS && ret != DSF_ERROR_NO_METADATA) {
-            /* Non-fatal - continue without metadata */
-            handle->metadata_size = 0;
-            handle->metadata_buffer = NULL;
-        }
+    ret = dsf_chunk_read_metadata(handle->io, metadata_offset, dsf_audio_end(handle),
+                                  &handle->metadata_size, &handle->metadata_buffer);
+    if (ret == DSF_SUCCESS) {
+        info->metadata_offset = metadata_offset;
+    } else if (ret != DSF_ERROR_NO_METADATA && handle->mode == DSF_FILE_MODE_MODIFY) {
+        /* Finalizing would silently drop it */
+        return ret;
     }
 
-    return DSF_SUCCESS;
+    return dsf_io_set_position(handle->io, info->audio_data_offset);
 }
 
+/* Writes the headers from handle->info and leaves the file position at the audio */
 static int dsf_write_file_structure(dsf_t *handle) {
-    uint64_t data_offset;
     int ret;
 
-    if (!handle || !handle->io) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    /* Write DSD chunk (file size will be updated in finalize) */
-    ret = dsf_chunk_write_dsd_header(handle->io, 0, 0);
+    ret = dsf_io_set_position(handle->io, 0);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
 
-    /* Write fmt chunk */
+    ret = dsf_chunk_write_dsd_header(handle->io, handle->info.file_size,
+                                     handle->info.metadata_offset);
+    if (ret != DSF_SUCCESS || handle->mode == DSF_FILE_MODE_MODIFY) {
+        return ret;
+    }
+
     ret = dsf_chunk_write_fmt(handle->io, &handle->info);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
 
-    /* Write data chunk header (size will be updated in finalize) */
-    ret = dsf_chunk_write_data_header(handle->io, 0, &data_offset);
+    return dsf_chunk_write_data_header(handle->io, handle->info.audio_data_size,
+                                       &handle->info.audio_data_offset);
+}
+
+static int dsf_open_existing(dsf_t *handle, const char *filename, dsf_file_mode_t mode) {
+    int ret;
+
+    if (!handle || !filename) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+
+    if (handle->mode != DSF_FILE_MODE_CLOSED) {
+        return DSF_ERROR_ALREADY_OPEN;
+    }
+
+    ret = mode == DSF_FILE_MODE_MODIFY ? dsf_chunk_file_open_modify(&handle->io, filename)
+                                       : dsf_chunk_file_open_read(&handle->io, filename);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
 
-    handle->info.audio_data_offset = data_offset;
+    handle->mode = mode;
+    ret = dsf_read_file_structure(handle);
+    if (ret != DSF_SUCCESS) {
+        dsf_release(handle);
+    }
 
-    return DSF_SUCCESS;
+    return ret;
 }
 
 /* =============================================================================
@@ -214,36 +199,26 @@ static int dsf_write_file_structure(dsf_t *handle) {
  * ===========================================================================*/
 
 int dsf_alloc(dsf_t **handle) {
-    dsf_t *h;
-
     if (!handle) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    h = (dsf_t *)sa_calloc(1, sizeof(dsf_t));
-    if (!h) {
-        return DSF_ERROR_OUT_OF_MEMORY;
-    }
+    *handle = (dsf_t *)sa_calloc(1, sizeof(dsf_t));
 
-    dsf_reset_file_state(h);
-    *handle = h;
-
-    return DSF_SUCCESS;
+    return *handle ? DSF_SUCCESS : DSF_ERROR_OUT_OF_MEMORY;
 }
 
 int dsf_free(dsf_t *handle) {
+    int ret;
+
     if (!handle) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    if (handle->mode != DSF_FILE_MODE_CLOSED) {
-        return DSF_ERROR_NOT_OPEN;
-    }
-
-    dsf_reset_file_state(handle);
+    ret = dsf_release(handle);
     sa_free(handle);
 
-    return DSF_SUCCESS;
+    return ret;
 }
 
 int dsf_create(dsf_t *handle,
@@ -282,96 +257,78 @@ int dsf_create(dsf_t *handle,
         return ret;
     }
 
-    /* Initialize file info */
-    memset(&handle->info, 0, sizeof(dsf_file_info_t));
+    handle->mode = DSF_FILE_MODE_WRITE;
     handle->info.format_version = DSF_FORMAT_VERSION;
     handle->info.format_id = DSF_FORMAT_DSD_RAW;
     handle->info.channel_type = channel_type;
     handle->info.channel_count = channel_count;
     handle->info.sampling_frequency = sample_rate;
     handle->info.bits_per_sample = bits_per_sample;
-    handle->info.sample_count = 0; /* Will be set when writing */
     handle->info.block_size_per_channel = DSF_BLOCK_SIZE_PER_CHANNEL;
+    handle->info.bit_rate = dsf_calculate_bit_rate(channel_count, sample_rate, bits_per_sample);
 
-    /* Write initial file structure */
+    /* Sizes and sample count are filled in by dsf_finalize() */
     ret = dsf_write_file_structure(handle);
     if (ret != DSF_SUCCESS) {
-        dsf_chunk_file_close(handle->io);
-        handle->io = NULL;
-        return ret;
+        dsf_release(handle);
     }
 
-    handle->mode = DSF_FILE_MODE_WRITE;
-    handle->samples_written = 0;
-    handle->bytes_written = 0;
-
-    return DSF_SUCCESS;
+    return ret;
 }
 
 int dsf_open(dsf_t *handle, const char *filename) {
-    int ret;
-
-    if (!handle || !filename) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    if (handle->mode != DSF_FILE_MODE_CLOSED) {
-        return DSF_ERROR_ALREADY_OPEN;
-    }
-
-    /* Open chunk file for reading */
-    ret = dsf_chunk_file_open_read(&handle->io, filename);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Read and parse file structure */
-    ret = dsf_read_file_structure(handle);
-    if (ret != DSF_SUCCESS) {
-        dsf_chunk_file_close(handle->io);
-        handle->io = NULL;
-        return ret;
-    }
-
-    handle->mode = DSF_FILE_MODE_READ;
-
-    return DSF_SUCCESS;
+    return dsf_open_existing(handle, filename, DSF_FILE_MODE_READ);
 }
 
 int dsf_open_modify(dsf_t *handle, const char *filename) {
+    return dsf_open_existing(handle, filename, DSF_FILE_MODE_MODIFY);
+}
+
+/* Writes everything but the audio, and ends at the position for further audio I/O */
+static int dsf_write_metadata_and_headers(dsf_t *handle) {
+    uint64_t position;
     int ret;
 
-    if (!handle || !filename) {
-        return DSF_ERROR_INVALID_PARAMETER;
-    }
-
-    if (handle->mode != DSF_FILE_MODE_CLOSED) {
-        return DSF_ERROR_ALREADY_OPEN;
-    }
-
-    /* Open chunk file for modification */
-    ret = dsf_chunk_file_open_modify(&handle->io, filename);
+    ret = dsf_io_set_position(handle->io, dsf_audio_end(handle));
     if (ret != DSF_SUCCESS) {
         return ret;
     }
 
-    /* Read and parse file structure */
-    ret = dsf_read_file_structure(handle);
+    handle->info.metadata_offset = 0;
+    if (handle->metadata_size > 0) {
+        ret = dsf_chunk_write_metadata(handle->io,
+                                        handle->metadata_buffer,
+                                        handle->metadata_size,
+                                        &handle->info.metadata_offset);
+        if (ret != DSF_SUCCESS) {
+            return ret;
+        }
+    }
+    handle->info.file_size = dsf_audio_end(handle) + handle->metadata_size;
+
+    ret = dsf_io_truncate(handle->io);
     if (ret != DSF_SUCCESS) {
-        dsf_chunk_file_close(handle->io);
-        handle->io = NULL;
         return ret;
     }
 
-    handle->mode = DSF_FILE_MODE_MODIFY;
+    ret = dsf_write_file_structure(handle);
+    if (ret != DSF_SUCCESS) {
+        return ret;
+    }
 
-    return DSF_SUCCESS;
+    ret = dsf_io_flush(handle->io);
+    if (ret != DSF_SUCCESS) {
+        return ret;
+    }
+
+    /* Audio can still be appended, or read on in modify mode */
+    position = handle->mode == DSF_FILE_MODE_WRITE
+                   ? dsf_audio_end(handle)
+                   : handle->info.audio_data_offset + handle->read_offset;
+    return dsf_io_set_position(handle->io, position);
 }
 
 int dsf_finalize(dsf_t *handle) {
-    uint64_t current_pos;
-    uint64_t metadata_offset;
-    uint64_t file_size;
     int ret;
 
     if (!handle) {
@@ -382,102 +339,27 @@ int dsf_finalize(dsf_t *handle) {
         return DSF_ERROR_INVALID_MODE;
     }
 
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
-    }
-
-    /* Flush any remaining buffered audio data with zero padding */
-    if (handle->mode == DSF_FILE_MODE_WRITE && handle->bytes_buffered > 0) {
+    if (handle->mode == DSF_FILE_MODE_WRITE) {
         ret = dsf_flush_audio_data(handle);
         if (ret != DSF_SUCCESS) {
             return ret;
         }
     }
 
-    /* Get current position (end of audio data) */
-    ret = dsf_chunk_file_get_position(handle->io, &current_pos);
+    ret = dsf_write_metadata_and_headers(handle);
     if (ret != DSF_SUCCESS) {
-        return ret;
+        handle->io_error = ret;
     }
 
-    /* Update data chunk size */
-    {
-        uint64_t audio_data_offset = DSF_DSD_CHUNK_SIZE + DSF_FMT_CHUNK_SIZE + DSF_DATA_CHUNK_HEADER_SIZE;
-        uint64_t data_size = current_pos - audio_data_offset;
-
-        ret = dsf_chunk_update_data_size(handle->io, data_size);
-        if (ret != DSF_SUCCESS) {
-            return ret;
-        }
-        handle->info.audio_data_size = data_size;
-    }
-
-    /* Update sample count in fmt chunk */
-    ret = dsf_chunk_update_sample_count(handle->io, handle->info.sample_count);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    metadata_offset = 0;
-
-    /* Write metadata if present */
-    if (handle->metadata_buffer && handle->metadata_size > 0) {
-        ret = dsf_chunk_write_metadata(handle->io,
-                                        handle->metadata_buffer,
-                                        handle->metadata_size,
-                                        &metadata_offset);
-        if (ret != DSF_SUCCESS) {
-            return ret;
-        }
-    }
-
-    /* Get final file size */
-    ret = dsf_chunk_file_get_position(handle->io, &file_size);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Update file size in DSD chunk */
-    ret = dsf_chunk_update_file_size(handle->io, file_size);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
-
-    /* Update metadata pointer if metadata was written */
-    if (metadata_offset > 0) {
-        ret = dsf_chunk_update_metadata_offset(handle->io, metadata_offset);
-        if (ret != DSF_SUCCESS) {
-            return ret;
-        }
-    }
-
-    handle->info.file_size = file_size;
-    handle->info.metadata_offset = metadata_offset;
-
-    return DSF_SUCCESS;
+    return ret;
 }
 
 int dsf_close(dsf_t *handle) {
-    int ret;
-
     if (!handle) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    if (handle->mode == DSF_FILE_MODE_CLOSED) {
-        return DSF_SUCCESS; /* Already closed */
-    }
-
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
-    }
-
-    ret = dsf_chunk_file_close(handle->io);
-    handle->io = NULL;
-
-    dsf_reset_file_state(handle);
-
-    return ret;
+    return dsf_release(handle);
 }
 
 int dsf_remove_file(dsf_t *handle) {
@@ -489,23 +371,15 @@ int dsf_remove_file(dsf_t *handle) {
     }
 
     /* Get filename before closing */
-    ret = dsf_chunk_file_get_filename(handle->io, filename, sizeof(filename));
+    ret = dsf_io_get_filename(handle->io, filename, sizeof(filename));
     if (ret != DSF_SUCCESS) {
         return ret;
     }
 
-    /* Close file */
-    ret = dsf_close(handle);
-    if (ret != DSF_SUCCESS) {
-        return ret;
-    }
+    /* Data that could not be written does not matter for a file that goes away */
+    dsf_release(handle);
 
-    /* Delete file */
-    if (remove(filename) != 0) {
-        return DSF_ERROR_GENERIC;
-    }
-
-    return DSF_SUCCESS;
+    return sa_unlink(filename) == 0 ? DSF_SUCCESS : DSF_ERROR_GENERIC;
 }
 
 /* =============================================================================
@@ -545,7 +419,7 @@ int dsf_get_filename(dsf_t *handle, char *filename, size_t buffer_size) {
         return DSF_ERROR_NOT_OPEN;
     }
 
-    return dsf_chunk_file_get_filename(handle->io, filename, buffer_size);
+    return dsf_io_get_filename(handle->io, filename, buffer_size);
 }
 
 int dsf_get_channel_count(dsf_t *handle, uint32_t *channel_count) {
@@ -664,68 +538,53 @@ int dsf_get_duration(dsf_t *handle, double *duration) {
  * Audio Data I/O
  * ===========================================================================*/
 
-/**
- * @brief Convert one DSF block group to byte-interleaved format
- *
- * Converts DSF block-interleaved data to DSDIFF byte-interleaved format.
- * Also performs bit reversal (DSF=LSB-first to DSDIFF=MSB-first).
- *
- * @param dsf_data Source DSF data (one block group: 4096 * channel_count bytes)
- * @param dsdiff_data Destination buffer for byte-interleaved output
- * @param channel_count Number of channels
- */
-static void dsf_convert_block_to_byte_interleaved(const uint8_t *dsf_data,
-                                                   uint8_t *dsdiff_data,
-                                                   uint32_t channel_count) {
-    /* Convert from DSF block-interleaved to DSDIFF byte-interleaved format
-     * DSF:    [L0..L4095][R0..R4095]
-     * DSDIFF: [L0][R0][L1][R1][L2][R2]...
-     *
-     * Also bit-reverse each byte (DSF=LSB-first, DSDIFF=MSB-first)
-     */
-    for (size_t byte_in_block = 0; byte_in_block < DSF_BLOCK_SIZE_PER_CHANNEL; byte_in_block++) {
-        for (uint32_t ch = 0; ch < channel_count; ch++) {
-            /* Source: block-interleaved position */
-            size_t src_offset = ch * DSF_BLOCK_SIZE_PER_CHANNEL + byte_in_block;
-            /* Destination: byte-interleaved position */
-            size_t dst_offset = byte_in_block * channel_count + ch;
-
-            dsdiff_data[dst_offset] = ff_reverse[dsf_data[src_offset]];
-        }
+static int dsf_check_readable(const dsf_t *handle) {
+    if (!handle) {
+        return DSF_ERROR_INVALID_PARAMETER;
     }
+
+    if (handle->mode != DSF_FILE_MODE_READ && handle->mode != DSF_FILE_MODE_MODIFY) {
+        return DSF_ERROR_INVALID_MODE;
+    }
+
+    return DSF_SUCCESS;
 }
 
-/**
- * @brief Read and buffer one block group from file
- *
- * Reads one DSF block group (4096 * channel_count bytes), converts it to
- * byte-interleaved format, and stores it in the read buffer.
- *
- * @param handle File handle
- * @return DSF_SUCCESS, DSF_ERROR_END_OF_DATA, or error code
- */
-static int dsf_read_and_buffer_block_group(dsf_t *handle) {
-    size_t block_group_size = DSF_BLOCK_SIZE_PER_CHANNEL * handle->info.channel_count;
-    size_t file_bytes_read;
+/* Reads the next block group and converts it to byte-interleaved, MSB-first output */
+static int dsf_read_block_group(dsf_t *handle) {
+    const uint32_t channel_count = handle->info.channel_count;
+    size_t file_bytes = dsf_block_group_size(handle);
+    size_t valid = file_bytes;
     int ret;
 
-    ret = dsf_chunk_read_audio_data(handle->io, handle->scratch_buffer,
-                                     block_group_size, &file_bytes_read);
-    if (ret != DSF_SUCCESS) {
-        return ret;
+    if (handle->io_error != DSF_SUCCESS) {
+        return handle->io_error;
     }
 
-    if (file_bytes_read == 0) {
+    if (handle->read_offset >= handle->read_size) {
         return DSF_ERROR_END_OF_DATA;
     }
 
-    /* Convert to byte-interleaved and store in read buffer */
-    dsf_convert_block_to_byte_interleaved(handle->scratch_buffer,
-                                           handle->read_buffer,
-                                           handle->info.channel_count);
+    if (valid > handle->read_size - handle->read_offset) {
+        valid = (size_t)(handle->read_size - handle->read_offset);
+        file_bytes = (size_t)(handle->info.audio_data_size - handle->read_offset);
+    }
+
+    ret = dsf_io_read_bytes(handle->io, handle->block_group[0], file_bytes);
+    if (ret != DSF_SUCCESS) {
+        handle->io_error = ret;
+        return ret;
+    }
+
+    for (size_t i = 0; i < valid / channel_count; i++) {
+        for (uint32_t ch = 0; ch < channel_count; ch++) {
+            handle->read_buffer[i * channel_count + ch] = ff_reverse[handle->block_group[ch][i]];
+        }
+    }
 
     handle->read_buffer_pos = 0;
-    handle->read_buffer_valid = file_bytes_read;  /* Same size, just reordered */
+    handle->read_buffer_valid = valid;
+    handle->read_offset += valid;
 
     return DSF_SUCCESS;
 }
@@ -735,187 +594,128 @@ int dsf_read_audio_data(dsf_t *handle,
                         size_t num_bytes,
                         size_t *bytes_read) {
     size_t total_read = 0;
-    size_t output_pos = 0;
     int ret;
 
-    if (!handle || !buffer || !bytes_read) {
+    if (!buffer || !bytes_read) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
     *bytes_read = 0;
 
-    if (handle->mode != DSF_FILE_MODE_READ && handle->mode != DSF_FILE_MODE_MODIFY) {
-        return DSF_ERROR_INVALID_MODE;
+    ret = dsf_check_readable(handle);
+    if (ret != DSF_SUCCESS) {
+        return ret;
     }
 
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
-    }
-
-    /* Read data using buffered approach:
-     * 1. First serve any data remaining in the read buffer
-     * 2. Read and convert new block groups as needed
-     */
     while (total_read < num_bytes) {
-        /* If read buffer has data, copy from it */
-        if (handle->read_buffer_pos < handle->read_buffer_valid) {
-            size_t available = handle->read_buffer_valid - handle->read_buffer_pos;
-            size_t needed = num_bytes - total_read;
-            size_t to_copy = (available < needed) ? available : needed;
+        size_t available = handle->read_buffer_valid - handle->read_buffer_pos;
+        size_t to_copy = num_bytes - total_read;
 
-            memcpy(&buffer[output_pos], &handle->read_buffer[handle->read_buffer_pos], to_copy);
-            handle->read_buffer_pos += to_copy;
-            output_pos += to_copy;
-            total_read += to_copy;
-        } else {
-            /* Buffer exhausted, read next block group */
-            ret = dsf_read_and_buffer_block_group(handle);
-            if (ret == DSF_ERROR_END_OF_DATA) {
-                /* End of file - return what we have */
+        if (available == 0) {
+            ret = dsf_read_block_group(handle);
+            if (ret == DSF_ERROR_END_OF_DATA && total_read > 0) {
                 break;
             }
             if (ret != DSF_SUCCESS) {
                 *bytes_read = total_read;
                 return ret;
             }
+            continue;
         }
+
+        if (to_copy > available) {
+            to_copy = available;
+        }
+        memcpy(&buffer[total_read], &handle->read_buffer[handle->read_buffer_pos], to_copy);
+        handle->read_buffer_pos += to_copy;
+        total_read += to_copy;
     }
 
     *bytes_read = total_read;
     return DSF_SUCCESS;
 }
 
-/**
- * @brief Write one complete block group to file
- *
- * Assembles channel buffers into DSF block-interleaved format and writes.
- * Each block group is [Ch0 block][Ch1 block]...[ChN block], each 4096 bytes.
- *
- * @param handle File handle
- * @param bytes_to_write Bytes per channel to write (up to 4096)
- * @param pad_to_block If true, zero-pad to 4096 bytes per channel
- * @return DSF_SUCCESS or error code
- */
-static int dsf_write_block_group(dsf_t *handle, size_t bytes_to_write, int pad_to_block) {
-    uint32_t ch;
-    size_t written;
-    size_t block_bytes = pad_to_block ? DSF_BLOCK_SIZE_PER_CHANNEL : bytes_to_write;
-    size_t total_bytes = block_bytes * handle->info.channel_count;
-    int ret;
+static int dsf_write_block_group(dsf_t *handle) {
+    const size_t size = dsf_block_group_size(handle);
 
-    /* Assemble block group: [Ch0][Ch1]...[ChN], each block_bytes */
-    for (ch = 0; ch < handle->info.channel_count; ch++) {
-        size_t offset = ch * block_bytes;
-        memcpy(&handle->scratch_buffer[offset], handle->channel_buffers[ch], bytes_to_write);
-        if (pad_to_block && bytes_to_write < DSF_BLOCK_SIZE_PER_CHANNEL) {
-            /* Zero-pad the remainder of this channel's block */
-            memset(&handle->scratch_buffer[offset + bytes_to_write], 0,
-                   DSF_BLOCK_SIZE_PER_CHANNEL - bytes_to_write);
-        }
+    handle->io_error = dsf_io_write_bytes(handle->io, handle->block_group[0], size);
+    if (handle->io_error == DSF_SUCCESS) {
+        handle->info.audio_data_size += size;
+        handle->bytes_buffered = 0;
     }
 
-    ret = dsf_chunk_write_audio_data(handle->io, handle->scratch_buffer,
-                                      total_bytes, &written);
-    if (ret == DSF_SUCCESS) {
-        handle->bytes_written += written;
-    }
-
-    return ret;
+    return handle->io_error;
 }
 
 int dsf_write_audio_data(dsf_t *handle,
                          const uint8_t *buffer,
                          size_t num_bytes,
                          size_t *bytes_written) {
-    uint32_t ch;
-    size_t input_pos = 0;
-    size_t bytes_per_channel;
-    size_t total_written = 0;
+    size_t remaining;
+    uint32_t channel_count;
     int ret;
 
     if (!handle || !buffer || !bytes_written) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
+    *bytes_written = 0;
+
     if (handle->mode != DSF_FILE_MODE_WRITE) {
         return DSF_ERROR_INVALID_MODE;
     }
 
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
+    if (handle->io_error != DSF_SUCCESS) {
+        return handle->io_error;
     }
 
-    if (num_bytes % handle->info.channel_count != 0) {
+    /* Zeros are only allowed at the very end of the audio */
+    if (handle->padded) {
+        return DSF_ERROR_OPERATION_NOT_ALLOWED;
+    }
+
+    channel_count = handle->info.channel_count;
+    if (num_bytes % channel_count != 0) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    bytes_per_channel = num_bytes / handle->info.channel_count;
-
-    /* Process input data: de-interleave into channel buffers, bit-reverse,
-     * and write complete blocks as they fill up.
-     *
-     * Input format (DSDIFF byte-interleaved): [L0][R0][L1][R1][L2][R2]...
-     * We accumulate into per-channel buffers with bit reversal.
-     * When buffers reach 4096 bytes, write a complete block group.
-     */
-    for (size_t i = 0; i < bytes_per_channel; i++) {
-        /* De-interleave and bit-reverse each sample into channel buffers */
-        for (ch = 0; ch < handle->info.channel_count; ch++) {
-            handle->channel_buffers[ch][handle->bytes_buffered] =
-                ff_reverse[buffer[input_pos++]];
+    remaining = num_bytes / channel_count;
+    while (remaining > 0) {
+        size_t count = DSF_BLOCK_SIZE_PER_CHANNEL - handle->bytes_buffered;
+        if (count > remaining) {
+            count = remaining;
         }
-        handle->bytes_buffered++;
 
-        /* When we have a complete block (4096 bytes per channel), write it */
+        /* De-interleave and convert to LSB-first */
+        for (uint32_t ch = 0; ch < channel_count; ch++) {
+            uint8_t *block = &handle->block_group[ch][handle->bytes_buffered];
+            for (size_t i = 0; i < count; i++) {
+                block[i] = ff_reverse[buffer[i * channel_count + ch]];
+            }
+        }
+        buffer += count * channel_count;
+        remaining -= count;
+        handle->bytes_buffered += count;
+
         if (handle->bytes_buffered == DSF_BLOCK_SIZE_PER_CHANNEL) {
-            ret = dsf_write_block_group(handle, DSF_BLOCK_SIZE_PER_CHANNEL, 0);
+            ret = dsf_write_block_group(handle);
             if (ret != DSF_SUCCESS) {
-                *bytes_written = total_written;
                 return ret;
             }
-            total_written += DSF_BLOCK_SIZE_PER_CHANNEL * handle->info.channel_count;
-            handle->bytes_buffered = 0;
+            *bytes_written += dsf_block_group_size(handle);
         }
     }
 
-    /* Update sample count from actual input data */
-    if (handle->info.bits_per_sample == 1) {
-        /* For DSD, 8 samples per byte per channel */
-        handle->samples_written += bytes_per_channel * 8;
-    } else {
-        /* For 8-bit, 1 sample per byte per channel */
-        handle->samples_written += bytes_per_channel;
-    }
-
-    handle->info.sample_count = handle->samples_written;
-    handle->info.audio_data_size = handle->bytes_written;
-
-    /* Recalculate derived properties */
+    handle->info.sample_count += (uint64_t)(num_bytes / channel_count) *
+                                 (handle->info.bits_per_sample == DSF_BITS_PER_SAMPLE_1 ? 8 : 1);
     handle->info.duration_seconds = dsf_calculate_duration(
         handle->info.sample_count,
         handle->info.sampling_frequency);
 
-    handle->info.bit_rate = dsf_calculate_bit_rate(
-        handle->info.channel_count,
-        handle->info.sampling_frequency,
-        handle->info.bits_per_sample);
-
-    *bytes_written = total_written;
     return DSF_SUCCESS;
 }
 
-/**
- * @brief Flush any buffered audio data with zero padding
- *
- * Call this before dsf_finalize() to write any remaining partial block
- * with zero padding as required by DSF specification.
- *
- * @param handle File handle
- * @return DSF_SUCCESS or error code
- */
 int dsf_flush_audio_data(dsf_t *handle) {
-    int ret;
-
     if (!handle) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
@@ -924,128 +724,102 @@ int dsf_flush_audio_data(dsf_t *handle) {
         return DSF_ERROR_INVALID_MODE;
     }
 
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
+    if (handle->io_error != DSF_SUCCESS || handle->bytes_buffered == 0) {
+        return handle->io_error;
     }
 
-    /* Write any remaining buffered data with zero padding */
-    if (handle->bytes_buffered > 0) {
-        ret = dsf_write_block_group(handle, handle->bytes_buffered, 1);
-        if (ret != DSF_SUCCESS) {
-            return ret;
-        }
-        handle->info.audio_data_size = handle->bytes_written;
-        handle->bytes_buffered = 0;
+    for (uint32_t ch = 0; ch < handle->info.channel_count; ch++) {
+        memset(&handle->block_group[ch][handle->bytes_buffered], 0,
+               DSF_BLOCK_SIZE_PER_CHANNEL - handle->bytes_buffered);
     }
+    handle->padded = 1;
 
-    return DSF_SUCCESS;
+    return dsf_write_block_group(handle);
 }
 
-int dsf_seek_to_audio_start(dsf_t *handle) {
-    uint64_t new_pos;
+/* Moves to an offset in the byte-interleaved output */
+static int dsf_seek_output(dsf_t *handle, uint64_t offset) {
+    /* A block group takes the same range in the file as in the output */
+    const size_t in_group = (size_t)(offset % dsf_block_group_size(handle));
     int ret;
 
-    if (!handle) {
-        return DSF_ERROR_INVALID_PARAMETER;
+    handle->read_offset = offset - in_group;
+    handle->read_buffer_pos = 0;
+    handle->read_buffer_valid = 0;
+    handle->io_error = dsf_io_set_position(handle->io,
+                                           handle->info.audio_data_offset + handle->read_offset);
+    if (handle->io_error != DSF_SUCCESS || in_group == 0) {
+        return handle->io_error;
     }
 
-    if (handle->mode != DSF_FILE_MODE_READ && handle->mode != DSF_FILE_MODE_MODIFY) {
-        return DSF_ERROR_INVALID_MODE;
-    }
-
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
-    }
-
-    ret = dsf_chunk_file_seek(handle->io,
-                               handle->info.audio_data_offset,
-                               DSF_SEEK_SET,
-                               &new_pos);
-
-    /* Invalidate read buffer after seek */
+    ret = dsf_read_block_group(handle);
     if (ret == DSF_SUCCESS) {
-        handle->read_buffer_pos = 0;
-        handle->read_buffer_valid = 0;
+        handle->read_buffer_pos = in_group;
     }
 
     return ret;
 }
 
+int dsf_seek_to_audio_start(dsf_t *handle) {
+    return dsf_seek_audio_data(handle, 0, DSF_SEEK_SET);
+}
+
 int dsf_seek_audio_data(dsf_t *handle,
                         int64_t byte_offset,
                         dsf_seek_dir_t origin) {
-    uint64_t new_pos;
-    int64_t actual_offset;
+    uint64_t base;
+    uint64_t distance;
     int ret;
 
-    if (!handle) {
-        return DSF_ERROR_INVALID_PARAMETER;
+    ret = dsf_check_readable(handle);
+    if (ret != DSF_SUCCESS) {
+        return ret;
     }
 
-    if (handle->mode != DSF_FILE_MODE_READ && handle->mode != DSF_FILE_MODE_MODIFY) {
-        return DSF_ERROR_INVALID_MODE;
-    }
-
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
-    }
-
-    /* Calculate actual file offset based on origin */
     switch (origin) {
         case DSF_SEEK_SET:
-            actual_offset = handle->info.audio_data_offset + byte_offset;
-            ret = dsf_chunk_file_seek(handle->io, actual_offset, DSF_SEEK_SET, &new_pos);
+            base = 0;
             break;
 
         case DSF_SEEK_CUR:
-            ret = dsf_chunk_file_seek(handle->io, byte_offset, DSF_SEEK_CUR, &new_pos);
+            ret = dsf_get_audio_position(handle, &base);
+            if (ret != DSF_SUCCESS) {
+                return ret;
+            }
             break;
 
         case DSF_SEEK_END:
-            actual_offset = handle->info.audio_data_offset + handle->info.audio_data_size + byte_offset;
-            ret = dsf_chunk_file_seek(handle->io, actual_offset, DSF_SEEK_SET, &new_pos);
+            base = handle->read_size;
             break;
 
         default:
             return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    /* Invalidate read buffer after seek */
-    if (ret == DSF_SUCCESS) {
-        handle->read_buffer_pos = 0;
-        handle->read_buffer_valid = 0;
+    if (byte_offset >= 0) {
+        distance = (uint64_t)byte_offset;
+        base = distance > handle->read_size - base ? handle->read_size : base + distance;
+    } else {
+        distance = 0 - (uint64_t)byte_offset;
+        base = distance > base ? 0 : base - distance;
     }
 
-    return ret;
+    return dsf_seek_output(handle, base);
 }
 
 int dsf_get_audio_position(dsf_t *handle, uint64_t *position) {
-    uint64_t file_pos;
     int ret;
 
-    if (!handle || !position) {
+    if (!position) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    if (handle->mode != DSF_FILE_MODE_READ && handle->mode != DSF_FILE_MODE_MODIFY) {
-        return DSF_ERROR_INVALID_MODE;
-    }
-
-    if (!handle->io) {
-        return DSF_ERROR_NOT_OPEN;
-    }
-
-    ret = dsf_chunk_file_get_position(handle->io, &file_pos);
+    ret = dsf_check_readable(handle);
     if (ret != DSF_SUCCESS) {
         return ret;
     }
 
-    /* Convert file position to audio data position */
-    if (file_pos < handle->info.audio_data_offset) {
-        *position = 0;
-    } else {
-        *position = file_pos - handle->info.audio_data_offset;
-    }
+    *position = handle->read_offset - (handle->read_buffer_valid - handle->read_buffer_pos);
 
     return DSF_SUCCESS;
 }
@@ -1147,14 +921,9 @@ int dsf_write_metadata(dsf_t *handle, const uint8_t *buffer, uint64_t size) {
 
     memcpy(new_buffer, buffer, size_to_alloc);
 
-    /* Free old buffer if exists */
-    if (handle->metadata_buffer) {
-        sa_free(handle->metadata_buffer);
-    }
-
+    sa_free(handle->metadata_buffer);
     handle->metadata_buffer = new_buffer;
     handle->metadata_size = size;
-    handle->metadata_modified = 1;
 
     return DSF_SUCCESS;
 }
@@ -1164,15 +933,32 @@ int dsf_write_metadata(dsf_t *handle, const uint8_t *buffer, uint64_t size) {
  * ===========================================================================*/
 
 int dsf_validate(dsf_t *handle) {
+    uint64_t position;
+    int result;
+    int ret;
+
     if (!handle) {
         return DSF_ERROR_INVALID_PARAMETER;
     }
 
-    if (handle->mode == DSF_FILE_MODE_CLOSED || !handle->io) {
+    if (handle->mode == DSF_FILE_MODE_CLOSED) {
         return DSF_ERROR_NOT_OPEN;
     }
 
-    return dsf_chunk_validate_file(handle->io);
+    ret = dsf_check_readable(handle);
+    if (ret != DSF_SUCCESS) {
+        return ret;
+    }
+
+    ret = dsf_io_get_position(handle->io, &position);
+    if (ret != DSF_SUCCESS) {
+        return ret;
+    }
+
+    result = dsf_chunk_validate_file(handle->io);
+    ret = dsf_io_set_position(handle->io, position);
+
+    return result != DSF_SUCCESS ? result : ret;
 }
 
 const char* dsf_error_string(int error_code) {
@@ -1259,4 +1045,73 @@ const char* dsf_error_string(int error_code) {
         default:
             return "Unknown error";
     }
+}
+
+/* =============================================================================
+ * Format Conversion Functions
+ * ===========================================================================*/
+
+int dsf_convert_dsd_to_block_interleaved(const uint8_t *dsdiff_data,
+                                         uint8_t *dsf_data,
+                                         size_t dsdiff_size,
+                                         uint32_t channel_count,
+                                         size_t *dsf_size) {
+    size_t bytes_per_channel, blocks, block, ch, i;
+
+    if (!dsdiff_data || !dsf_data || !dsf_size || channel_count == 0 ||
+        dsdiff_size % channel_count != 0) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+    bytes_per_channel = dsdiff_size / channel_count;
+    blocks = bytes_per_channel / DSF_BLOCK_SIZE_PER_CHANNEL +
+             (bytes_per_channel % DSF_BLOCK_SIZE_PER_CHANNEL != 0);
+    if (blocks > SIZE_MAX / DSF_BLOCK_SIZE_PER_CHANNEL / channel_count) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+
+    for (block = 0; block < blocks; block++) {
+        const size_t first = block * DSF_BLOCK_SIZE_PER_CHANNEL;
+        const size_t left = bytes_per_channel - first;
+        const size_t count = left < DSF_BLOCK_SIZE_PER_CHANNEL ? left : DSF_BLOCK_SIZE_PER_CHANNEL;
+
+        for (ch = 0; ch < channel_count; ch++) {
+            const uint8_t *in = dsdiff_data + first * channel_count + ch;
+            uint8_t *out = dsf_data + first * channel_count + ch * DSF_BLOCK_SIZE_PER_CHANNEL;
+
+            for (i = 0; i < count; i++) {
+                out[i] = ff_reverse[in[i * channel_count]];
+            }
+            memset(out + count, 0, DSF_BLOCK_SIZE_PER_CHANNEL - count);
+        }
+    }
+    *dsf_size = blocks * DSF_BLOCK_SIZE_PER_CHANNEL * channel_count;
+    return DSF_SUCCESS;
+}
+
+int dsf_convert_dsd_to_byte_interleaved(const uint8_t *dsf_data,
+                                        uint8_t *dsdiff_data,
+                                        size_t dsf_size,
+                                        uint32_t channel_count,
+                                        size_t *dsdiff_size) {
+    size_t group_size, group, ch, i;
+
+    if (!dsf_data || !dsdiff_data || !dsdiff_size || channel_count == 0 ||
+        dsf_size % DSF_BLOCK_SIZE_PER_CHANNEL != 0 ||
+        dsf_size / DSF_BLOCK_SIZE_PER_CHANNEL % channel_count != 0) {
+        return DSF_ERROR_INVALID_PARAMETER;
+    }
+    group_size = (size_t)channel_count * DSF_BLOCK_SIZE_PER_CHANNEL;
+
+    for (group = 0; group < dsf_size; group += group_size) {
+        for (ch = 0; ch < channel_count; ch++) {
+            const uint8_t *in = dsf_data + group + ch * DSF_BLOCK_SIZE_PER_CHANNEL;
+            uint8_t *out = dsdiff_data + group + ch;
+
+            for (i = 0; i < DSF_BLOCK_SIZE_PER_CHANNEL; i++) {
+                out[i * channel_count] = ff_reverse[in[i]];
+            }
+        }
+    }
+    *dsdiff_size = dsf_size;
+    return DSF_SUCCESS;
 }
