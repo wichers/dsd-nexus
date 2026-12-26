@@ -41,6 +41,9 @@
 #include <unistd.h>
 #include <getopt.h>
 #endif
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 /* =============================================================================
  * Configuration
@@ -317,6 +320,12 @@ static int parse_options(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+#ifdef __GLIBC__
+    /* Give the audio buffers of closed files back to the system. If the threshold is not
+     * set, glibc raises it when the first one is freed and keeps the later ones. */
+    mallopt(M_MMAP_THRESHOLD, 32 * 1024);
+#endif
+
     int ret = 1;
 
 #ifdef _WIN32
