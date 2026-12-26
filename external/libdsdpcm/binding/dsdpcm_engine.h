@@ -73,10 +73,35 @@ public:
 	double get_delay();
 	int init(size_t p_channels, size_t p_framerate, size_t p_dsd_samplerate, size_t p_pcm_samplerate, conv_type_e p_conv_type, bool p_conv_fp64, double* p_fir_data = nullptr, size_t p_fir_size = 0, size_t p_fir_decimation = 0);
 	void free();
-	size_t convert(const uint8_t* p_dsd_data, const size_t p_dsd_size, audio_sample* p_pcm_data);
+	template<typename sample_t>
+	size_t convert(const uint8_t* p_dsd_data, const size_t p_dsd_size, sample_t* p_pcm_data, const parallel_for_t& p_for_each_channel) {
+		return conv_fp64 ? convert(convSlots_fp64, p_dsd_data, p_dsd_size, p_pcm_data, p_for_each_channel) : convert(convSlots_fp32, p_dsd_data, p_dsd_size, p_pcm_data, p_for_each_channel);
+	}
 private:
 	void reinit();
 	template<typename real_t> bool init_slots(std::vector<dsdpcm_slot_t<real_t>>& slots, dsdpcm_filter_setup_t<real_t>& fltSetup);
 	template<typename real_t> void free_slots(std::vector<dsdpcm_slot_t<real_t>>& slots);
-	template<typename real_t> size_t convert(std::vector<dsdpcm_slot_t<real_t>>& slots, const uint8_t* inp_data, const size_t inp_size, audio_sample* out_data);
+	template<typename real_t, typename sample_t>
+	size_t convert(std::vector<dsdpcm_slot_t<real_t>>& slots, const uint8_t* inp_data, const size_t inp_size, sample_t* out_data, const parallel_for_t& for_each_channel) {
+		const auto dsd_samples = dsd_samplerate / 8 / framerate;
+		const auto pcm_samples = pcm_samplerate / framerate;
+		const auto frames = inp_size / channels / dsd_samples;
+		for_each_channel(channels, [&](size_t ch) {
+			auto& slot = slots[ch];
+			slot.inp_data.resize(frames * dsd_samples);
+			slot.out_data.resize(frames * pcm_samples);
+			for (size_t sample = 0; sample < slot.inp_data.size(); sample++) {
+				slot.inp_data[sample] = inp_data[sample * channels + ch];
+			}
+			for (size_t frame = 0; frame < frames; frame++) {
+				slot.codec->convert(slot.inp_data.data() + frame * dsd_samples, dsd_samples, slot.out_data.data() + frame * pcm_samples);
+			}
+		});
+		for (size_t ch = 0; ch < channels; ch++) {
+			for (size_t sample = 0; sample < slots[ch].out_data.size(); sample++) {
+				out_data[sample * channels + ch] = sample_t(slots[ch].out_data[sample]);
+			}
+		}
+		return frames * pcm_samples * channels;
+	}
 };

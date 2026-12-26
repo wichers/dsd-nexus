@@ -20,14 +20,8 @@
 #include "dsdpcm_converter_multistage.h"
 #include "dsdpcm_converter_direct.h"
 #include "dsdpcm_converter_user.h"
-#include "dsdpcm_engine_tbb.h"
+#include "dsdpcm_engine.h"
 #include <algorithm>
-#include <execution>
-#include <math.h>
-#include <stdio.h>
-
-#include <oneapi/tbb.h>
-
 dsdpcm_engine_t::dsdpcm_engine_t() {
 	channels = 0;
 	framerate = 0;
@@ -89,18 +83,10 @@ void dsdpcm_engine_t::free() {
 	conv_fp64 ? free_slots(convSlots_fp64) : free_slots(convSlots_fp32);
 }
 
-size_t dsdpcm_engine_t::convert(const uint8_t* p_dsd_data, const size_t p_dsd_size, audio_sample* p_pcm_data) {
-	return conv_fp64 ? convert(convSlots_fp64, p_dsd_data, p_dsd_size, p_pcm_data) : convert(convSlots_fp32, p_dsd_data, p_dsd_size, p_pcm_data);
-}
-
 template<typename real_t>
 bool dsdpcm_engine_t::init_slots(std::vector<dsdpcm_slot_t<real_t>>& slots, dsdpcm_filter_setup_t<real_t>& fltSetup) {
 	slots.resize(channels);
-	auto dsd_samples = dsd_samplerate / 8 / framerate;
-	auto pcm_samples = pcm_samplerate / framerate;
 	for (auto&& slot : slots) {
-		slot.inp_data.resize(dsd_samples);
-		slot.out_data.resize(pcm_samples);
 		switch (conv_type) {
 		case conv_type_e::MULTISTAGE:
 			slot.codec = new dsdpcm_converter_multistage_t<real_t>(fltSetup, framerate, dsd_samplerate, pcm_samplerate);
@@ -130,36 +116,4 @@ void dsdpcm_engine_t::free_slots(std::vector<dsdpcm_slot_t<real_t>>& slots) {
 		slot.out_data.clear();
 	}
 	slots.clear();
-}
-
-template<typename real_t>
-size_t dsdpcm_engine_t::convert(std::vector<dsdpcm_slot_t<real_t>>& slots, const uint8_t* inp_data, const size_t inp_size, audio_sample* out_data) {
-	size_t pcm_samples{ 0 };
-	size_t ch;
-	
-	ch = 0;
-	for (auto&& slot : slots) {
-		for (auto sample = 0u; sample < inp_size / channels; sample++) {
-			slot.inp_data[sample] = inp_data[sample * channels + ch];
-		}
-		ch++;
-	}
-	 
-	tbb::parallel_for_each(
-		std::begin(slots),
-		std::end(slots),
-		[](dsdpcm_slot_t<real_t>& slot) {
-			slot.codec->convert(slot.inp_data.data(), slot.inp_data.size(), slot.out_data.data());
-		}
-	);
-
-	ch = 0;
-	for (auto&& slot : slots) {
-		for (auto sample = 0u; sample < slot.out_data.size(); sample++) {
-			out_data[sample * channels + ch] = slot.out_data[sample];
-		}
-		pcm_samples += slot.out_data.size();
-		ch++;
-	}
-	return pcm_samples;
 }

@@ -8,7 +8,8 @@
 
 ### Faster
 
-- DSD-to-PCM conversion uses SIMD on every x86-64 processor and on ARM. Intel IPP is no longer used.
+- DSD-to-PCM conversion uses SIMD on every x86-64 processor and on ARM. Intel IPP and TBB are no longer
+  used.
 
 ### Fixed
 

@@ -18,7 +18,7 @@
 */
 
 #include <dsdpcm_decoder.h>
-#include <dsdpcm_engine_tbb.h>
+#include <dsdpcm_engine.h>
 
 class dsdpcm_decoder_t::ctx_t : public dsdpcm_engine_t {
 };
@@ -54,9 +54,13 @@ void dsdpcm_decoder_t::free() {
 	return ctx->free();
 }
 
-size_t dsdpcm_decoder_t::convert(const unsigned char* dsd_data, const size_t dsd_size, audio_sample* pcm_data) {
+template<typename sample_t>
+size_t dsdpcm_decoder_t::convert(const unsigned char* dsd_data, const size_t dsd_size, sample_t* pcm_data, const parallel_for_t& for_each_channel) {
 	if (!ctx) {
 		return 0;
 	}
-	return ctx->convert(dsd_data, dsd_size, pcm_data);
+	return ctx->convert(dsd_data, dsd_size, pcm_data, for_each_channel);
 }
+
+template size_t dsdpcm_decoder_t::convert(const unsigned char*, const size_t, float*, const parallel_for_t&);
+template size_t dsdpcm_decoder_t::convert(const unsigned char*, const size_t, double*, const parallel_for_t&);
