@@ -97,8 +97,8 @@ add_unit_test(test_dst_decoder dst_encoder.c)
 add_unit_test(test_dsf_file)
 add_unit_test(test_dsf_errors)
 add_unit_test(test_sacd_reader iso_builder.c)
-add_unit_test(test_sacd_vfs)
-add_unit_test(test_sacd_vfs_id3)
+add_unit_test(test_sacd_vfs iso_builder.c dst_encoder.c dsf_expected.c)
+add_unit_test(test_overlay iso_builder.c)
 add_unit_test(test_sautil)
 
 # The simulated drive replaces the POSIX pass-through functions only
@@ -114,6 +114,5 @@ if(BUILD_PS3DRIVE AND NOT WIN32)
     target_link_libraries(test_network_input PRIVATE nanopb tinycsocket)
 endif()
 
-add_test_tool(verify_vfs_dsd)
 add_test_tool(test_dst_reader)
 add_test_tool(bench_overlay)

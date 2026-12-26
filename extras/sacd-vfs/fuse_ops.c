@@ -29,23 +29,9 @@
 #include <string.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <time.h>
 
 /* Global overlay context */
 static sacd_overlay_ctx_t *g_overlay_ctx = NULL;
-
-/* Periodic idle cleanup */
-static time_t g_last_cleanup = 0;
-#define CLEANUP_INTERVAL_SECONDS 60
-
-static void _maybe_cleanup_idle(void)
-{
-    time_t now = time(NULL);
-    if (g_overlay_ctx && (now - g_last_cleanup) >= CLEANUP_INTERVAL_SECONDS) {
-        g_last_cleanup = now;
-        sacd_overlay_cleanup_idle(g_overlay_ctx);
-    }
-}
 
 /* =============================================================================
  * Context Management
@@ -56,14 +42,29 @@ void sacd_fuse_set_context(sacd_overlay_ctx_t *ctx)
     g_overlay_ctx = ctx;
 }
 
-sacd_overlay_ctx_t *sacd_fuse_get_context(void)
-{
-    return g_overlay_ctx;
-}
-
 /* =============================================================================
  * FUSE Callbacks
  * ===========================================================================*/
+
+static void fill_stat(const sacd_overlay_entry_t *entry, fuse_compat_stat_t *stbuf)
+{
+    memset(stbuf, 0, sizeof(*stbuf));
+    if (entry->type == SACD_OVERLAY_ENTRY_FILE) {
+        stbuf->st_mode = S_IFREG | entry->mode;
+        stbuf->st_nlink = 1;
+        stbuf->st_size = (fuse_compat_off_t)entry->size;
+    } else {
+        stbuf->st_mode = S_IFDIR | entry->mode;
+        stbuf->st_nlink = 2;
+    }
+
+    stbuf->st_uid = fuse_compat_getuid();
+    stbuf->st_gid = fuse_compat_getgid();
+
+    FUSE_SET_STAT_ATIME(stbuf, (time_t)entry->atime);
+    FUSE_SET_STAT_MTIME(stbuf, (time_t)entry->mtime);
+    FUSE_SET_STAT_CTIME(stbuf, (time_t)entry->ctime);
+}
 
 /**
  * Get file attributes (stat).
@@ -71,39 +72,19 @@ sacd_overlay_ctx_t *sacd_fuse_get_context(void)
 static int fuse_sacd_getattr(const char *path, fuse_compat_stat_t *stbuf,
                              struct fuse_file_info *fi)
 {
-    (void)fi;  /* Not using file info for now */
-
-    _maybe_cleanup_idle();
-
     if (!g_overlay_ctx) {
         return -EIO;
     }
 
-    memset(stbuf, 0, sizeof(fuse_compat_stat_t));
-
+    /* An open file knows the size of a tag that is being changed */
     sacd_overlay_entry_t entry;
-    int result = sacd_overlay_stat(g_overlay_ctx, path, &entry);
+    int result = fi && fi->fh
+        ? sacd_overlay_fstat((sacd_overlay_file_t *)(uintptr_t)fi->fh, &entry)
+        : sacd_overlay_stat(g_overlay_ctx, path, &entry);
     if (result != SACD_OVERLAY_OK) {
         return -sacd_overlay_error_to_errno(result);
     }
-
-    /* Fill stat structure */
-    if (entry.type == SACD_OVERLAY_ENTRY_FILE) {
-        stbuf->st_mode = S_IFREG | (entry.mode ? entry.mode : 0644);
-        stbuf->st_nlink = 1;
-        stbuf->st_size = (fuse_compat_off_t)entry.size;
-    } else {
-        stbuf->st_mode = S_IFDIR | (entry.mode ? entry.mode : 0755);
-        stbuf->st_nlink = 2;
-    }
-
-    stbuf->st_uid = fuse_compat_getuid();
-    stbuf->st_gid = fuse_compat_getgid();
-
-    FUSE_SET_STAT_ATIME(stbuf, (time_t)entry.atime);
-    FUSE_SET_STAT_MTIME(stbuf, (time_t)entry.mtime);
-    FUSE_SET_STAT_CTIME(stbuf, (time_t)entry.ctime);
-
+    fill_stat(&entry, stbuf);
     return 0;
 }
 
@@ -113,33 +94,16 @@ static int fuse_sacd_getattr(const char *path, fuse_compat_stat_t *stbuf,
 typedef struct {
     void *buf;
     fuse_fill_dir_t filler;
-    int stopped;
+    enum fuse_fill_dir_flags flags;
 } fuse_readdir_ctx_t;
 
 static int fuse_readdir_callback(const sacd_overlay_entry_t *entry, void *userdata)
 {
-    fuse_readdir_ctx_t *ctx = (fuse_readdir_ctx_t *)userdata;
-
+    const fuse_readdir_ctx_t *ctx = (const fuse_readdir_ctx_t *)userdata;
     fuse_compat_stat_t st;
-    memset(&st, 0, sizeof(st));
 
-    if (entry->type == SACD_OVERLAY_ENTRY_FILE) {
-        st.st_mode = S_IFREG | (entry->mode ? entry->mode : 0644);
-        st.st_size = (fuse_compat_off_t)entry->size;
-    } else {
-        st.st_mode = S_IFDIR | (entry->mode ? entry->mode : 0755);
-    }
-
-    /* fuse_fill_dir_t signature:
-     * int (*)(void *buf, const char *name, const struct stat *stbuf,
-     *         off_t off, enum fuse_fill_dir_flags flags)
-     */
-    if (ctx->filler(ctx->buf, entry->name, (const struct stat *)&st, 0, 0) != 0) {
-        ctx->stopped = 1;
-        return -1;  /* Buffer full */
-    }
-
-    return 0;
+    fill_stat(entry, &st);
+    return ctx->filler(ctx->buf, entry->name, (const struct stat *)&st, 0, ctx->flags);
 }
 
 /**
@@ -151,7 +115,6 @@ static int fuse_sacd_readdir(const char *path, void *buf, fuse_fill_dir_t filler
 {
     (void)offset;
     (void)fi;
-    (void)flags;
 
     if (!g_overlay_ctx) {
         return -EIO;
@@ -166,7 +129,9 @@ static int fuse_sacd_readdir(const char *path, void *buf, fuse_fill_dir_t filler
     filler(buf, "..", (const struct stat *)&st, 0, 0);
 
     /* List directory contents */
-    fuse_readdir_ctx_t ctx = { buf, filler, 0 };
+    fuse_readdir_ctx_t ctx = {
+        buf, filler, (flags & FUSE_READDIR_PLUS) ? FUSE_FILL_DIR_PLUS : (enum fuse_fill_dir_flags)0
+    };
     int result = sacd_overlay_readdir(g_overlay_ctx, path,
                                        fuse_readdir_callback, &ctx);
 
@@ -197,6 +162,17 @@ static int fuse_sacd_open(const char *path, struct fuse_file_info *fi)
     if (result != SACD_OVERLAY_OK) {
         return -sacd_overlay_error_to_errno(result);
     }
+
+#ifdef O_TRUNC
+    /* The kernel leaves this to the file system */
+    if (fi->flags & O_TRUNC) {
+        result = sacd_overlay_truncate(file, 0);
+        if (result != SACD_OVERLAY_OK) {
+            sacd_overlay_close(file);
+            return -sacd_overlay_error_to_errno(result);
+        }
+    }
+#endif
 
     fi->fh = (uint64_t)(uintptr_t)file;
     fi->direct_io = 1;  /* Bypass kernel cache for virtual files */
@@ -293,11 +269,12 @@ static void *fuse_sacd_init(struct fuse_conn_info *conn, struct fuse_config *cfg
 {
     (void)conn;
 
-    cfg->kernel_cache = 1;      /* Enable kernel page cache (VFS content is static) */
-    cfg->auto_cache = 0;        /* Don't auto-invalidate (content doesn't change) */
-    cfg->entry_timeout = 300.0; /* 5 min entry cache (directory listing stable) */
-    cfg->attr_timeout = 300.0;  /* 5 min attr cache (file sizes don't change) */
-    cfg->negative_timeout = 60; /* 1 min negative cache (avoid re-probing missing) */
+    /* Images and tags can change behind our back, so the kernel must ask again soon.
+     * A program that trusts an old size would cut off a tag that has grown. */
+    cfg->kernel_cache = 0;
+    cfg->entry_timeout = 1.0;
+    cfg->attr_timeout = 1.0;
+    cfg->negative_timeout = 0;
 
     return g_overlay_ctx;
 }
@@ -324,7 +301,7 @@ static int fuse_sacd_access(const char *path, int mask)
     sacd_overlay_entry_t entry;
     int result = sacd_overlay_stat(g_overlay_ctx, path, &entry);
     if (result != SACD_OVERLAY_OK) {
-        return -ENOENT;
+        return -sacd_overlay_error_to_errno(result);
     }
 
     /* Check write permission for virtual files */
@@ -337,24 +314,32 @@ static int fuse_sacd_access(const char *path, int mask)
 
 /**
  * Truncate a file.
- * For virtual DSF files, this is effectively a no-op since the file layout
- * is determined by the SACD content. We accept truncate calls to allow
- * applications that truncate before writing (common on Windows).
  */
 static int fuse_sacd_truncate(const char *path, fuse_compat_off_t size,
                               struct fuse_file_info *fi)
 {
-    (void)path;
-    (void)size;
-    (void)fi;
-
     if (!g_overlay_ctx) {
         return -EIO;
     }
+    if (size < 0) {
+        return -EINVAL;
+    }
+    if (fi && fi->fh) {
+        return -sacd_overlay_error_to_errno(
+            sacd_overlay_truncate((sacd_overlay_file_t *)(uintptr_t)fi->fh, (uint64_t)size));
+    }
 
-    /* For virtual files, truncate is a no-op - the ID3 region is managed
-     * internally and the DSF structure must remain intact */
-    return 0;
+    sacd_overlay_file_t *file = NULL;
+    int result = sacd_overlay_open(g_overlay_ctx, path,
+                                   SACD_OVERLAY_OPEN_READ | SACD_OVERLAY_OPEN_WRITE, &file);
+    if (result == SACD_OVERLAY_OK) {
+        int closed;
+
+        result = sacd_overlay_truncate(file, (uint64_t)size);
+        closed = sacd_overlay_close(file);
+        result = result == SACD_OVERLAY_OK ? closed : result;
+    }
+    return -sacd_overlay_error_to_errno(result);
 }
 
 /* =============================================================================

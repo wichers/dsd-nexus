@@ -31,8 +31,7 @@ case "$1" in
 
         # Preserve advanced settings from existing config
         THREADS=0
-        CACHE_TIMEOUT=3600
-        MAX_ISOS=0
+        VERBOSE=0
         EXTRA_OPTS=""
         if [ -f "$CONF" ]; then
             _old_SOURCE_DIR="$SOURCE_DIR"
@@ -55,12 +54,13 @@ case "$1" in
 # sacd-vfs configuration
 # This file is sourced by the systemd service.
 # After editing, restart with: systemctl restart sacd-vfs
+# Put values that contain spaces in double quotes.
 
 # Source directory containing SACD ISO files
-SOURCE_DIR=$SOURCE_DIR
+SOURCE_DIR="$SOURCE_DIR"
 
 # Mount point (created automatically if missing)
-MOUNT_DIR=$MOUNT_DIR
+MOUNT_DIR="$MOUNT_DIR"
 
 # User to run the service as
 RUN_USER=$RUN_USER
@@ -72,14 +72,11 @@ MULTICHANNEL=$MULTICHANNEL
 # Number of DST decoder threads (0 = auto)
 THREADS=$THREADS
 
-# ISO cache timeout in seconds (0 = no eviction)
-CACHE_TIMEOUT=$CACHE_TIMEOUT
-
-# Maximum concurrent ISO mounts (0 = unlimited)
-MAX_ISOS=$MAX_ISOS
+# Log verbosity: 0=info (default), 1=verbose, 2=debug, 3=trace
+VERBOSE=$VERBOSE
 
 # Additional sacd-vfs options (passed verbatim)
-EXTRA_OPTS=$EXTRA_OPTS
+EXTRA_OPTS="$EXTRA_OPTS"
 EOF
 
         # Create mount point

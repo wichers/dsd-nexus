@@ -24,7 +24,9 @@
 #include "fuse_ops.h"
 
 #include <libsacdvfs/sacd_overlay.h>
+#include <libsautil/compat.h>
 #include <libsautil/log.h>
+#include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
 
 #include <stdio.h>
@@ -33,13 +35,14 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#include <io.h>
-#define access _access
-#define R_OK 4
 #else
+#include <limits.h>
 #include <signal.h>
 #include <unistd.h>
 #include <getopt.h>
+#endif
+#ifdef __GLIBC__
+#include <malloc.h>
 #endif
 
 /* =============================================================================
@@ -50,8 +53,6 @@ typedef struct {
     char *source_dir;
     char *mount_point;
     int threads;
-    int cache_timeout;
-    int max_isos;
     int foreground;
     int debug;
     int verbose;        /* verbosity counter: -v increments */
@@ -65,8 +66,6 @@ static mount_options_t g_options = {
     NULL,   /* source_dir */
     NULL,   /* mount_point */
     0,      /* threads - Auto */
-    300,    /* cache_timeout - 5 minutes */
-    0,      /* max_isos - Unlimited */
     0,      /* foreground */
     0,      /* debug */
     0,      /* verbose */
@@ -159,8 +158,6 @@ static void print_usage(const char *prog)
         "Options:\n"
 #ifdef _WIN32
         "  /threads:N          Number of DST decoder threads (default: auto)\n"
-        "  /cache_timeout:N    ISO cache timeout in seconds (default: 300)\n"
-        "  /max_isos:N         Maximum concurrent ISO mounts (default: unlimited)\n"
         "  /no_stereo          Hide stereo area (unless it's the only area)\n"
         "  /no_multichannel    Hide multichannel area (unless it's the only area)\n"
         "  /v                  Increase verbosity (-v=verbose, -vv=debug, -vvv=trace)\n"
@@ -170,8 +167,6 @@ static void print_usage(const char *prog)
         "  /h, /help           Show this help message\n"
 #else
         "  -o threads=N        Number of DST decoder threads (default: auto)\n"
-        "  -o cache_timeout=N  ISO cache timeout in seconds (default: 300)\n"
-        "  -o max_isos=N       Maximum concurrent ISO mounts (default: unlimited)\n"
         "  -o no_stereo        Hide stereo area (unless it's the only area)\n"
         "  -o no_multichannel  Hide multichannel area (unless it's the only area)\n"
         "  -v                  Increase verbosity (-v=verbose, -vv=debug, -vvv=trace)\n"
@@ -212,10 +207,6 @@ static int parse_options(int argc, char *argv[])
 
             if (strncmp(opt, "threads:", 8) == 0) {
                 g_options.threads = atoi(opt + 8);
-            } else if (strncmp(opt, "cache_timeout:", 14) == 0) {
-                g_options.cache_timeout = atoi(opt + 14);
-            } else if (strncmp(opt, "max_isos:", 9) == 0) {
-                g_options.max_isos = atoi(opt + 9);
             } else if (strcmp(opt, "f") == 0) {
                 g_options.foreground = 1;
             } else if (strcmp(opt, "v") == 0) {
@@ -285,10 +276,6 @@ static int parse_options(int argc, char *argv[])
             /* Parse -o options */
             if (strncmp(optarg, "threads=", 8) == 0) {
                 g_options.threads = atoi(optarg + 8);
-            } else if (strncmp(optarg, "cache_timeout=", 14) == 0) {
-                g_options.cache_timeout = atoi(optarg + 14);
-            } else if (strncmp(optarg, "max_isos=", 9) == 0) {
-                g_options.max_isos = atoi(optarg + 9);
             } else if (strcmp(optarg, "no_stereo") == 0) {
                 g_options.stereo = 0;
             } else if (strcmp(optarg, "no_multichannel") == 0) {
@@ -299,8 +286,9 @@ static int parse_options(int argc, char *argv[])
                     fprintf(stderr, "Unknown log level: %s\n", optarg + 10);
                     return -1;
                 }
+            } else {
+                fprintf(stderr, "Warning: Ignoring unknown option: -o %s\n", optarg);
             }
-            /* Other -o options are passed to FUSE */
             break;
         case 'h':
             g_options.help = 1;
@@ -332,7 +320,21 @@ static int parse_options(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+#ifdef __GLIBC__
+    /* Give the audio buffers of closed files back to the system. If the threshold is not
+     * set, glibc raises it when the first one is freed and keeps the later ones. */
+    mallopt(M_MMAP_THRESHOLD, 32 * 1024);
+#endif
+
     int ret = 1;
+
+#ifdef _WIN32
+    /* The libraries expect UTF-8 */
+    if (get_utf8_argv(&argc, &argv) != 0) {
+        fprintf(stderr, "Error: Cannot convert the command line to UTF-8\n");
+        return 1;
+    }
+#endif
 
     /* Parse our options first */
     if (parse_options(argc, argv) != 0) {
@@ -346,14 +348,23 @@ int main(int argc, char *argv[])
     }
 
     /* Verify source directory exists */
-    if (access(g_options.source_dir, R_OK) != 0) {
+    if (!sa_dir_exists(g_options.source_dir)) {
         fprintf(stderr, "Error: Cannot access source directory: %s\n",
                 g_options.source_dir);
         return 1;
     }
 
-    /* Verify mount point exists (on Unix) */
 #ifndef _WIN32
+    /* Going to the background changes the current directory */
+    static char source_dir[PATH_MAX];
+    if (!realpath(g_options.source_dir, source_dir)) {
+        fprintf(stderr, "Error: Cannot access source directory: %s\n",
+                g_options.source_dir);
+        return 1;
+    }
+    g_options.source_dir = source_dir;
+
+    /* Verify mount point exists */
     if (access(g_options.mount_point, R_OK) != 0) {
         fprintf(stderr, "Error: Cannot access mount point: %s\n",
                 g_options.mount_point);
@@ -389,8 +400,6 @@ int main(int argc, char *argv[])
     sacd_overlay_config_init(&config);
     config.source_dir = g_options.source_dir;
     config.thread_pool_size = g_options.threads;
-    config.cache_timeout_seconds = g_options.cache_timeout;
-    config.max_open_isos = g_options.max_isos;
     config.stereo_visible = g_options.stereo ? true : false;
     config.multichannel_visible = g_options.multichannel ? true : false;
 
