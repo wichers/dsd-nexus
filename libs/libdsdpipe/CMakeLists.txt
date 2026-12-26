@@ -121,7 +121,6 @@ if(NOT DSDPIPE_STANDALONE)
         # FLAC build options - disable unnecessary components
         set(BUILD_CXXLIBS OFF CACHE BOOL "" FORCE)
         set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
-        set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
         set(BUILD_DOCS OFF CACHE BOOL "" FORCE)
         set(INSTALL_MANPAGES OFF CACHE BOOL "" FORCE)
@@ -129,11 +128,16 @@ if(NOT DSDPIPE_STANDALONE)
         set(WITH_STACK_PROTECTOR OFF CACHE BOOL "" FORCE)
         set(BUILD_UTILS OFF CACHE BOOL "" FORCE)
 
-        # Keep FLAC as static (third-party dependency)
+        # These options also belong to this project, so change them for FLAC only.
+        # Its option() calls keep such variables under policy CMP0077.
+        set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
         set(_saved_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+        set(_saved_BUILD_EXAMPLES ${BUILD_EXAMPLES})
         set(BUILD_SHARED_LIBS OFF)
+        set(BUILD_EXAMPLES OFF)
         FetchContent_MakeAvailable(flac)
         set(BUILD_SHARED_LIBS ${_saved_BUILD_SHARED_LIBS})
+        set(BUILD_EXAMPLES ${_saved_BUILD_EXAMPLES})
 
         # Suppress warnings for all FLAC targets (external library)
         if(TARGET FLAC)
