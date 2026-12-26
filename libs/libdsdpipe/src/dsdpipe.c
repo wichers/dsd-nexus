@@ -30,6 +30,7 @@
 
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
+#include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
 
 /*============================================================================
@@ -969,6 +970,33 @@ static int dsdpipe_setup_run(dsdpipe_t *pipe)
 }
 
 /**
+ * @brief Create the directory of an output file
+ *
+ * Audio sinks create the directory they write to, but metadata can be the only output.
+ */
+static int dsdpipe_make_parent_dir(const char *path)
+{
+    char *dir = dsdpipe_strdup(path);
+    int result = DSDPIPE_OK;
+
+    if (!dir) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
+    size_t length = strlen(dir);
+    while (length > 0 && !sa_is_path_separator(dir[length - 1])) {
+        length--;
+    }
+    dir[length] = '\0';
+
+    if (length > 0 && sa_mkdir_p(dir, NULL, 0755) != 0) {
+        result = DSDPIPE_ERROR_FILE_CREATE;
+    }
+    sa_free(dir);
+    return result;
+}
+
+/**
  * @brief Open all sinks
  */
 static int dsdpipe_open_sinks(dsdpipe_t *pipe, const dsdpipe_metadata_t *album_meta)
@@ -984,8 +1012,14 @@ static int dsdpipe_open_sinks(dsdpipe_t *pipe, const dsdpipe_metadata_t *album_m
         /* A failed open can leave resources behind, so it counts as open for
          * dsdpipe_close_sinks() */
         sink->is_open = true;
-        int result = sink->ops->open(sink->ctx, sink->config.path,
+        int result = DSDPIPE_OK;
+        if (sink->config.path) {
+            result = dsdpipe_make_parent_dir(sink->config.path);
+        }
+        if (result == DSDPIPE_OK) {
+            result = sink->ops->open(sink->ctx, sink->config.path,
                                      dsdpipe_sink_format(pipe, sink), album_meta);
+        }
         if (result != DSDPIPE_OK) {
             dsdpipe_set_error(pipe, DSDPIPE_ERROR_SINK_OPEN,
                               "Failed to open sink: %s", dsdpipe_sink_name(sink));

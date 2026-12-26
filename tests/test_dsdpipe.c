@@ -517,6 +517,26 @@ static void test_unusable_dst_frames_become_silence(void **state)
     free(dsd);
 }
 
+static void test_metadata_as_the_only_output(void **state)
+{
+    uint8_t *dsd = make_noise(dsd_frame_bytes(DSD64_RATE, 2), 3);
+    (void)state;
+
+    write_dff_audio("in.dff", DSD64_RATE, 2, false, dsd, 1, NULL, 0);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_xml(pipe, "xml/album/disc.xml"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_cue(pipe, "cue/disc.cue", "disc.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_print(pipe, "text/disc.txt"), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    assert_true(file_exists("xml/album/disc.xml"));
+    assert_true(file_exists("cue/disc.cue"));
+    assert_true(file_exists("text/disc.txt"));
+    free(dsd);
+}
+
 static void test_id3_files(void **state)
 {
     const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
@@ -585,6 +605,7 @@ int main(void)
         pipe_test(test_dst_track_longer_than_a_batch),
         pipe_test(test_dst_and_pcm_outputs),
         pipe_test(test_unusable_dst_frames_become_silence),
+        pipe_test(test_metadata_as_the_only_output),
         pipe_test(test_id3_files),
     };
 
