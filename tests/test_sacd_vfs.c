@@ -46,6 +46,7 @@
 
 #define PAUSE 5
 #define FRAMES 60
+#define LONG_FRAMES 600 /* Enough for all sizes of the read window */
 #define TAG_PATH "/Test album/Stereo/01. First.dsf"
 
 static const iso_track_t s_tracks[] = {
@@ -377,8 +378,7 @@ static void test_255_tracks(void **state)
 
 static void check_long_track(fixture_t *f, frame_format_t format)
 {
-    /* Long enough for all sizes of the read window */
-    static const iso_track_t track = {.pause = PAUSE, .frames = 300, .title = "First"};
+    static const iso_track_t track = {.pause = PAUSE, .frames = LONG_FRAMES, .title = "First"};
 
     iso_default_disc(&f->disc, format);
     set_area(&f->disc.stereo, 2, format);
@@ -386,7 +386,7 @@ static void check_long_track(fixture_t *f, frame_format_t format)
     f->disc.stereo.track_count = 1;
     build_image(f);
     assert_int_equal(sacd_vfs_open(f->ctx, ISO_PATH), SACD_VFS_OK);
-    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, 300, NULL, f->pool);
+    check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, LONG_FRAMES, NULL, f->pool);
 }
 
 static void test_long_tracks(void **state)
@@ -403,7 +403,7 @@ static void test_previous_frame_is_not_decoded_again(void **state)
         .area = SACD_VFS_AREA_STEREO,
         .track_number = 1,
         .first_frame = PAUSE,
-        .frame_count = 300,
+        .frame_count = LONG_FRAMES,
         .channels = 2,
         .frame_format = SACD_VFS_FRAME_DST,
     };
