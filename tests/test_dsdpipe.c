@@ -517,6 +517,49 @@ static void test_unusable_dst_frames_become_silence(void **state)
     free(dsd);
 }
 
+static void test_id3_files(void **state)
+{
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    uint8_t *dsd = make_noise(4 * dsd_frame_bytes(DSD64_RATE, 2), 9);
+    const marker_t markers[] = {
+        {MARK_TRACK_START, 0}, {MARK_TRACK_START, 2 * frame_samples}
+    };
+    const char *const files[] = { "out/01.id3", "out/02.id3", "album.id3" };
+    const uint8_t numbers[] = { 1, 2, 1 };
+    (void)state;
+
+    write_dff_audio("in.dff", DSD64_RATE, 2, false, dsd, 4, markers, 2);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_id3(pipe, "out", true), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_id3(pipe, "album.id3", false), DSDPIPE_OK);
+
+    for (size_t i = 0; i < 3; i++) {
+        dsdpipe_metadata_t metadata;
+        uint8_t *expected;
+        size_t expected_size, size;
+
+        if (i == 0)
+            assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+
+        dsdpipe_metadata_init(&metadata);
+        assert_int_equal(dsdpipe_get_track_metadata(pipe, numbers[i], &metadata), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_id3_render(&metadata, numbers[i], &expected, &expected_size),
+                         DSDPIPE_OK);
+        uint8_t *actual = read_file(files[i], &size);
+        assert_int_equal(size, expected_size);
+        assert_memory_equal(actual, expected, size);
+
+        free(actual);
+        free(expected);
+        dsdpipe_metadata_free(&metadata);
+    }
+
+    dsdpipe_destroy(pipe);
+    free(dsd);
+}
+
 /* =============================================================================
  * Main
  * ===========================================================================*/
@@ -542,6 +585,7 @@ int main(void)
         pipe_test(test_dst_track_longer_than_a_batch),
         pipe_test(test_dst_and_pcm_outputs),
         pipe_test(test_unusable_dst_frames_become_silence),
+        pipe_test(test_id3_files),
     };
 
     return cmocka_run_group_tests_name("dsdpipe conversions", tests, NULL, NULL);

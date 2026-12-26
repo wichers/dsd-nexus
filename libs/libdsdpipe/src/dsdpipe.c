@@ -691,6 +691,21 @@ int dsdpipe_add_sink_cue(dsdpipe_t *pipe, const char *output_path,
     return dsdpipe_add_sink(pipe, sink, result, "CUE sheet");
 }
 
+int dsdpipe_add_sink_id3(dsdpipe_t *pipe, const char *output_path, bool per_track)
+{
+    if (!pipe || !output_path) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    dsdpipe_sink_t *sink = dsdpipe_alloc_metadata_sink(pipe, output_path);
+    if (!sink) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
+    int result = dsdpipe_sink_id3_create(sink, per_track, pipe->track_filename_format);
+    return dsdpipe_add_sink(pipe, sink, result, "ID3");
+}
+
 int dsdpipe_get_sink_count(dsdpipe_t *pipe)
 {
     return pipe ? pipe->sink_count : 0;
