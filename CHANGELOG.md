@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `dsdpipe.h`: the progress tells how much of all tracks is done, how much was read, and how much time
+  goes to waiting for the source, DST decoding, PCM conversion and each output.
+- `dsdpipe_set_pcm_sample_rate()` sets the sample rate of all PCM outputs.
+
+### Fixed
+
+- The overall progress of a conversion counts the playing time of the tracks, not their number.
+- **FLAC:** a chosen sample rate was ignored unless WAV was written too.
+
 ## 0.2.0
 
 ### Changed for programs that use the libraries

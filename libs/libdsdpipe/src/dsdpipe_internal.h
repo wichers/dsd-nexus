@@ -36,6 +36,7 @@ extern "C" {
  *============================================================================*/
 
 #define DSDPIPE_MAX_SINKS          8       /**< Maximum simultaneous sinks */
+#define DSDPIPE_MAX_ACTIVITIES     (3 + DSDPIPE_MAX_SINKS) /**< Source, DST, PCM and sinks */
 #define DSDPIPE_MAX_TRACKS         255     /**< Maximum tracks to select */
 #define DSDPIPE_MAX_CHANNELS       6       /**< Maximum audio channels */
 #define DSDPIPE_MAX_SAMPLE_RATE    49152000 /**< Highest DSD rate (1024 * 48 kHz) */
@@ -341,6 +342,7 @@ typedef struct dsdpipe_sink_s {
     void *ctx;                      /**< Implementation context */
     dsdpipe_sink_config_t config;  /**< Configuration */
     dsdpipe_stage_t stage;         /**< Input, chosen when a run starts */
+    dsdpipe_activity_t *activity;  /**< Time spent during a run, NULL without audio input */
     bool is_open;                   /**< Open state */
 } dsdpipe_sink_t;
 
@@ -447,6 +449,7 @@ struct dsdpipe_s {
     /* Conversion settings */
     dsdpipe_pcm_quality_t pcm_quality;  /**< PCM conversion quality */
     bool pcm_use_fp64;              /**< Use double precision for PCM */
+    int pcm_sample_rate;            /**< Rate of all PCM sinks, 0 = not set */
 
     /* Filename generation settings */
     dsdpipe_track_format_t track_filename_format;  /**< Track filename format */
@@ -455,6 +458,13 @@ struct dsdpipe_s {
     dsdpipe_progress_cb progress_callback; /**< Progress callback */
     void *progress_userdata;        /**< Progress callback userdata */
     dsdpipe_progress_t progress;   /**< Current progress state */
+    uint64_t earlier_frames;        /**< Length of the tracks before the current one */
+
+    /* Activities, in progress.activities */
+    dsdpipe_activity_t activities[DSDPIPE_MAX_ACTIVITIES];
+    dsdpipe_activity_t *source_activity;
+    dsdpipe_activity_t *dst_activity;   /**< NULL without DST decoder */
+    dsdpipe_activity_t *pcm_activity;   /**< NULL without PCM converter */
 };
 
 /*============================================================================

@@ -532,6 +532,9 @@ static int do_convert(const convert_opts_t *opts)
                       dsdpipe_get_error_message(pipe));
     }
 
+    /* PCM sinks share one sample rate */
+    dsdpipe_set_pcm_sample_rate(pipe, opts->pcm_sample_rate);
+
     /* WAV sink */
     if ((opts->out_formats & CLI_FORMAT_WAV) && result == DSDPIPE_OK) {
         printf("\n[Sink %d] WAV (%d-bit, %s, quality: %s)\n", ++sink_count,

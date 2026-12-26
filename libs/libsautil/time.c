@@ -55,6 +55,14 @@ int64_t sa_gettime(void)
 
 int64_t sa_gettime_relative(void)
 {
+#ifdef _WIN32
+    /* The system time advances in steps that are too coarse to time short work */
+    LARGE_INTEGER frequency, counter;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&counter);
+    return counter.QuadPart / frequency.QuadPart * 1000000 +
+           counter.QuadPart % frequency.QuadPart * 1000000 / frequency.QuadPart;
+#endif
 #if HAVE_CLOCK_GETTIME && defined(CLOCK_MONOTONIC)
 #ifdef __APPLE__
     if (&clock_gettime)
@@ -70,7 +78,9 @@ int64_t sa_gettime_relative(void)
 
 int sa_gettime_relative_is_monotonic(void)
 {
-#if HAVE_CLOCK_GETTIME && defined(CLOCK_MONOTONIC)
+#ifdef _WIN32
+    return 1;
+#elif HAVE_CLOCK_GETTIME && defined(CLOCK_MONOTONIC)
 #ifdef __APPLE__
     if (!&clock_gettime)
         return 0;

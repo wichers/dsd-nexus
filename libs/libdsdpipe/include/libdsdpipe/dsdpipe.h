@@ -218,18 +218,51 @@ typedef struct dsdpipe_metadata_s {
  *============================================================================*/
 
 /**
+ * @brief Kinds of work the pipeline spends its time on
+ */
+typedef enum dsdpipe_activity_type_e {
+    DSDPIPE_ACTIVITY_SOURCE = 0,   /**< Waiting for frames from the source */
+    DSDPIPE_ACTIVITY_DST_DECODE,   /**< Decoding DST to DSD */
+    DSDPIPE_ACTIVITY_PCM_CONVERT,  /**< Converting DSD to PCM */
+    DSDPIPE_ACTIVITY_SINK          /**< Encoding and writing one audio output */
+} dsdpipe_activity_type_t;
+
+/**
+ * @brief Time spent on one kind of work since the start of the run
+ *
+ * The activities follow each other, so their times can be added and compared.
+ * frames / frame_rate seconds of audio took busy_us microseconds.
+ */
+typedef struct dsdpipe_activity_s {
+    dsdpipe_activity_type_t type;   /**< Kind of work */
+    dsdpipe_sink_type_t sink_type;  /**< Output, only for DSDPIPE_ACTIVITY_SINK */
+    uint64_t frames;                /**< Frames processed */
+    uint64_t busy_us;               /**< Time spent in microseconds */
+} dsdpipe_activity_t;
+
+/**
  * @brief Progress information passed to callback
+ *
+ * Valid during the callback only.
  */
 typedef struct dsdpipe_progress_s {
     uint8_t track_number;           /**< Current track number (1-based) */
     uint8_t track_total;            /**< Total tracks being processed */
     uint64_t frames_done;           /**< Frames processed in current track */
     uint64_t frames_total;          /**< Total frames in current track */
-    uint64_t bytes_written;         /**< Total bytes written to sinks */
+    uint64_t bytes_written;         /**< Uncompressed DSD bytes processed, however many
+                                         sinks there are and whatever they write */
     float track_percent;            /**< Track progress (0.0 - 100.0) */
-    float total_percent;            /**< Overall progress (0.0 - 100.0) */
+    float total_percent;            /**< Overall progress by playing time (0.0 - 100.0) */
     const char *track_title;        /**< Current track title (may be NULL) */
-    const char *current_sink;       /**< Name of sink currently writing */
+    const char *current_sink;       /**< Always NULL: all sinks have written when the
+                                         progress is reported. See activities. */
+    uint64_t all_frames_done;       /**< Frames processed in all selected tracks */
+    uint64_t all_frames_total;      /**< Total frames of all selected tracks */
+    uint32_t frame_rate;            /**< Frames per second of audio */
+    uint64_t bytes_read;            /**< Audio bytes taken from the source, as stored there */
+    const dsdpipe_activity_t *activities; /**< One entry per kind of work in this run */
+    size_t activity_count;          /**< Number of entries in activities */
 } dsdpipe_progress_t;
 
 /**
@@ -459,8 +492,7 @@ int DSDPIPE_API dsdpipe_add_sink_wav(dsdpipe_t *pipe,
 /**
  * @brief Add FLAC output sink (requires DSD-to-PCM conversion)
  *
- * The sample rate is that of a WAV sink on the same pipeline, if it sets one,
- * or else 1/32 of the DSD rate.
+ * See dsdpipe_set_pcm_sample_rate() for the sample rate.
  *
  * @param pipe Pipeline handle
  * @param output_path Output path
@@ -575,6 +607,19 @@ int DSDPIPE_API dsdpipe_clear_sinks(dsdpipe_t *pipe);
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_set_pcm_quality(dsdpipe_t *pipe, dsdpipe_pcm_quality_t quality);
+
+/**
+ * @brief Set the PCM sample rate of all PCM sinks (WAV, FLAC)
+ *
+ * A WAV sink with a sample rate of its own has to ask for the same rate, or
+ * the run fails with DSDPIPE_ERROR_INVALID_ARG.
+ *
+ * @param pipe Pipeline handle
+ * @param sample_rate Rate in Hz, or 0 for the rate of the WAV sinks or else
+ *                    1/32 of the DSD rate (default)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate);
 
 /**
  * @brief Enable/disable double precision for DSD-to-PCM conversion
