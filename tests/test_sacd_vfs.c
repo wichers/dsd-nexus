@@ -39,6 +39,7 @@
 
 #include "dsf_expected.h"
 #include "iso_builder.h"
+#include "vfs_audio.h"
 
 #define ISO_PATH "disc.iso"
 #define SIDECAR_PATH ISO_PATH ".xml"
@@ -392,6 +393,41 @@ static void test_long_tracks(void **state)
 {
     check_long_track(*state, FRAME_FORMAT_DSD_3_IN_14);
     check_long_track(*state, FRAME_FORMAT_DST);
+}
+
+static void test_previous_frame_is_not_decoded_again(void **state)
+{
+    fixture_t *f = *state;
+    const vfs_audio_source_t source = {
+        .iso_path = ISO_PATH,
+        .area = SACD_VFS_AREA_STEREO,
+        .track_number = 1,
+        .first_frame = PAUSE,
+        .frame_count = 300,
+        .channels = 2,
+        .frame_format = SACD_VFS_FRAME_DST,
+    };
+    uint8_t expected[2 * SACD_FRAME_SIZE_64];
+    const uint8_t *previous = NULL;
+    vfs_audio_t *audio;
+
+    check_long_track(f, FRAME_FORMAT_DST);
+    assert_int_equal(vfs_audio_open(&source, f->pool, &audio), SACD_VFS_OK);
+    for (uint32_t i = 0; i < source.frame_count; i++) {
+        const uint8_t *frame = vfs_audio_get_frame(audio, i);
+
+        assert_non_null(frame);
+        if (i > 0) {
+            /* Still there after a new window was loaded */
+            dsf_expected_signal(2, PAUSE + i - 1, expected);
+            assert_memory_equal(previous, expected, sizeof(expected));
+            assert_ptr_equal(vfs_audio_get_frame(audio, i - 1), previous);
+        }
+        dsf_expected_signal(2, PAUSE + i, expected);
+        assert_memory_equal(frame, expected, sizeof(expected));
+        previous = frame;
+    }
+    vfs_audio_close(audio);
 }
 
 static void test_dst_tracks(void **state)
@@ -969,6 +1005,7 @@ int main(void)
         TEST(test_long_title_keeps_extension),
         TEST(test_255_tracks),
         TEST(test_long_tracks),
+        TEST(test_previous_frame_is_not_decoded_again),
         TEST(test_dst_tracks),
         TEST(test_parallel_reads),
         TEST(test_damage_silences_only_its_frames),

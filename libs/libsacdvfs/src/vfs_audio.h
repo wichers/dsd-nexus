@@ -49,6 +49,8 @@ void vfs_audio_close(vfs_audio_t *audio);
  * Get one frame of plain DSD with interleaved channels, valid until the next call.
  * A frame that can't be read or decoded is returned as silence.
  *
+ * Going back to the frame before the last one is free: it is not decoded again.
+ *
  * @param frame  Frame in the track, below its frame_count
  * @return NULL if there is no memory for it
  */
