@@ -30,8 +30,8 @@
 /** The only sample rate the DST decoder supports */
 #define DST_SAMPLE_RATE 2822400
 
-/** Frames each worker thread gets per batch, enough to decode them in groups */
-#define DST_FRAMES_PER_THREAD 32
+/** Frames each worker thread gets per batch: a few of the groups that are decoded together */
+#define DST_FRAMES_PER_THREAD 64
 #define DST_MIN_BATCH_SIZE    128
 
 typedef struct dsdpipe_transform_dst_ctx_s {
