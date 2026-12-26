@@ -33,11 +33,22 @@
  * that a jump is answered quickly, and doubles while the track is read in order,
  * which keeps all threads of the pool busy. The DST decoder works on groups of up to
  * WINDOW_MIN frames.
+ *
+ * The window before the last one is kept as well. A DSF block group can hold the end of
+ * one window and the start of the next for every channel in turn, and the kernel can
+ * swap reads that follow each other. Neither may decode a window again.
  */
 #define WINDOW_MIN 32u
 #define WINDOW_MAX 256u
 
 #define SILENCE 0x69
+
+typedef struct {
+    uint32_t first;                 /* First frame in the window */
+    uint32_t count;                 /* 0 if the window is empty */
+    uint32_t capacity;              /* Size of frames, in frames */
+    uint8_t *frames;                /* Decoded */
+} window_t;
 
 struct vfs_audio {
     vfs_audio_source_t source;
@@ -46,12 +57,11 @@ struct vfs_audio {
     size_t frame_size;
     bool damage_reported;
 
-    uint32_t first;                 /* First frame in the window */
-    uint32_t count;                 /* 0 if the window is empty */
-    uint32_t span;                  /* Size wanted for the last window */
+    window_t windows[2];
+    uint32_t last;                  /* Index of the window that was loaded last */
+    uint32_t span;                  /* Size wanted for that window */
 
-    uint32_t capacity;              /* Size of the buffers below, in frames */
-    uint8_t *frames;                /* Decoded */
+    uint32_t packed_capacity;       /* Size of packed, in frames */
     uint8_t *packed;                /* As on the disc, one after the other */
     uint16_t packed_sizes[WINDOW_MAX];
     const uint8_t *inputs[WINDOW_MAX];
@@ -97,46 +107,38 @@ void vfs_audio_close(vfs_audio_t *a)
     }
     dst_batch_decoder_destroy(a->decoder);
     sacd_destroy(a->reader);
-    sa_free(a->frames);
+    sa_free(a->windows[0].frames);
+    sa_free(a->windows[1].frames);
     sa_free(a->packed);
     sa_free(a);
 }
 
-static bool reserve(vfs_audio_t *a, uint32_t count)
+/** Make room for count frames. The contents of the buffers are lost if they grow. */
+static bool reserve(vfs_audio_t *a, window_t *w, uint32_t count)
 {
-    uint8_t *frames;
-    uint8_t *packed = NULL;
-
-    if (count <= a->capacity) {
-        return true;
+    if (count > w->capacity) {
+        sa_free(w->frames);
+        w->frames = (uint8_t *)sa_malloc(count * a->frame_size);
+        w->capacity = w->frames ? count : 0;
     }
-    frames = (uint8_t *)sa_malloc(count * a->frame_size);
-    if (a->decoder) {
+    if (a->decoder && count > a->packed_capacity) {
         /* A frame that DST could not shrink has one byte more than plain DSD */
-        packed = (uint8_t *)sa_malloc(count * (a->frame_size + 1));
+        sa_free(a->packed);
+        a->packed = (uint8_t *)sa_malloc(count * (a->frame_size + 1));
+        a->packed_capacity = a->packed ? count : 0;
     }
-    if (!frames || (a->decoder && !packed)) {
-        sa_free(frames);
-        sa_free(packed);
-        return false;
-    }
-    sa_free(a->frames);
-    sa_free(a->packed);
-    a->frames = frames;
-    a->packed = packed;
-    a->capacity = count;
-    return true;
+    return w->capacity >= count && (!a->decoder || a->packed_capacity >= count);
 }
 
-static void set_damaged(vfs_audio_t *a, uint32_t index)
+static void set_damaged(vfs_audio_t *a, window_t *w, uint32_t index)
 {
-    memset(a->frames + index * a->frame_size, SILENCE, a->frame_size);
+    memset(w->frames + index * a->frame_size, SILENCE, a->frame_size);
     if (!a->damage_reported) {
         a->damage_reported = true;
         sa_log(NULL, SA_LOG_WARNING,
                "vfs: damaged audio in track %d (%u channels) at frame %u, playing silence: %s\n",
                a->source.track_number, (unsigned)a->source.channels,
-               (unsigned)(a->first + index), a->source.iso_path);
+               (unsigned)(w->first + index), a->source.iso_path);
     }
 }
 
@@ -144,14 +146,14 @@ static void set_damaged(vfs_audio_t *a, uint32_t index)
  * Read the frames of the window one after the other into data. Frames that can't be
  * read take no space and get size 0.
  */
-static void read_frames(vfs_audio_t *a, uint8_t *data, bool keep_gaps)
+static void read_frames(vfs_audio_t *a, const window_t *w, uint8_t *data, bool keep_gaps)
 {
     uint32_t done = 0;
 
-    while (done < a->count) {
-        uint32_t good = a->count - done;
+    while (done < w->count) {
+        uint32_t good = w->count - done;
         const int result = sacd_get_sound_data(a->reader, data,
-                                               a->source.first_frame + a->first + done, &good,
+                                               a->source.first_frame + w->first + done, &good,
                                                a->packed_sizes + done);
 
         if (result != SACD_OK && result != SACD_IO_ERROR) {
@@ -160,26 +162,26 @@ static void read_frames(vfs_audio_t *a, uint8_t *data, bool keep_gaps)
         for (uint32_t i = 0; i < good; i++) {
             data += a->packed_sizes[done++];
         }
-        if (done < a->count) {
+        if (done < w->count) {
             a->packed_sizes[done++] = 0;
             data += keep_gaps ? a->frame_size : 0;
         }
     }
 }
 
-static void decode_frames(vfs_audio_t *a)
+static void decode_frames(vfs_audio_t *a, window_t *w)
 {
     const uint8_t *data = a->packed;
     uint32_t good = 0;
 
-    for (uint32_t i = 0; i < a->count; i++) {
+    for (uint32_t i = 0; i < w->count; i++) {
         if (a->packed_sizes[i] == 0) {
-            set_damaged(a, i);
+            set_damaged(a, w, i);
             continue;
         }
         a->inputs[good] = data;
         a->input_sizes[good] = a->packed_sizes[i];
-        a->outputs[good] = a->frames + i * a->frame_size;
+        a->outputs[good] = w->frames + i * a->frame_size;
         a->output_sizes[good] = 0;
         good++;
         data += a->packed_sizes[i];
@@ -187,44 +189,55 @@ static void decode_frames(vfs_audio_t *a)
     dst_batch_decode(a->decoder, a->inputs, a->input_sizes, a->outputs, a->output_sizes, good);
     for (uint32_t i = 0; i < good; i++) {
         if (a->output_sizes[i] != a->frame_size) {
-            set_damaged(a, (uint32_t)((size_t)(a->outputs[i] - a->frames) / a->frame_size));
+            set_damaged(a, w, (uint32_t)((size_t)(a->outputs[i] - w->frames) / a->frame_size));
         }
     }
 }
 
-static bool load_window(vfs_audio_t *a, uint32_t frame)
+/** Load the window with a frame in place of the older one. */
+static window_t *load_window(vfs_audio_t *a, uint32_t frame)
 {
-    const bool in_order = a->count > 0 && frame == a->first + a->count;
+    const window_t *last = &a->windows[a->last];
+    window_t *w = &a->windows[!a->last];
+    const bool in_order = last->count > 0 && frame == last->first + last->count;
 
     a->span = in_order ? SAMIN(a->span * 2, WINDOW_MAX) : WINDOW_MIN;
-    a->first = frame - frame % WINDOW_MIN;
-    a->count = 0;
-    if (!reserve(a, a->span)) {
+    w->count = 0;
+    if (!reserve(a, w, a->span)) {
         a->span = WINDOW_MIN;
-        if (!reserve(a, a->span)) {
-            return false;
+        if (!reserve(a, w, a->span)) {
+            return NULL;
         }
     }
-    a->count = SAMIN(a->span, a->source.frame_count - a->first);
+    w->first = frame - frame % WINDOW_MIN;
+    w->count = SAMIN(a->span, a->source.frame_count - w->first);
+    a->last = !a->last;
 
     if (a->decoder) {
-        read_frames(a, a->packed, false);
-        decode_frames(a);
+        read_frames(a, w, a->packed, false);
+        decode_frames(a, w);
     } else {
-        read_frames(a, a->frames, true);
-        for (uint32_t i = 0; i < a->count; i++) {
+        read_frames(a, w, w->frames, true);
+        for (uint32_t i = 0; i < w->count; i++) {
             if (a->packed_sizes[i] != a->frame_size) {
-                set_damaged(a, i);
+                set_damaged(a, w, i);
             }
         }
     }
-    return true;
+    return w;
 }
 
 const uint8_t *vfs_audio_get_frame(vfs_audio_t *a, uint32_t frame)
 {
-    if ((frame < a->first || frame - a->first >= a->count) && !load_window(a, frame)) {
-        return NULL;
+    window_t *w = NULL;
+
+    for (int i = 0; i < 2 && !w; i++) {
+        if (frame >= a->windows[i].first && frame - a->windows[i].first < a->windows[i].count) {
+            w = &a->windows[i];
+        }
     }
-    return a->frames + (frame - a->first) * a->frame_size;
+    if (!w) {
+        w = load_window(a, frame);
+    }
+    return w ? w->frames + (frame - w->first) * a->frame_size : NULL;
 }
