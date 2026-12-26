@@ -23,6 +23,7 @@
 #include "id3_parser.h"
 
 #include <libdsdpipe/dsdpipe.h>
+#include <libsautil/sa_path.h>
 #include <libsautil/sa_threads.h>
 
 #include <stdatomic.h>
@@ -145,9 +146,11 @@ static void test_failing_finalize_is_an_error(void **state)
     (void)state;
     static const add_sink_fn sinks[] = {dsdpipe_add_sink_xml, add_cue};
 
+    /* A directory cannot be written as a file */
+    assert_int_equal(sa_mkdir_p("directory", NULL, 0755), 0);
     for (size_t i = 0; i < sizeof(sinks) / sizeof(sinks[0]); i++) {
         dsdpipe_t *pipe = create_pipe(2);
-        assert_int_equal(sinks[i](pipe, "missing/file"), DSDPIPE_OK);
+        assert_int_equal(sinks[i](pipe, "directory"), DSDPIPE_OK);
         assert_int_equal(add_dsf(pipe, "out"), DSDPIPE_OK);
         assert_int_not_equal(dsdpipe_run(pipe), DSDPIPE_OK);
         dsdpipe_destroy(pipe);

@@ -63,7 +63,7 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 | WAV, FLAC | PCM | DST decoder (DST source), DSD-to-PCM converter |
 | DSDIFF with `write_dst`, DST source | DST frames as read | none |
 | DSF, other DSDIFF | DSD | DST decoder (DST source) |
-| Print, XML, CUE | metadata only | none |
+| Print, XML, CUE, ID3 | metadata only | none |
 
 - The DST decoder supports 2822400 Hz only
 - There is one PCM converter. Its rate is the `sample_rate` of the WAV sinks, or 1/32 of the DSD rate if that is 0. WAV sinks that ask for different rates make the run fail with `DSDPIPE_ERROR_INVALID_ARG`
@@ -223,6 +223,7 @@ libs/libdsdpipe/
     ├── sink_print.c        # Text metadata sink
     ├── sink_xml.c          # XML metadata sink
     ├── sink_cuesheet.c     # CUE sheet sink
+    ├── sink_id3.c          # ID3 tag file sink
     ├── transform_dst.c     # DST decoder wrapper
     └── transform_dsd2pcm.c # DSD-to-PCM wrapper
 ```
