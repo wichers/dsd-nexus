@@ -35,10 +35,80 @@ begin
     DeleteFile(Dir + '\setup.tmp');
 end;
 
+{ The lists of installed files, joined. They have UTF-16 strings in big-endian order. }
+function LoadFileLists(Dir: String): AnsiString;
+var
+  Component, List: TFindRec;
+  Path: String;
+  Content: AnsiString;
+begin
+  Path := Dir + '\installerResources\';
+  if FindFirst(Path + '*', Component) then
+  try
+    repeat
+      if FindFirst(Path + Component.Name + '\*.txt', List) then
+      try
+        repeat
+          if LoadStringFromFile(Path + Component.Name + '\' + List.Name, Content) then
+            Result := Result + Content + #0#0;
+        until not FindNext(List);
+      finally
+        FindClose(List);
+      end;
+    until not FindNext(Component);
+  finally
+    FindClose(Component);
+  end;
+end;
+
+function IsInstalledFile(Name: String; Lists: AnsiString): Boolean;
+var
+  Path, Encoded: String;
+  I: Integer;
+begin
+  if Pos('\', Name) = 0 then
+    case Lowercase(Name) of
+      'components.xml', 'installationlog.txt', 'installer.dat', 'network.xml',
+      'maintenancetool.dat', 'maintenancetool.exe', 'maintenancetool.ini':
+        begin
+          Result := True;
+          exit;
+        end;
+    end;
+
+  Path := '@RELOCATABLE_PATH@/' + Name;
+  StringChangeEx(Path, '\', '/', True);
+  for I := 1 to Length(Path) do
+    Encoded := Encoded + Path[I] + #0;
+  { A longer name has another character here instead of the length of the next string }
+  Result := (Pos('installerResources\', Name) = 1) or (Pos(Encoded + #0, Lists) > 0);
+end;
+
+{ Returns a file below Dir + SubDir that is not part of the installation, or nothing }
+function FindOtherFile(Dir, SubDir: String; Lists: AnsiString): String;
+var
+  Found: TFindRec;
+begin
+  if FindFirst(Dir + '\' + SubDir + '*', Found) then
+  try
+    repeat
+      if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then
+      begin
+        if not IsInstalledFile(SubDir + Found.Name, Lists) then
+          Result := SubDir + Found.Name;
+      end
+      else if (Found.Name <> '.') and (Found.Name <> '..') then
+        Result := FindOtherFile(Dir, SubDir + Found.Name + '\', Lists);
+    until (Result <> '') or not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
 { Returns an error message, or nothing if the installation is gone }
 function RemoveQtInstallation(Dir: String): String;
 var
-  Verb, Params: String;
+  Verb, Other: String;
   ExitCode, I: Integer;
   Started: Boolean;
 begin
@@ -48,19 +118,26 @@ begin
     exit;
   end;
 
-  { By default the tool deletes the whole directory, with files that it did not install }
-  Params := 'purge --confirm-command --accept-messages RemoveTargetDir=false';
+  { The tool deletes the whole directory, with files that it did not install }
+  Other := FindOtherFile(Dir, '', LoadFileLists(Dir));
+  if Other <> '' then
+  begin
+    Result := 'The installed version of DSD Nexus has to be removed, but its folder has files of your own: '
+      + Dir + '\' + Other + '. Move them to another folder and try again.';
+    exit;
+  end;
 
   { On the command line the tool cannot ask for administrator rights itself }
   if not CanWriteTo(Dir) then
     Verb := 'runas';
-  Started := ShellExec(Verb, Dir + QtTool, Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  Started := ShellExec(Verb, Dir + QtTool, 'purge --confirm-command --accept-messages', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
   Log(Format('Removing %s: started %d, code %d', [Dir, Ord(Started), ExitCode]));
 
-  { A script deletes the tool after it has ended }
+  { A script deletes the tool after it has ended, and then the directory. Files that Setup puts
+    there too early would go with it. }
   if Started and (ExitCode = 0) then
     for I := 1 to 60 do
-      if FileExists(Dir + QtTool) then
+      if DirExists(Dir) then
         Sleep(500);
 
   if FileExists(Dir + QtTool) then

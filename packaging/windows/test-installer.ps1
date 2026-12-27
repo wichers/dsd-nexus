@@ -58,18 +58,21 @@ function Uninstall([string]$hive, [string]$dir) {
 Write-Host 'Replaces an installation of the Qt Installer Framework'
 $code = Invoke-Program $QtSetup @('--accept-licenses', '--accept-messages', '--confirm-command', 'install')
 Check 'the old installer works' ($code -eq 0 -and (Test-Path "$systemDir\maintenancetool.exe") -and (Get-Entries HKCU).Count -eq 1)
-Set-Content "$systemDir\own-file.txt" 'own'
+# Resembles the name of an installed file
+$ownFile = "$systemDir\bin\dsd.dl"
+Set-Content $ownFile 'own'
 $running = Start-Process "$systemDir\bin\nexus-forge.exe" -PassThru
 Start-Sleep -Seconds 2
 Check 'the old program runs' (-not $running.HasExited)
 Check 'Setup refuses while it runs' ((Install @('/CURRENTUSER')) -ne 0 -and (Test-Path "$systemDir\maintenancetool.exe"))
 Stop-Process $running
 $running.WaitForExit()
+Check 'Setup refuses to delete an own file' ((Install @()) -ne 0 -and (Get-Content $ownFile) -eq 'own')
+Check 'the old installation is complete' ((Test-Path "$systemDir\maintenancetool.exe") -and (Test-Path "$systemDir\bin\dsd.dll"))
+Remove-Item $ownFile
 Check 'Setup succeeds' ((Install @()) -eq 0)
 Check-Installed HKCU $userDir
-Check 'only the own file is left of the old installation' (
-    (Get-ChildItem $systemDir -Recurse -File).Name -eq 'own-file.txt')
-Remove-Item $systemDir -Recurse
+Check 'the old installation is gone' (-not (Test-Path $systemDir))
 
 Write-Host 'Updates an installation of the user'
 Set-ItemProperty "HKCU:\$uninstall\DSD Nexus_is1" DisplayVersion '0.0.1'
