@@ -29,6 +29,7 @@
 #include "sa_threads.h"
 #endif
 
+#include <libsautil/log.h>
 #include <libsautil/mem.h>
 
 #include "sa_tpool_internal.h"
@@ -595,7 +596,7 @@ sa_tpool *sa_tpool_init(int n)
 cleanup:
     {
         int j_idx;
-        fprintf(stderr, "sa_tpool: failed to start worker thread\n");
+        sa_log(NULL, SA_LOG_ERROR, "sa_tpool: failed to start worker thread\n");
         p->shutdown = 1;
         mtx_unlock(&p->pool_m);
         for (j_idx = 0; j_idx < t_idx; j_idx++) {

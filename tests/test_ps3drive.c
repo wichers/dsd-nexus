@@ -22,11 +22,13 @@
  */
 
 #include <libps3drive/ps3drive.h>
+#include <libsautil/log.h>
 
 #include "ps3drive_crypto.h"
 #include "ps3drive_internal.h"
 #include "ps3drive_keys.h"
 
+#include <sg_cmds_ps3.h>
 #include <sg_pt.h>
 #include <sg_unaligned.h>
 
@@ -36,6 +38,7 @@
 #include <cmocka.h>
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 /* =============================================================================
@@ -276,6 +279,65 @@ static void test_exchange_rejects_key_confirmation(void **state)
     assert_exchange_fails(*state, 3);
 }
 
+/* =============================================================================
+ * Log
+ * ===========================================================================*/
+
+static char g_log[4096];
+
+static void capture_log(void *context, int level, const char *fmt, va_list args)
+{
+    size_t used = strlen(g_log);
+
+    (void)context;
+    if (level <= SA_LOG_INFO)
+        vsnprintf(g_log + used, sizeof(g_log) - used, fmt, args);
+}
+
+static int setup_log(void **state)
+{
+    g_log[0] = '\0';
+    sa_log_set_callback(capture_log);
+    return setup(state);
+}
+
+static int teardown_log(void **state)
+{
+    sa_log_set_callback(sa_log_default_callback);
+    return teardown(state);
+}
+
+static void test_verbosity_decides_what_is_logged(void **state)
+{
+    static const uint16_t types[] = { 0x01, 0x10 };
+    static const uint8_t data[17] = { [15] = 0xaa, [16] = 0xbb };
+
+    set_layers(2, types, 2);
+    assert_int_equal(ps3drive_select_sacd_layer(*state), PS3DRIVE_OK);
+    ps3drive_set_verbose(*state, 2);
+    ps3drive_debug_hex(*state, "data", data, sizeof(data));
+    assert_string_equal(g_log, "");
+
+    ps3drive_set_verbose(*state, 3);
+    ps3drive_debug_hex(*state, "data", data, sizeof(data));
+    assert_non_null(strstr(g_log, "aa \nbb \n"));
+}
+
+/* The command layer has its own log function */
+static void test_commands_are_logged(void **state)
+{
+    uint8_t response[16];
+
+    (void)state;
+    assert_int_equal(sg_ll_ps3_read_disc_structure(3, 0, 0, 0, 0x90, 0, 0, response, sizeof(response),
+                                                   0, 0), 0);
+    assert_string_equal(g_log, "");
+
+    assert_int_equal(sg_ll_ps3_read_disc_structure(3, 0, 0, 0, 0x90, 0, 0, response, sizeof(response),
+                                                   0, 1), 0);
+    assert_non_null(strstr(g_log, "ad 00 "));
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -284,6 +346,8 @@ int main(void)
         cmocka_unit_test_setup_teardown(test_exchange_rejects_certificate_type, setup, teardown),
         cmocka_unit_test_setup_teardown(test_exchange_rejects_certificate_signature, setup, teardown),
         cmocka_unit_test_setup_teardown(test_exchange_rejects_key_confirmation, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_verbosity_decides_what_is_logged, setup_log, teardown_log),
+        cmocka_unit_test_setup_teardown(test_commands_are_logged, setup_log, teardown_log),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -295,7 +295,7 @@ uint8_t ps3drive_checksum(const uint8_t *data, int len);
 /**
  * @brief Debug print hex dump.
  *
- * Prints hex dump of data to stderr if verbose level is high enough.
+ * Logs a hex dump of data with sa_log() if verbose level is high enough.
  *
  * @param[in] handle  Drive handle (for verbose level)
  * @param[in] prefix  Prefix string
@@ -308,7 +308,7 @@ void ps3drive_debug_hex(ps3drive_t *handle, const char *prefix,
 /**
  * @brief Debug print message.
  *
- * Prints message to stderr if verbose level is high enough.
+ * Logs message with sa_log() if verbose level is high enough.
  *
  * @param[in] handle  Drive handle (for verbose level)
  * @param[in] level   Required verbose level (1, 2, or 3)

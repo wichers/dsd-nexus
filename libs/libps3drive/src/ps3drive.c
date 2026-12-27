@@ -36,6 +36,7 @@
 #include <sg_cmds_mmc.h>
 #include <sg_cmds_ps3.h>
 
+#include <libsautil/log.h>
 #include <libsautil/macros.h>
 
 /* ============================================================================
@@ -150,27 +151,28 @@ void ps3drive_debug(ps3drive_t *handle, int level, const char *fmt, ...)
     }
 
     va_start(args, fmt);
-    vfprintf(stderr, fmt, args);
+    /* The verbosity of the handle has already chosen the message, so it has the level that is on by default */
+    sa_vlog(NULL, SA_LOG_INFO, fmt, args);
     va_end(args);
 }
 
 void ps3drive_debug_hex(ps3drive_t *handle, const char *prefix,
                          const uint8_t *data, size_t len)
 {
+    char line[16 * 3 + 1];
     size_t i;
 
-    if (handle == NULL || handle->verbose < 3 || data == NULL) {
+    if (data == NULL) {
         return;
     }
 
-    fprintf(stderr, "%s (%zu bytes):\n", prefix, len);
+    ps3drive_debug(handle, 3, "%s (%zu bytes):\n", prefix, len);
     for (i = 0; i < len; i++) {
-        if (i > 0 && (i % 16) == 0) {
-            fprintf(stderr, "\n");
+        snprintf(line + (i % 16) * 3, 4, "%02x ", data[i]);
+        if (i % 16 == 15 || i == len - 1) {
+            ps3drive_debug(handle, 3, "%s\n", line);
         }
-        fprintf(stderr, "%02x ", data[i]);
     }
-    fprintf(stderr, "\n");
 }
 
 /* ============================================================================
