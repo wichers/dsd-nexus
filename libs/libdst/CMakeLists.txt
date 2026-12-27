@@ -20,7 +20,7 @@ set(LIBDST_SOURCES
 if(APPLE)
     # Universal builds compile each source for several architectures
     set(LIBDST_X86_PREFIX "-Xarch_x86_64;")
-elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|x64")
+elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|x64|i[3-6]86")
     set(LIBDST_NOT_X86 TRUE)
 endif()
 if(MSVC)
@@ -29,6 +29,8 @@ if(MSVC)
         set_source_files_properties(src/dst_lanes_avx2.c PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     endif()
 elseif(NOT LIBDST_NOT_X86)
+    # 32-bit toolchains commonly target CPUs without SSE2
+    set_source_files_properties(src/dst_lanes_sse2.c PROPERTIES COMPILE_OPTIONS "${LIBDST_X86_PREFIX}-msse2")
     set_source_files_properties(src/dst_lanes_sse41.c PROPERTIES COMPILE_OPTIONS "${LIBDST_X86_PREFIX}-msse4.1")
     set_source_files_properties(src/dst_lanes_avx.c PROPERTIES COMPILE_OPTIONS "${LIBDST_X86_PREFIX}-mavx")
     set_source_files_properties(src/dst_lanes_avx2.c PROPERTIES COMPILE_OPTIONS "${LIBDST_X86_PREFIX}-mavx2")

@@ -44,6 +44,13 @@ static cpu_t detect(void)
 #define HAS(feature) (HAS_##feature)
 #endif
 
+/* Part of x86-64, but 32-bit builds also start on CPUs without it */
+#ifdef __i386__
+#define HAS_SSE2 __builtin_cpu_supports("sse2")
+#else
+#define HAS_SSE2 1
+#endif
+
 const dst_lanes_impl_t *dst_lanes_variant(int index)
 {
 #ifndef _MSC_VER
@@ -55,7 +62,7 @@ const dst_lanes_impl_t *dst_lanes_variant(int index)
         return &dst_lanes_avx;
     if (HAS(sse41) && index-- == 0)
         return &dst_lanes_sse41;
-    return index == 0 ? &dst_lanes_sse2 : NULL;
+    return HAS_SSE2 && index == 0 ? &dst_lanes_sse2 : NULL;
 }
 
 #elif DST_LANES_NEON

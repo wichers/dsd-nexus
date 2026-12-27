@@ -70,13 +70,14 @@ comment of `dst_lanes_template.h` explains the arithmetic.
 
 | Variant | Runs on |
 |---|---|
-| `avx2` | x86-64 with AVX2; the only one with 256-bit vectors |
-| `avx` | x86-64 with AVX; the `sse41` code in a denser encoding |
-| `sse41` | x86-64 with SSE4.1 |
-| `sse2` | Every x86-64 CPU |
+| `avx2` | x86 with AVX2; the only one with 256-bit vectors |
+| `avx` | x86 with AVX; the `sse41` code in a denser encoding |
+| `sse41` | x86 with SSE4.1 |
+| `sse2` | Every x86-64 CPU, and 32-bit x86 with SSE2 |
 | `neon` | 64-bit ARM, and 32-bit ARM with NEON |
 
 - `dst_lanes_variant()` checks the CPU at run time, so one binary serves them all.
+- 32-bit x86 needs GCC or Clang; MSVC builds for it have no lane decoder.
 - Other architectures, big-endian ARM included, use the single-frame decoder only.
 - `libs/libdst/CMakeLists.txt` sets the compiler flags of each variant's source file.
   Nothing outside those files may be compiled with them.
@@ -99,7 +100,7 @@ To add an architecture: write a header with the operations listed in
   and, for damaged code, with the single-frame decoder.
 - `tests/dst_encoder.c` produces the frames.
 - To cover a variant the build machine lacks, run the test under a CPU emulator, such as
-  `qemu-x86_64 -cpu phenom` or `qemu-aarch64`.
+  `qemu-x86_64 -cpu phenom`, `qemu-i386 -cpu n270` or `qemu-aarch64`.
 
 ## libdsdpcm: DSD-to-PCM conversion
 
@@ -131,6 +132,7 @@ To add an architecture: write a header with the operations listed in
 | `linux` | Builds and tests on the oldest supported Debian and CentOS Stream, and makes the packages |
 | `linux-packages` | Installs the packages in clean containers of each supported distribution, starts the programs and mounts a directory |
 | `appimage` | Starts the AppImage on distributions without a package, old and new |
+| `linux-x86` | Builds and tests for 32-bit x86, without making packages |
 | `windows` | Builds and tests natively on x64 and Arm64, makes the installers and tests them |
 | `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
 | `passed` | Succeeds when all of these did. A pull request to `main` requires it. |
