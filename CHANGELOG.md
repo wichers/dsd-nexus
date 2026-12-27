@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Windows:** the installer can install for the current user only, without administrator rights.
+- **Windows:** the installer updates an existing installation, and can make a desktop shortcut.
+
+### Changed
+
+- **Windows:** the installer includes the Visual C++ runtime.
+- **Windows:** the options of the installer on the command line are those of Inno Setup.
+
 ## 0.3.1
 
 ### Changed for programs that use the libraries

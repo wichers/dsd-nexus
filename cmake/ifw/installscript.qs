@@ -1,5 +1,5 @@
 // Qt Installer Framework - install script for DSD Nexus
-// Creates platform-specific shortcuts and integrations
+// Puts the application where macOS expects it
 
 function Component()
 {
@@ -10,24 +10,7 @@ Component.prototype.createOperations = function()
 {
     component.createOperations();
 
-    if (systemInfo.productType === "windows") {
-        // Start Menu shortcut for Nexus Forge
-        component.addOperation("CreateShortcut",
-            "@TargetDir@/bin/nexus-forge.exe",
-            "@StartMenuDir@/Nexus Forge.lnk",
-            "workingDirectory=@TargetDir@/bin",
-            "iconPath=@TargetDir@/bin/nexus-forge.exe",
-            "iconId=0",
-            "description=DSD Audio Toolkit");
-
-        // Start Menu shortcut for Maintenance Tool (uninstall/update)
-        component.addOperation("CreateShortcut",
-            "@TargetDir@/maintenancetool.exe",
-            "@StartMenuDir@/Uninstall DSD Nexus.lnk",
-            "workingDirectory=@TargetDir@",
-            "description=Uninstall or update DSD Nexus");
-
-    } else if (systemInfo.productType === "osx" || systemInfo.productType === "macos") {
+    if (systemInfo.productType === "osx" || systemInfo.productType === "macos") {
         // Move the .app bundle to /Applications as a real app (not a symlink)
         // IFW undoes operations in reverse order during uninstall/update
         component.addOperation("Execute",

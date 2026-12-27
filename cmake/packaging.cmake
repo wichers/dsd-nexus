@@ -1,14 +1,14 @@
 # =============================================================================
-# CPack / Qt Installer Framework (IFW) packaging configuration
+# CPack packaging configuration
 # =============================================================================
 #
 # Usage:
-#   cmake -B build -DCPACK_IFW_ROOT=C:/Qt/Tools/QtInstallerFramework/4.x ...
 #   cmake --build build --config Release
-#   cd build && cpack -G IFW -C Release
+#   cd build && cpack -C Release
 #
-# The IFW generator requires the Qt Installer Framework tools (binarycreator).
-# Set CPACK_IFW_ROOT or add the QtIFW bin/ directory to PATH.
+# Windows: needs Inno Setup 6.3 and CMake 3.27, or later versions.
+# macOS:   the installer needs the Qt Installer Framework (IFW). Set CPACK_IFW_ROOT
+#          or add its bin/ directory to PATH.
 # =============================================================================
 
 # -- CPack metadata -----------------------------------------------------------
@@ -48,7 +48,7 @@ set(CPACK_DEB_COMPONENT_INSTALL ON)
 set(CPACK_RPM_COMPONENT_INSTALL ON)
 
 if(WIN32)
-    set(CPACK_GENERATOR "IFW")
+    set(CPACK_GENERATOR "INNOSETUP")
 elseif(APPLE)
     set(CPACK_GENERATOR "IFW;DragNDrop;TGZ")
 else()
@@ -60,10 +60,16 @@ endif()
 if(WIN32)
     if(CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64")
         set(_arch "win-arm64")
+        set(CPACK_INNOSETUP_ARCHITECTURE "arm64")
     elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
         set(_arch "win64")
+        set(CPACK_INNOSETUP_ARCHITECTURE "x64")
+        # Also on Arm64, which runs x64 programs
+        set(CPACK_INNOSETUP_SETUP_ArchitecturesAllowed "x64compatible")
+        set(CPACK_INNOSETUP_SETUP_ArchitecturesInstallIn64BitMode "x64compatible")
     else()
         set(_arch "win32")
+        set(CPACK_INNOSETUP_ARCHITECTURE "x86")
     endif()
     set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${_arch}-setup")
 elseif(APPLE)
@@ -81,7 +87,38 @@ elseif(APPLE)
     set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-macos-${_mac_arch}-setup")
 endif()
 
-# -- IFW-specific configuration -----------------------------------------------
+# -- Inno Setup configuration (Windows) ---------------------------------------
+
+if(WIN32)
+    set(CPACK_PACKAGE_INSTALL_DIRECTORY "DSD Nexus")
+    # Setup finds the installation to update by this name, so it must stay the same
+    set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "DSD Nexus")
+    set(CPACK_INNOSETUP_SETUP_AppName "DSD Nexus")
+    set(CPACK_INNOSETUP_SETUP_UninstallDisplayName "DSD Nexus")
+
+    # Setup asks whether to install for the user or for everyone; an update does not ask
+    set(CPACK_INNOSETUP_SETUP_PrivilegesRequired "lowest")
+    set(CPACK_INNOSETUP_SETUP_PrivilegesRequiredOverridesAllowed "dialog")
+    set(CPACK_INNOSETUP_SETUP_DisableDirPage "auto")
+
+    set(CPACK_INNOSETUP_USE_MODERN_WIZARD ON)
+    set(CPACK_INNOSETUP_PROGRAM_MENU_FOLDER ".")
+    set(CPACK_INNOSETUP_CODE_FILES "${CMAKE_SOURCE_DIR}/packaging/windows/setup.pas")
+    if(TARGET nexus-forge)
+        set(CPACK_INNOSETUP_ICON_FILE "${CMAKE_SOURCE_DIR}/extras/nexus-forge/icons/appicon.ico")
+        set(CPACK_INNOSETUP_SETUP_UninstallDisplayIcon "{app}\\\\${CMAKE_INSTALL_BINDIR}\\\\nexus-forge.exe")
+        set(CPACK_PACKAGE_EXECUTABLES "nexus-forge" "Nexus Forge")
+        set(CPACK_CREATE_DESKTOP_LINKS "nexus-forge")
+        set(CPACK_INNOSETUP_RUN_EXECUTABLES "nexus-forge")
+    endif()
+
+    # Installing the runtime for the whole system needs administrator rights
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT dsd_application)
+    include(InstallRequiredSystemLibraries)
+endif()
+
+# -- IFW-specific configuration (macOS) ---------------------------------------
 
 set(CPACK_IFW_PACKAGE_TITLE "DSD Nexus ${PROJECT_VERSION}")
 set(CPACK_IFW_PACKAGE_NAME "DSD Nexus")
@@ -92,19 +129,14 @@ set(CPACK_IFW_PACKAGE_MAINTENANCE_TOOL_NAME "maintenancetool")
 # Installer icon
 if(APPLE AND EXISTS "${CMAKE_SOURCE_DIR}/extras/nexus-forge/icons/appicon.icns")
     set(CPACK_IFW_PACKAGE_ICON "${CMAKE_SOURCE_DIR}/extras/nexus-forge/icons/appicon.icns")
-elseif(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/extras/nexus-forge/icons/appicon.ico")
-    set(CPACK_IFW_PACKAGE_ICON "${CMAKE_SOURCE_DIR}/extras/nexus-forge/icons/appicon.ico")
 endif()
 
 # Default install location
-if(WIN32 OR APPLE)
+if(APPLE)
     set(CPACK_IFW_TARGET_DIRECTORY "@ApplicationsDir@/DSD Nexus")
 else()
     set(CPACK_IFW_TARGET_DIRECTORY "@HomeDir@/nexus-forge")
 endif()
-
-# Allow users to add start menu / desktop shortcuts
-set(CPACK_IFW_PACKAGE_START_MENU_DIRECTORY "DSD Nexus")
 
 # =============================================================================
 # Linux packaging: DEB / RPM
@@ -261,7 +293,9 @@ endif()
 
 unset(CPack_CMake_INCLUDED)
 include(CPack)
-include(CPackIFW OPTIONAL RESULT_VARIABLE _cpack_ifw_included)
+if(APPLE)
+    include(CPackIFW OPTIONAL RESULT_VARIABLE _cpack_ifw_included)
+endif()
 
 # -- Component definitions (must come AFTER include(CPack)) -------------------
 
@@ -274,6 +308,10 @@ else()
     set(_app_desc "DSD shared library (dsd.dll)")
 endif()
 
+# Inno Setup selects the components of the first type
+cpack_add_install_type(standard DISPLAY_NAME "Application and command-line tools")
+cpack_add_install_type(full DISPLAY_NAME "Everything, with development files")
+
 cpack_add_component(dsd_application
     DISPLAY_NAME "${_app_display}"
     DESCRIPTION "${_app_desc}"
@@ -285,6 +323,7 @@ cpack_add_component(dsd_clitools
     DISPLAY_NAME "Command-Line Tools"
     DESCRIPTION "dsdctl, ps3drive-tool, and sacd-vfs command-line utilities"
     DEPENDS dsd_application
+    INSTALL_TYPES standard full
 )
 
 # Development files component
@@ -293,6 +332,7 @@ cpack_add_component(dsd_development
     DESCRIPTION "C headers and import library (libdsd.lib) for development"
     DISABLED
     DEPENDS dsd_application
+    INSTALL_TYPES full
 )
 
 # -- IFW component customisation (only when CPackIFW was loaded) --------------

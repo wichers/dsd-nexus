@@ -148,27 +148,34 @@ cmake --install build --config Release --prefix /path/to/install
 
 ## Creating an Installer (Windows)
 
-The project uses [Qt Installer Framework](https://doc.qt.io/qtinstallerframework/) (QtIFW) via CMake's CPack IFW generator to produce a Windows installer with component selection.
+The project uses [Inno Setup](https://jrsoftware.org/isinfo.php) via CMake's CPack generator to produce a Windows installer with component selection.
+
+### Installing and Updating
+
+- Setup asks whether to install for the current user or for everyone. Only the second needs administrator rights.
+- An existing installation is updated in its own directory, with the same choice.
+- Setup removes an installation made with the Qt Installer Framework (version 0.3.1 and older) first. If it is in `Program Files`, Windows asks for administrator rights.
+- Without questions: `dsd-nexus-<version>-win64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES`, with `/ALLUSERS` or `/CURRENTUSER` for a new installation. See the [other options](https://jrsoftware.org/ishelp/topic_setupcmdline.htm).
 
 ### Prerequisites
 
 1. **Qt6** -- shared libraries (already required for building nexus-forge)
-2. **Qt Installer Framework** -- install via Qt Maintenance Tool or download from [qt.io](https://download.qt.io/official_releases/qt-installer-framework/)
+2. **Inno Setup** 6.3 or later -- download from [jrsoftware.org](https://jrsoftware.org/isdl.php)
+3. **CMake** 3.27 or later
 
 ### Building the Installer
 
 ```bash
-# Configure with Qt and QtIFW paths
+# Configure with the Qt path
 cmake -B build -G "Visual Studio 17 2022" -A x64 \
-    -DCMAKE_PREFIX_PATH=C:/Qt/6.10.2/msvc2022_64 \
-    -DCPACK_IFW_ROOT=C:/Qt/Tools/QtInstallerFramework/4.10
+    -DCMAKE_PREFIX_PATH=C:/Qt/6.10.2/msvc2022_64
 
 # Build
 cmake --build build --config Release
 
 # Create installer
 cd build
-cpack -G IFW -C Release
+cpack -C Release
 ```
 
 The installer is output as `build/dsd-nexus-<version>-win64-setup.exe`.
@@ -182,19 +189,19 @@ The installer presents three selectable components:
 
 | Component | Contents | Default |
 |-----------|----------|---------|
-| **Nexus Forge Application** | nexus-forge.exe, dsd.dll, Qt6 runtime DLLs and plugins | Always installed |
+| **Nexus Forge Application** | nexus-forge.exe, dsd.dll, Qt6 and Visual C++ runtime DLLs, Qt6 plugins | Always installed |
 | **Command-Line Tools** | dsdctl.exe, ps3drive-tool.exe, sacd-vfs.exe | Selected |
 | **Development Files** | C headers, dsd.lib import library, pkg-config and CMake config files | Not selected |
 
 ### How It Works
 
 - **windeployqt** runs automatically as a post-build step when nexus-forge is compiled. It scans the executable for Qt module dependencies and stages all required Qt DLLs and plugins into `build/qt_deploy/`.
-- **CPack** collects all install targets (executables, libraries, headers) organized by component and feeds them to the QtIFW `binarycreator` tool to produce the final installer.
-- The packaging configuration lives in [cmake/packaging.cmake](cmake/packaging.cmake).
+- **CPack** collects all install targets (executables, libraries, headers) organized by component and feeds them to the Inno Setup compiler to produce the final installer.
+- The packaging configuration lives in [cmake/packaging.cmake](cmake/packaging.cmake), and the code that Setup runs in [packaging/windows/setup.pas](packaging/windows/setup.pas).
 
 ### Fallback
 
-If QtIFW is not installed, you can still create a tarball/zip:
+If Inno Setup is not installed, you can still create a tarball/zip:
 
 ```bash
 cd build
