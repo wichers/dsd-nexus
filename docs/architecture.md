@@ -130,7 +130,7 @@ To add an architecture: write a header with the operations listed in
 |---|---|
 | `linux` | Builds and tests on the oldest supported Debian and CentOS Stream, and makes the packages |
 | `linux-packages` | Installs the packages in clean containers of each supported distribution, starts the programs and mounts a directory |
-| `windows` | Builds and tests natively on x64 and Arm64, and makes the installers |
+| `windows` | Builds and tests natively on x64 and Arm64, makes the installers and tests them |
 | `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
 | `release` | Tags only: creates a draft release with all packages |
 
@@ -138,6 +138,9 @@ To add an architecture: write a header with the operations listed in
   `FUSE_STATIC`. This builds the libraries in. The names of their packages differ between releases of
   Debian, so packages that depend on them install on one release only.
 - CI does not mount anything on Windows and macOS. The installers are not signed.
+- `packaging/windows/test-installer.ps1` tests the Windows installer: replacing an installation of the
+  Qt Installer Framework, updating, installing for everyone and as a user without administrator
+  rights, and uninstalling. It installs on the computer it runs on, so leave it to CI.
 - To test Linux packages locally: `.github/scripts/test-linux-packages.sh debian:trixie <directory>`.
 
 ### Making a release

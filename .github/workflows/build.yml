@@ -98,8 +98,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: x64, runner: windows-2022, platform: x64, qt_host: windows, qt_arch: win64_msvc2022_64, qt_dir: msvc2022_64 }
-          - { name: Arm64, runner: windows-11-arm, platform: ARM64, qt_host: windows_arm64, qt_arch: win64_msvc2022_arm64, qt_dir: msvc2022_arm64 }
+          - { name: x64, runner: windows-2022, platform: x64, qt_host: windows, qt_arch: win64_msvc2022_64, qt_dir: msvc2022_64, installer: win64 }
+          - { name: Arm64, runner: windows-11-arm, platform: ARM64, qt_host: windows_arm64, qt_arch: win64_msvc2022_arm64, qt_dir: msvc2022_arm64, installer: win-arm64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -113,15 +113,11 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - name: Install Qt and Qt Installer Framework
+      - name: Install Qt
         run: |
           pip install aqtinstall==$env:AQT_VERSION
           python -m aqt install-qt ${{ matrix.qt_host }} desktop $env:QT_VERSION ${{ matrix.qt_arch }} -O C:\Qt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m aqt install-tool windows desktop tools_ifw -O C:\Qt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $ifw = Get-ChildItem C:\Qt\Tools\QtInstallerFramework -Directory | Select-Object -First 1
-          "IFW_ROOT=$($ifw.FullName -replace '\\', '/')" >> $env:GITHUB_ENV
       - name: Install WinFsp
         env:
           GH_TOKEN: ${{ github.token }}
@@ -133,8 +129,7 @@ jobs:
 
       - name: Build
         run: |
-          cmake -B build -A ${{ matrix.platform }} `
-              "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/${{ matrix.qt_dir }}" "-DCPACK_IFW_ROOT=$env:IFW_ROOT"
+          cmake -B build -A ${{ matrix.platform }} "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/${{ matrix.qt_dir }}"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build --config Release --parallel
       - name: Test
@@ -147,7 +142,16 @@ jobs:
           }
       - name: Package
         working-directory: build
-        run: cpack -G IFW -C Release
+        run: cpack -C Release
+      - name: Test the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The last release with the Qt Installer Framework, which Setup has to replace
+          $old = 'dsd-nexus-0.3.1-${{ matrix.installer }}-setup.exe'
+          gh release download 0.3.1 -p $old
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          packaging/windows/test-installer.ps1 (Get-Item build/*-setup.exe) $old
 
       - uses: actions/upload-artifact@v7
         with:
