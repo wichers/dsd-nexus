@@ -10,7 +10,7 @@
 
 #include "dst_lanes.h"
 
-#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
 #define DST_LANES_X86 1
 #else
 #define DST_LANES_X86 0
