@@ -100,11 +100,12 @@ try {
     New-Item $public -ItemType Directory | Out-Null
     icacls $public /grant "${name}:(OI)(CI)F" | Out-Null
     Copy-Item $Setup "$public\setup.exe"
-    # The directory of the user is only known in its own session
+    # The process gets the environment of this one, with a directory that the user cannot write to
     Set-Content "$public\install.cmd" @(
+        "set TEMP=$public"
+        "set TMP=$public"
         "`"$public\setup.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$public\setup.log`""
-        "echo %errorlevel%> `"$public\code.txt`""
-        "`"%LOCALAPPDATA%\Programs\DSD Nexus\bin\dsdctl.exe`" --version > `"$public\version.txt`""
+        ">`"$public\code.txt`" echo %errorlevel%"
     )
     $log = "$public\setup.log"
     $credential = [pscredential]::new($name, $secure)
@@ -112,7 +113,8 @@ try {
         -LoadUserProfile -WorkingDirectory $public -PassThru
     Check 'Setup ends' ($process.WaitForExit(300000))
     Check 'Setup succeeds' ((Get-Content "$public\code.txt") -eq '0')
-    Check 'dsdctl runs' ((Get-Content "$public\version.txt" -Raw) -match [regex]::Escape($version))
+    $programs = Get-Item "$env:SystemDrive\Users\$name*\AppData\Local\Programs\DSD Nexus\bin\dsdctl.exe"
+    Check 'dsdctl runs' ((& $programs --version | Out-String) -match [regex]::Escape($version))
 } finally {
     Remove-LocalUser $name
 }

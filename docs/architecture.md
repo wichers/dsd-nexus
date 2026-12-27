@@ -132,6 +132,7 @@ To add an architecture: write a header with the operations listed in
 | `linux-packages` | Installs the packages in clean containers of each supported distribution, starts the programs and mounts a directory |
 | `windows` | Builds and tests natively on x64 and Arm64, makes the installers and tests them |
 | `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
+| `passed` | Succeeds when all of these did. A pull request to `main` requires it. |
 | `release` | Tags only: creates a draft release with all packages |
 
 - The Debian job does not install the development packages of libraries that CMake can fetch, and sets

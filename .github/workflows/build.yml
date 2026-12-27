@@ -208,6 +208,15 @@ jobs:
           path: build/*-setup.dmg
           if-no-files-found: error
 
+  # The one check that main requires, so that jobs can be added and renamed freely
+  passed:
+    name: All jobs passed
+    if: always()
+    needs: [linux, linux-packages, windows, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ join(needs.*.result, ' ') }}" = 'success success success success'
+
   release:
     name: Draft release
     if: github.ref_type == 'tag'
