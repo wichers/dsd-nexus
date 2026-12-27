@@ -95,15 +95,17 @@ $name = 'dsd-nexus-test'
 $password = "A1!$([guid]::NewGuid())".Substring(0, 14)
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 New-LocalUser $name -Password $secure | Out-Null
+Add-LocalGroupMember Users $name
 $public = "$env:PUBLIC\dsd-nexus-test"
 try {
     New-Item $public -ItemType Directory | Out-Null
     icacls $public /grant "${name}:(OI)(CI)F" | Out-Null
     Copy-Item $Setup "$public\setup.exe"
-    # The process gets the environment of this one, with a directory that the user cannot write to
+    # The process gets the environment of this one, with directories that the user cannot use
     Set-Content "$public\install.cmd" @(
         "set TEMP=$public"
         "set TMP=$public"
+        "set USERPROFILE=$env:SystemDrive\Users\$name"
         "`"$public\setup.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$public\setup.log`""
         ">`"$public\code.txt`" echo %errorlevel%"
     )
@@ -113,7 +115,7 @@ try {
         -LoadUserProfile -WorkingDirectory $public -PassThru
     Check 'Setup ends' ($process.WaitForExit(300000))
     Check 'Setup succeeds' ((Get-Content "$public\code.txt") -eq '0')
-    $programs = Get-Item "$env:SystemDrive\Users\$name*\AppData\Local\Programs\DSD Nexus\bin\dsdctl.exe"
+    $programs = Get-Item "$env:SystemDrive\Users\$name\AppData\Local\Programs\DSD Nexus\bin\dsdctl.exe"
     Check 'dsdctl runs' ((& $programs --version | Out-String) -match [regex]::Escape($version))
 } finally {
     Remove-LocalUser $name
