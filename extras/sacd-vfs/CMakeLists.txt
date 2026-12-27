@@ -70,7 +70,7 @@ if(WIN32)
 
     set(FUSE_INCLUDE_DIRS "${WINFSP_INCLUDE_DIR}")
     set(FUSE_LIBRARIES "${WINFSP_LIBRARY}")
-    set(FUSE_DEFINITIONS "")
+    set(FUSE_COMPILE_OPTIONS "")
 
 else()
     # Unix: Use native libfuse3 (or macFUSE on macOS)
@@ -143,7 +143,7 @@ else()
 
         set(FUSE_INCLUDE_DIRS ${FUSE3_INCLUDE_DIRS})
         set(FUSE_LIBRARIES ${FUSE3_LIBRARIES})
-        set(FUSE_DEFINITIONS ${FUSE3_CFLAGS_OTHER})
+        set(FUSE_COMPILE_OPTIONS ${FUSE3_CFLAGS_OTHER})
 
     else()
         # Fetch libfuse from GitHub for headers
@@ -171,15 +171,15 @@ else()
             pkg_check_modules(FUSE3_SYS fuse3 QUIET)
             if(FUSE3_SYS_FOUND)
                 set(FUSE_LIBRARIES ${FUSE3_SYS_LIBRARIES})
-                set(FUSE_DEFINITIONS ${FUSE3_SYS_CFLAGS_OTHER})
+                set(FUSE_COMPILE_OPTIONS ${FUSE3_SYS_CFLAGS_OTHER})
             else()
                 message(WARNING "sacd-vfs: System libfuse3 not found. Binary will fail to link.")
                 set(FUSE_LIBRARIES "fuse3")
-                set(FUSE_DEFINITIONS "")
+                set(FUSE_COMPILE_OPTIONS "")
             endif()
         else()
             set(FUSE_LIBRARIES "fuse3")
-            set(FUSE_DEFINITIONS "")
+            set(FUSE_COMPILE_OPTIONS "")
         endif()
     endif()
 endif()
@@ -213,8 +213,8 @@ target_compile_definitions(sacd-vfs
         FUSE_USE_VERSION=35
         _FILE_OFFSET_BITS=64
         SACD_NO_DLL
-        ${FUSE_DEFINITIONS}
 )
+target_compile_options(sacd-vfs PRIVATE ${FUSE_COMPILE_OPTIONS})
 
 # Platform-specific settings
 if(WIN32)
