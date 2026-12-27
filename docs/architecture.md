@@ -100,7 +100,7 @@ To add an architecture: write a header with the operations listed in
   and, for damaged code, with the single-frame decoder.
 - `tests/dst_encoder.c` produces the frames.
 - To cover a variant the build machine lacks, run the test under a CPU emulator, such as
-  `qemu-x86_64 -cpu phenom`, `qemu-i386 -cpu n270` or `qemu-aarch64`.
+  `qemu-x86_64 -cpu phenom`, `qemu-i386 -cpu n270`, `qemu-aarch64` or `qemu-arm -cpu cortex-a9,neon=off,vfp-d32=off`.
 
 ## libdsdpcm: DSD-to-PCM conversion
 
@@ -133,6 +133,7 @@ To add an architecture: write a header with the operations listed in
 | `linux-packages` | Installs the packages in clean containers of each supported distribution, starts the programs and mounts a directory |
 | `appimage` | Starts the AppImage on distributions without a package, old and new |
 | `linux-x86` | Builds and tests for 32-bit x86, without making packages |
+| `linux-arm32` | Compiles for 32-bit ARM on x64, without making packages; tests in QEMU, on a processor with NEON and one without |
 | `windows` | Builds and tests natively on x64 and Arm64, makes the installers and tests them |
 | `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
 | `passed` | Succeeds when all of these did. A pull request to `main` requires it. |
