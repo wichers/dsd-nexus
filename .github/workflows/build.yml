@@ -185,6 +185,27 @@ jobs:
         env:
           QEMU_CPU: cortex-a9,neon=off,vfp-d32=off
 
+  # Without link-time optimization, which takes very much memory with these checks. There is no Qt, so
+  # Nexus Forge is not built.
+  sanitizers:
+    name: Memory and undefined behaviour
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+              git ca-certificates libfuse3-dev
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_ASAN=ON -DENABLE_UBSAN=ON
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)"
+
   windows:
     name: Windows ${{ matrix.name }}
     strategy:
@@ -305,15 +326,15 @@ jobs:
   passed:
     name: All jobs passed
     if: always()
-    needs: [linux, linux-packages, appimage, linux-x86, linux-arm32, windows, macos]
+    needs: [linux, linux-packages, appimage, linux-x86, linux-arm32, sanitizers, windows, macos]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ join(needs.*.result, ' ') }}" = 'success success success success success success success'
+      - run: test "${{ join(needs.*.result, ' ') }}" = 'success success success success success success success success'
 
   release:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [linux-packages, appimage, linux-x86, linux-arm32, windows, macos]
+    needs: [linux-packages, appimage, linux-x86, linux-arm32, sanitizers, windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
