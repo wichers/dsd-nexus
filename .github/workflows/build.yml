@@ -49,7 +49,15 @@ jobs:
           dnf install -y dnf-plugins-core epel-release
           dnf config-manager --set-enabled crb
           dnf install -y gcc gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
-              fuse3-devel qt6-qtbase-devel qt6-qtsvg-devel
+              meson file qt6-qtbase-devel qt6-qtsvg-devel
+      # Fedora has another version of the library than RHEL, and there is no static one to install
+      - name: Build libfuse (CentOS)
+        if: matrix.distro.package == 'rpm'
+        run: |
+          git clone --depth 1 --branch fuse-3.16.2 https://github.com/libfuse/libfuse.git /tmp/libfuse
+          meson setup /tmp/libfuse/build /tmp/libfuse --prefix=/usr --buildtype=release \
+              -Ddefault_library=static -Dutils=false -Dexamples=false -Dtests=false
+          ninja -C /tmp/libfuse/build install
 
       - uses: actions/checkout@v7
       - name: Let git read the checkout
@@ -58,7 +66,7 @@ jobs:
       - name: Build
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
-              -DFUSE_STATIC=${{ matrix.distro.package == 'deb' && 'ON' || 'OFF' }}
+              -DFUSE_STATIC=ON
           cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure -j "$(nproc)"
@@ -72,13 +80,24 @@ jobs:
           path: build/*.${{ matrix.distro.package }}
           if-no-files-found: error
 
+      # CentOS has the oldest glibc of the two
+      - name: Make the AppImage
+        if: matrix.distro.package == 'rpm'
+        run: packaging/linux/appimage.sh build
+      - uses: actions/upload-artifact@v7
+        if: matrix.distro.package == 'rpm'
+        with:
+          name: package-appimage-${{ matrix.arch.name }}
+          path: build/*.AppImage
+          if-no-files-found: error
+
   linux-packages:
     name: Install on ${{ matrix.image }} ${{ matrix.arch.name }}
     needs: linux
     strategy:
       fail-fast: false
       matrix:
-        image: ['debian:bookworm', 'debian:trixie', 'ubuntu:24.04', 'rockylinux:9']
+        image: ['debian:bookworm', 'debian:trixie', 'ubuntu:24.04', 'rockylinux:9', 'fedora:45']
         arch:
           - { name: x64, runner: ubuntu-24.04 }
           - { name: Arm64, runner: ubuntu-24.04-arm }
@@ -88,9 +107,30 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: package-${{ matrix.image == 'rockylinux:9' && 'rpm' || 'deb' }}-${{ matrix.arch.name }}
+          name: package-${{ contains('rockylinux:9 fedora:45', matrix.image) && 'rpm' || 'deb' }}-${{ matrix.arch.name }}
           path: packages
       - run: .github/scripts/test-linux-packages.sh ${{ matrix.image }} packages
+
+  appimage:
+    name: AppImage on ${{ matrix.image }} ${{ matrix.arch.name }}
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'fedora:45', 'opensuse/tumbleweed']
+        arch:
+          - { name: x64, runner: ubuntu-24.04 }
+          - { name: Arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-appimage-${{ matrix.arch.name }}
+          path: packages
+      - run: chmod +x packages/*.AppImage
+      - run: .github/scripts/test-appimage.sh ${{ matrix.image }} packages/*.AppImage
 
   windows:
     name: Windows ${{ matrix.name }}
@@ -212,15 +252,15 @@ jobs:
   passed:
     name: All jobs passed
     if: always()
-    needs: [linux, linux-packages, windows, macos]
+    needs: [linux, linux-packages, appimage, windows, macos]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ join(needs.*.result, ' ') }}" = 'success success success success'
+      - run: test "${{ join(needs.*.result, ' ') }}" = 'success success success success success'
 
   release:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [linux-packages, windows, macos]
+    needs: [linux-packages, appimage, windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Linux:** an AppImage of Nexus Forge, for distributions without a package.
+- **Fedora:** the `.rpm` packages can be installed. `sacd-vfs` needed another version of libfuse.
 - **Windows:** the installer can install for the current user only, without administrator rights.
 - **Windows:** the installer updates an existing installation, and can make a desktop shortcut.
 

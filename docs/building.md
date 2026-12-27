@@ -222,6 +222,17 @@ docker run --rm -v "$(pwd):/workspace" sacd-vfs-pkg bash -c '
 '
 ```
 
+### Building the AppImage
+
+```bash
+packaging/linux/appimage.sh build
+```
+
+- Makes `build/nexus-forge-<version>-<architecture>.AppImage` from a build with `-DCMAKE_INSTALL_PREFIX=/usr`.
+- Needs `curl`, `file` and `qmake6`. It downloads its tools; `packaging/linux/appimage.sha256` has their
+  checksums.
+- The result does not start on systems with an older glibc than the one it was built on.
+
 ### Building the Arch Package
 
 ```bash

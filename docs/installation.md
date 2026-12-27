@@ -8,7 +8,8 @@ Download the file for your system from the [latest release](https://github.com/w
 | Windows on Arm | `dsd-nexus-<version>-win-arm64-setup.exe` |
 | macOS 13 or later, Intel and Apple Silicon | `dsd-nexus-<version>-macos-universal-setup.dmg` |
 | Debian 12 or later, Ubuntu 24.04 or later | `.deb` files, `amd64` or `arm64` |
-| RHEL 9, Rocky Linux 9 and compatible | `.rpm` files, `x86_64` or `aarch64` |
+| Fedora, RHEL 9, Rocky Linux 9 and compatible | `.rpm` files, `x86_64` or `aarch64` |
+| Other Linux desktops from 2022 or later | `nexus-forge-<version>-x86_64.AppImage` or `-aarch64.AppImage` |
 | Arch Linux | [Build a package](building.md#building-the-arch-package) of `sacd-vfs` |
 
 For other systems, [build it from source](building.md).
@@ -81,11 +82,27 @@ updates them.
 sudo apt install ./*.deb
 ```
 
+**Fedora:**
+
+```bash
+sudo dnf install ./*.rpm
+```
+
 **RHEL and compatible** (Qt 6 is in EPEL):
 
 ```bash
 sudo dnf install epel-release
 sudo dnf install ./*.rpm
+```
+
+### AppImage
+
+One file with Nexus Forge, for Arch Linux, openSUSE and other distributions without a package. There is
+nothing to install; to update, replace the file.
+
+```bash
+chmod +x nexus-forge-*.AppImage
+./nexus-forge-*.AppImage
 ```
 
 ### sacd-vfs as a service

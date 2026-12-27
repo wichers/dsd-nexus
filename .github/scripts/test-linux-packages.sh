@@ -16,7 +16,8 @@ if command -v apt-get > /dev/null; then
     apt-get install -y --no-install-recommends /packages/*.deb
     apt-get install -y -qq --no-install-recommends gcc libc6-dev > /dev/null
 else
-    dnf install -y -q epel-release
+    # Fedora has Qt 6 itself
+    grep -q '^ID=.*fedora' /etc/os-release || dnf install -y -q epel-release
     dnf install -y /packages/*.rpm
     dnf install -y -q gcc
 fi
