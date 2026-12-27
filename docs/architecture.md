@@ -144,6 +144,12 @@ To add an architecture: write a header with the operations listed in
   rights, and uninstalling. It installs on the computer it runs on, so leave it to CI.
 - To test Linux packages locally: `.github/scripts/test-linux-packages.sh debian:trixie <directory>`.
 
+### Website
+
+`website/` is the project page, https://wichers.github.io/dsd-nexus/. It is plain HTML and CSS without a build
+step: open `index.html` in a browser to preview it. `.github/workflows/website.yml` publishes the folder to
+GitHub Pages when it changes on `main`. The repository setting **Pages > Source** must be **GitHub Actions**.
+
 ### Making a release
 
 1. Set the version in `project()` in `CMakeLists.txt`, in `packaging/linux/changelog` and in `packaging/arch/PKGBUILD`.
