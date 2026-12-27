@@ -152,6 +152,9 @@ footer {
 }
 .foot-links { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin-top: .75rem; }
 
+.coffee { display: inline-block; margin-top: 1.5rem; }
+.coffee img { display: block; }
+
 @media (max-width: 48rem) {
   .pair, .listing, .commands > div, .systems { grid-template-columns: 1fr; }
   pre { font-size: .75em; }
