@@ -132,6 +132,59 @@ jobs:
       - run: chmod +x packages/*.AppImage
       - run: .github/scripts/test-appimage.sh ${{ matrix.image }} packages/*.AppImage
 
+  # The checkout action has no 32-bit version, so only the build runs in the container
+  linux-x86:
+    name: Debian 12 x86 (32-bit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and test
+        run: |
+          docker run --rm --platform linux/386 -v "$PWD:/src:ro" i386/debian:bookworm linux32 sh -euc '
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+                  git ca-certificates libfuse3-dev
+              cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release
+              cmake --build /build
+              ctest --test-dir /build --output-on-failure -j "$(nproc)"'
+
+  # Compiled for ARM on x64, and only the tests are emulated. The QEMU of Debian 12 crashes in 32-bit ARM
+  # programs that use threads.
+  linux-arm32:
+    name: Debian 13 Arm (32-bit)
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          dpkg --add-architecture armhf
+          apt-get update
+          apt-get install -y --no-install-recommends crossbuild-essential-armhf cmake ninja-build pkg-config \
+              git ca-certificates libfuse3-dev:armhf libstdc++6:armhf qemu-user
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=armv7l \
+              -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++ \
+              -DCMAKE_CROSSCOMPILING_EMULATOR=qemu-arm
+          cmake --build build
+        env:
+          PKG_CONFIG_LIBDIR: /usr/lib/arm-linux-gnueabihf/pkgconfig
+      # The build leaves it out if it does not find libfuse
+      - name: Start sacd-vfs
+        run: qemu-arm build/bin/Release/sacd-vfs --help
+      - name: Test with NEON
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)"
+        env:
+          QEMU_CPU: cortex-a9
+      - name: Test without NEON
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)"
+        env:
+          QEMU_CPU: cortex-a9,neon=off,vfp-d32=off
+
   windows:
     name: Windows ${{ matrix.name }}
     strategy:
@@ -252,15 +305,15 @@ jobs:
   passed:
     name: All jobs passed
     if: always()
-    needs: [linux, linux-packages, appimage, windows, macos]
+    needs: [linux, linux-packages, appimage, linux-x86, linux-arm32, windows, macos]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "${{ join(needs.*.result, ' ') }}" = 'success success success success success'
+      - run: test "${{ join(needs.*.result, ' ') }}" = 'success success success success success success success'
 
   release:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [linux-packages, appimage, windows, macos]
+    needs: [linux-packages, appimage, linux-x86, linux-arm32, windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

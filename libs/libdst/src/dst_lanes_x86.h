@@ -1,6 +1,6 @@
 /**
  * @file dst_lanes_x86.h
- * @brief x86-64 vector operations for the lane decoder
+ * @brief x86 vector operations for the lane decoder
  *
  * The includer defines VECTOR_BITS (128 or 256) and X86_LEVEL: 20 for SSE2,
  * 41 for SSE4.1 (with SSSE3) and anything newer. The operations are documented

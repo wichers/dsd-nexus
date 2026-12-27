@@ -1,6 +1,6 @@
 /**
  * @file dst_lanes_sse2.c
- * @brief Lane decoder variant that every x86-64 CPU runs
+ * @brief Lane decoder variant for x86 CPUs with SSE2, which every x86-64 CPU has
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */

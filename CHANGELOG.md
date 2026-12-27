@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 ### Added
 
@@ -13,6 +13,11 @@
 
 - **Windows:** the installer includes the Visual C++ runtime.
 - **Windows:** the options of the installer on the command line are those of Inno Setup.
+
+### Faster
+
+- DST decoding uses SIMD on 32-bit x86 processors too, such as those of older NASes. It is more than three
+  times faster there.
 
 ## 0.3.1
 
