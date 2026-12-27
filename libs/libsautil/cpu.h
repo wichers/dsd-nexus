@@ -24,9 +24,17 @@
 #include <stddef.h>
 #include "export.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @return the number of logical CPU cores present.
  */
 SACD_API int sa_cpu_count(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SAUTIL_CPU_H */

@@ -50,9 +50,12 @@ typedef struct dsdpipe_transform_dsd2pcm_ctx_s {
     size_t dsd_frame_bytes;         /**< Input bytes per frame, all channels */
     size_t pcm_frame_bytes;         /**< Output bytes per frame, all channels */
 
-    /* The converter takes whole frames only; shorter input waits here */
-    uint8_t *pending;
-    size_t pending_size;
+    /* Input of a batch in one piece, after what was left of a frame by the
+     * previous one: the converter takes whole frames only */
+    uint8_t *dsd;
+    size_t dsd_size;
+    size_t dsd_capacity;
+    uint8_t *pcm;                   /**< Output of a batch */
 } dsdpipe_transform_dsd2pcm_ctx_t;
 
 /*============================================================================
@@ -125,8 +128,10 @@ static int dsd2pcm_transform_init(void *ctx, const dsdpipe_format_t *input_forma
     dsd2pcm_ctx->dsd_frame_bytes = dsdpipe_dsd_frame_bytes(input_format);
     dsd2pcm_ctx->pcm_frame_bytes = dsdpipe_pcm_frame_bytes(&dsd2pcm_ctx->output_format);
 
-    dsd2pcm_ctx->pending = (uint8_t *)sa_malloc(dsd2pcm_ctx->dsd_frame_bytes);
-    if (!dsd2pcm_ctx->pending) {
+    dsd2pcm_ctx->dsd_capacity = (DSDPIPE_STEP_SIZE + 1) * dsd2pcm_ctx->dsd_frame_bytes;
+    dsd2pcm_ctx->dsd = (uint8_t *)sa_malloc(dsd2pcm_ctx->dsd_capacity);
+    dsd2pcm_ctx->pcm = (uint8_t *)sa_malloc((DSDPIPE_STEP_SIZE + 1) * dsd2pcm_ctx->pcm_frame_bytes);
+    if (!dsd2pcm_ctx->dsd || !dsd2pcm_ctx->pcm) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
@@ -136,28 +141,19 @@ static int dsd2pcm_transform_init(void *ctx, const dsdpipe_format_t *input_forma
 }
 
 /**
- * @brief Convert one frame and append it to the output buffer
+ * @brief Convert the first frames of ctx->dsd to ctx->pcm
  */
-static int convert_frame(dsdpipe_transform_dsd2pcm_ctx_t *ctx, const uint8_t *dsd,
-                         dsdpipe_buffer_t *output)
+static int convert_frames(dsdpipe_transform_dsd2pcm_ctx_t *ctx, size_t frames)
 {
-    if (output->capacity - output->size < ctx->pcm_frame_bytes) {
-        return DSDPIPE_ERROR_INTERNAL;
-    }
-
-    uint8_t *pcm = output->data + output->size;
+    const size_t size = frames * ctx->dsd_frame_bytes;
     size_t samples = 0;
     int ret = ctx->use_fp64
-              ? dsdpcm_convert_fp64(ctx->decoder, dsd, ctx->dsd_frame_bytes,
-                                    (dsdpcm_sample64_t *)pcm, &samples)
-              : dsdpcm_convert_fp32(ctx->decoder, dsd, ctx->dsd_frame_bytes,
-                                    (dsdpcm_sample32_t *)pcm, &samples);
-    if (ret != DSDPCM_OK) {
-        return DSDPIPE_ERROR_PCM_CONVERT;
-    }
+              ? dsdpcm_convert_fp64(ctx->decoder, ctx->dsd, size,
+                                    (dsdpcm_sample64_t *)ctx->pcm, &samples)
+              : dsdpcm_convert_fp32(ctx->decoder, ctx->dsd, size,
+                                    (dsdpcm_sample32_t *)ctx->pcm, &samples);
 
-    output->size += ctx->pcm_frame_bytes;
-    return DSDPIPE_OK;
+    return ret == DSDPCM_OK ? DSDPIPE_OK : DSDPIPE_ERROR_PCM_CONVERT;
 }
 
 static int dsd2pcm_transform_process_batch(void *ctx,
@@ -168,39 +164,38 @@ static int dsd2pcm_transform_process_batch(void *ctx,
     dsdpipe_transform_dsd2pcm_ctx_t *dsd2pcm_ctx =
         (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
     const size_t frame_bytes = dsd2pcm_ctx->dsd_frame_bytes;
-    int result = DSDPIPE_OK;
+    size_t frames = 0;
 
+    /* An output gets the frames that its input completes */
     for (size_t i = 0; i < count; i++) {
-        const uint8_t *data = inputs[i]->data;
-        size_t size = inputs[i]->size;
-
-        outputs[i]->size = 0;
-
-        while (size > 0 && result == DSDPIPE_OK) {
-            size_t used;
-
-            if (dsd2pcm_ctx->pending_size == 0 && size >= frame_bytes) {
-                used = frame_bytes;
-                result = convert_frame(dsd2pcm_ctx, data, outputs[i]);
-            } else {
-                used = frame_bytes - dsd2pcm_ctx->pending_size;
-                if (used > size) {
-                    used = size;
-                }
-                memcpy(dsd2pcm_ctx->pending + dsd2pcm_ctx->pending_size, data, used);
-                dsd2pcm_ctx->pending_size += used;
-                if (dsd2pcm_ctx->pending_size == frame_bytes) {
-                    result = convert_frame(dsd2pcm_ctx, dsd2pcm_ctx->pending, outputs[i]);
-                    dsd2pcm_ctx->pending_size = 0;
-                }
-            }
-
-            data += used;
-            size -= used;
+        if (inputs[i]->size > dsd2pcm_ctx->dsd_capacity - dsd2pcm_ctx->dsd_size) {
+            return DSDPIPE_ERROR_INTERNAL;
         }
+        memcpy(dsd2pcm_ctx->dsd + dsd2pcm_ctx->dsd_size, inputs[i]->data, inputs[i]->size);
+        dsd2pcm_ctx->dsd_size += inputs[i]->size;
+
+        size_t complete = dsd2pcm_ctx->dsd_size / frame_bytes;
+        outputs[i]->size = (complete - frames) * dsd2pcm_ctx->pcm_frame_bytes;
+        if (outputs[i]->size > outputs[i]->capacity) {
+            return DSDPIPE_ERROR_INTERNAL;
+        }
+        frames = complete;
     }
 
-    return result;
+    int result = convert_frames(dsd2pcm_ctx, frames);
+    if (result != DSDPIPE_OK) {
+        return result;
+    }
+
+    const uint8_t *pcm = dsd2pcm_ctx->pcm;
+    for (size_t i = 0; i < count; i++) {
+        memcpy(outputs[i]->data, pcm, outputs[i]->size);
+        pcm += outputs[i]->size;
+    }
+
+    dsd2pcm_ctx->dsd_size -= frames * frame_bytes;
+    memmove(dsd2pcm_ctx->dsd, dsd2pcm_ctx->dsd + frames * frame_bytes, dsd2pcm_ctx->dsd_size);
+    return DSDPIPE_OK;
 }
 
 /**
@@ -215,18 +210,18 @@ static int dsd2pcm_transform_flush(void *ctx, dsdpipe_buffer_t *output)
         (dsdpipe_transform_dsd2pcm_ctx_t *)ctx;
     const dsdpipe_format_t *in = &dsd2pcm_ctx->input_format;
     const dsdpipe_format_t *out = &dsd2pcm_ctx->output_format;
-    size_t pending = dsd2pcm_ctx->pending_size;
+    const size_t pending = dsd2pcm_ctx->dsd_size;
 
     output->size = 0;
     if (pending == 0) {
         return DSDPIPE_OK;
     }
 
-    memset(dsd2pcm_ctx->pending + pending, DSDPIPE_DSD_SILENCE,
+    memset(dsd2pcm_ctx->dsd + pending, DSDPIPE_DSD_SILENCE,
            dsd2pcm_ctx->dsd_frame_bytes - pending);
-    dsd2pcm_ctx->pending_size = 0;
+    dsd2pcm_ctx->dsd_size = 0;
 
-    int result = convert_frame(dsd2pcm_ctx, dsd2pcm_ctx->pending, output);
+    int result = convert_frames(dsd2pcm_ctx, 1);
     if (result != DSDPIPE_OK) {
         return result;
     }
@@ -235,6 +230,10 @@ static int dsd2pcm_transform_flush(void *ctx, dsdpipe_buffer_t *output)
     uint64_t pcm_samples = (dsd_samples * out->sample_rate + in->sample_rate - 1)
                            / in->sample_rate;
     output->size = (size_t)pcm_samples * out->channel_count * (out->bits_per_sample / 8);
+    if (output->size > output->capacity) {
+        return DSDPIPE_ERROR_INTERNAL;
+    }
+    memcpy(output->data, dsd2pcm_ctx->pcm, output->size);
     return DSDPIPE_OK;
 }
 
@@ -248,7 +247,8 @@ static void dsd2pcm_transform_destroy(void *ctx)
     }
 
     dsdpcm_destroy(dsd2pcm_ctx->decoder);
-    sa_free(dsd2pcm_ctx->pending);
+    sa_free(dsd2pcm_ctx->dsd);
+    sa_free(dsd2pcm_ctx->pcm);
     sa_free(dsd2pcm_ctx);
 }
 

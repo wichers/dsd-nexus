@@ -20,17 +20,11 @@
 #pragma once
 
 #include "dsdpcm_filter_setup.h"
+#include "dsdpcm_fir.h"
+#include "pcmpcm_fir.h"
 #include <array>
 #include <cstdint>
 #include <vector>
-
-#ifndef _USE_IPP
-#include "dsdpcm_fir.h"
-#include "pcmpcm_fir.h"
-#else
-#include "dsdpcm_fir_ipp.h"
-#include "pcmpcm_fir_ipp.h"
-#endif
 
 template<typename real_t>
 class dsdpcm_converter_t {

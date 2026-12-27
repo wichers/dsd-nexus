@@ -12,6 +12,7 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/external/libdsdpcm
 # Source files
 # =============================================================================
 set(LIBDSDPCM_SOURCES
+    src/channel_workers.cpp
     src/dsdpcm_wrapper.cpp
     src/dsdpcm_fir_io.c
 )
@@ -23,6 +24,7 @@ set(LIBDSDPCM_PUBLIC_HEADERS
 
 # Private headers
 set(LIBDSDPCM_PRIVATE_HEADERS
+    src/channel_workers.h
     src/dsdpcm_internal.h
 )
 

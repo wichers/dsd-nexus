@@ -109,12 +109,6 @@ add_unit_test(test_overlay iso_builder.c)
 add_unit_test(test_dsdpcm)
 add_unit_test(test_dsdpipe dsdpipe_fixtures.c iso_builder.c dst_encoder.c dsf_expected.c)
 add_unit_test(test_dsdpipe_errors dsdpipe_fixtures.c)
-# oneTBB checks its stack with the address of a local variable, which ASan can
-# move to the heap
-if(ENABLE_ASAN)
-    set_tests_properties(test_dsdpcm test_dsdpipe test_dsdpipe_errors PROPERTIES
-        ENVIRONMENT "ASAN_OPTIONS=detect_stack_use_after_return=0")
-endif()
 add_unit_test(test_sautil)
 
 # The simulated drive replaces the POSIX pass-through functions only

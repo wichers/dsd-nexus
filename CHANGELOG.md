@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed for programs that use the libraries
+
+- libdsdpcm: the audio comes out up to one output sample earlier than in builds with Intel IPP.
+
+### Faster
+
+- DSD-to-PCM conversion uses SIMD on every x86-64 processor and on ARM. Intel IPP and TBB are no longer
+  used.
+
+### Fixed
+
+- **Conversion to 48 and 96 kHz:** the output was distorted in builds without Intel IPP.
+
 ## 0.3.0
 
 Programs that read the progress of libdsdpipe have to be compiled again, because `dsdpipe_progress_t`

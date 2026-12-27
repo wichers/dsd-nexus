@@ -70,82 +70,24 @@ Link against `libdsd` and include the headers of the library you need, such as `
 
 ### Optional System Dependencies (Linux)
 
-The build system will automatically fetch and compile external libraries (FLAC, TBB, mbedTLS) if they are not found on your system. However, using system packages is **recommended** to avoid compilation overhead and reduce build times.
+The build system will automatically fetch and compile external libraries (FLAC, mbedTLS) if they are not found on your system. However, using system packages is **recommended** to avoid compilation overhead and reduce build times.
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install pkg-config libflac-dev libtbb-dev libmbedtls-dev libfuse3-dev
+sudo apt install pkg-config libflac-dev libmbedtls-dev libfuse3-dev
 ```
 
 **Fedora/RHEL:**
 ```bash
-sudo dnf install pkgconfig flac-devel tbb-devel mbedtls-devel fuse3-devel
+sudo dnf install pkgconfig flac-devel mbedtls-devel fuse3-devel
 ```
 
 **Arch Linux:**
 ```bash
-sudo pacman -S pkgconf flac tbb mbedtls fuse3
+sudo pacman -S pkgconf flac mbedtls fuse3
 ```
 
 When these packages are installed, CMake will automatically detect and use them instead of fetching from GitHub. Note: `libfuse3-dev` is required for building the `sacd-vfs` FUSE filesystem tool.
-
-### Intel TBB (Optional, Highly Recommended for Performance)
-
-Intel TBB (Threading Building Blocks) provides **highly optimized** parallel programming utilities for multi-threaded performance. Using the official Intel oneAPI TBB can result in **better threading performance** and stability compared to older system package versions.
-
-**Installation:**
-
-Download and install Intel TBB from:
-- https://www.intel.com/content/www/us/en/developer/tools/oneapi/onetbb-download.html
-
-Or on Ubuntu/Debian via APT:
-```bash
-# Add Intel repository (if not already added)
-wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
-echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" | sudo tee /etc/apt/sources.list.d/oneAPI.list
-sudo apt update
-
-# Install TBB
-sudo apt install intel-oneapi-tbb-devel
-```
-
-After installation, source the environment:
-```bash
-source /opt/intel/oneapi/setvars.sh
-```
-
-CMake will automatically detect and use Intel TBB if available.
-
-### Intel IPP (Optional, Highly Recommended for Performance)
-
-Intel IPP (Integrated Performance Primitives) provides **highly optimized** signal processing routines for DSD to PCM conversion. Using IPP can result in **significantly faster** conversion speeds compared to the standard implementation.
-
-**Installation:**
-
-Download and install Intel IPP from:
-- https://www.intel.com/content/www/us/en/developer/tools/oneapi/ipp-download.html
-
-Or on Ubuntu/Debian via APT:
-```bash
-# Add Intel repository
-wget -O- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB | gpg --dearmor | sudo tee /usr/share/keyrings/oneapi-archive-keyring.gpg > /dev/null
-echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" | sudo tee /etc/apt/sources.list.d/oneAPI.list
-sudo apt update
-
-# Install IPP
-sudo apt install intel-oneapi-ipp-devel
-```
-
-After installation, source the environment:
-```bash
-source /opt/intel/oneapi/setvars.sh
-```
-
-CMake will automatically detect and use IPP if available. You'll see:
-```
--- Found Intel IPP at: /opt/intel/oneapi/ipp/latest
--- Building dsdpcm_core with Intel IPP optimization (static)
-```
 
 ### Qt6 for Nexus Forge GUI (Optional)
 
@@ -240,7 +182,7 @@ The installer presents three selectable components:
 
 | Component | Contents | Default |
 |-----------|----------|---------|
-| **Nexus Forge Application** | nexus-forge.exe, dsd.dll, tbb12.dll (when built with a shared oneTBB), Qt6 runtime DLLs and plugins | Always installed |
+| **Nexus Forge Application** | nexus-forge.exe, dsd.dll, Qt6 runtime DLLs and plugins | Always installed |
 | **Command-Line Tools** | dsdctl.exe, ps3drive-tool.exe, sacd-vfs.exe | Selected |
 | **Development Files** | C headers, dsd.lib import library, pkg-config and CMake config files | Not selected |
 

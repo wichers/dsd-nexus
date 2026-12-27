@@ -101,6 +101,26 @@ To add an architecture: write a header with the operations listed in
 - To cover a variant the build machine lacks, run the test under a CPU emulator, such as
   `qemu-x86_64 -cpu phenom` or `qemu-aarch64`.
 
+## libdsdpcm: DSD-to-PCM conversion
+
+| Module | Responsibility |
+|---|---|
+| `libs/libdsdpcm/src/dsdpcm_wrapper.cpp` | Public C API: checks arguments and rates |
+| `libs/libdsdpcm/src/channel_workers.cpp` | Threads that convert the channels, on a thread pool of libsautil |
+| `external/libdsdpcm/binding/` | Engine: separates the channels, converts them frame by frame and joins them |
+| `dsdpcm_converter_<type>.h` | Chain of filters for a pair of rates |
+| `dsdpcm_fir.h` | First filter: DSD to PCM, one table lookup per byte |
+| `pcmpcm_fir.h` | Later filters: decimate, or resample by 160/147 or 80/147 for multiples of 48 kHz |
+| `dsdpcm_simd.h` | Vector type and dot product for `pcmpcm_fir.h` |
+
+- Each filter keeps the end of its input for the next frame, so frames join without a gap.
+- A decoder has at most one thread per channel, among them the calling one. Several frames in one
+  call wake the threads only once; `transform_dsd2pcm.c` passes a whole batch.
+- `dsdpcm_simd.h` has versions for SSE2 and NEON and a general one. They use only what every
+  processor of the architecture has, so there is no selection at run time. 32-bit ARM uses the general
+  version for double precision, and for everything if the compiler does not target NEON.
+- `tests/test_dsdpcm.c` checks that a tone keeps its level and stays undistorted at each output rate.
+
 ## Continuous integration
 
 `.github/workflows/build.yml` builds, tests and packages every pull request and every push to

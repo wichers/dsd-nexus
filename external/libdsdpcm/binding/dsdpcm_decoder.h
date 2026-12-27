@@ -20,13 +20,10 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 
-// Use double on 64-bit architectures, float on 32-bit
-#if defined(_M_X64) || defined(_M_ARM64) || defined(__x86_64__) || defined(__aarch64__) || defined(__LP64__)
-using audio_sample = double;
-#else
-using audio_sample = float;
-#endif
+/* Calls task(0) to task(count - 1), in any order or at the same time, and returns when all are done */
+using parallel_for_t = std::function<void(size_t count, const std::function<void(size_t)>& task)>;
 
 enum class conv_type_e {
 	UNKNOWN = -1,
@@ -44,5 +41,7 @@ public:
 	double get_delay();
 	int init(size_t channels, size_t framerate, size_t dsd_samplerate, size_t pcm_samplerate, conv_type_e conv_type, bool conv_fp64, double* fir_data = nullptr, size_t fir_size = 0, size_t fir_decimation = 0);
 	void free();
-	size_t convert(const unsigned char* dsd_data, const size_t dsd_size, audio_sample* pcm_data);
+	/* Converts whole frames. sample_t is float or double. */
+	template<typename sample_t>
+	size_t convert(const unsigned char* dsd_data, const size_t dsd_size, sample_t* pcm_data, const parallel_for_t& for_each_channel);
 };
