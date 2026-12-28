@@ -6,6 +6,14 @@
 
 - libps3drive: the messages of `ps3drive_set_verbose()` go to the log of libsautil, so
   `sa_log_set_callback()` receives them. By default they still go to stderr.
+- libdsdpipe: the texts of an ID3v2.2 tag have their ID3v2.3 names in the tag list, for example `TIT2`
+  instead of `TT2`.
+
+### Fixed
+
+- A damaged ID3 tag in a DSF or DSDIFF file could crash the program.
+- ID3 tags: UTF-16 text without a byte order mark is read, and empty UTF-16 text no longer shows as "ÿþ".
+- ID3v2.2 tags: the publisher, copyright, ISRC, lyricist and arranger are read too.
 
 ## 0.3.2
 
