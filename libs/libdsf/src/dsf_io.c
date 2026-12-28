@@ -27,11 +27,16 @@
 #include <string.h>
 #include <stdio.h>
 
+#include <errno.h>
 #include <sys/stat.h>
 
 /* =============================================================================
  * File Operations
  * ===========================================================================*/
+
+static int open_error(void) {
+    return errno == ENOENT ? DSF_ERROR_FILE_NOT_FOUND : DSF_ERROR_GENERIC;
+}
 
 int dsf_io_open_write(dsf_io_t *io, const char *filename) {
     if (!io || !filename) {
@@ -43,7 +48,7 @@ int dsf_io_open_write(dsf_io_t *io, const char *filename) {
 
     io->file = sa_fopen(filename, "wb");
     if (io->file == NULL) {
-        return DSF_ERROR_GENERIC;
+        return DSF_ERROR_CANNOT_CREATE_FILE;
     }
 
     return DSF_SUCCESS;
@@ -59,7 +64,7 @@ int dsf_io_open_read(dsf_io_t *io, const char *filename) {
 
     io->file = sa_fopen(filename, "rb");
     if (io->file == NULL) {
-        return DSF_ERROR_GENERIC;
+        return open_error();
     }
 
     return DSF_SUCCESS;
@@ -75,7 +80,7 @@ int dsf_io_open_modify(dsf_io_t *io, const char *filename) {
 
     io->file = sa_fopen(filename, "r+b");
     if (io->file == NULL) {
-        return DSF_ERROR_GENERIC;
+        return open_error();
     }
 
     return DSF_SUCCESS;
@@ -119,7 +124,7 @@ int dsf_io_get_position(dsf_io_t *io, uint64_t *position) {
 
     int64_t pos = sa_ftell64(io->file);
     if (pos < 0) {
-        return DSF_ERROR_GENERIC;
+        return DSF_ERROR_SEEK;
     }
     *position = (uint64_t)pos;
     return DSF_SUCCESS;
@@ -131,7 +136,9 @@ int dsf_io_set_position(dsf_io_t *io, uint64_t position) {
     }
 
     if (sa_fseek64(io->file, (int64_t)position, SEEK_SET) != 0) {
-        return DSF_ERROR_GENERIC;
+        /* A seek writes what is still buffered, so it can also fail because the disk is full */
+        return io->mode != DSF_FILE_MODE_READ && ferror(io->file) ? DSF_ERROR_WRITE
+                                                                  : DSF_ERROR_SEEK;
     }
     return DSF_SUCCESS;
 }

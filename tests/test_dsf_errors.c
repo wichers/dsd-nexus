@@ -23,6 +23,7 @@
 #include <libsautil/compat.h>
 #include <libsautil/mem.h>
 
+#include <limits.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -306,6 +307,28 @@ static void test_metadata_pointer_outside_the_tail_is_no_metadata(void **state)
     }
 }
 
+/* The audio can still be read, but the caller can tell that a tag is missing */
+static void test_metadata_that_cannot_be_loaded(void **state)
+{
+    (void)state;
+    static uint8_t tag[200000];
+    dsf_t *handle = new_handle();
+    uint8_t *metadata = NULL;
+    uint64_t size = 0;
+    int has_metadata = -1;
+
+    make_file(GROUP, tag, sizeof(tag));
+    sa_max_alloc(sizeof(tag) - 1);
+    int ret = dsf_open(handle, TEST_FILE);
+    sa_max_alloc(INT_MAX);
+    assert_int_equal(ret, DSF_SUCCESS);
+    assert_int_equal(dsf_has_metadata(handle, &has_metadata), DSF_SUCCESS);
+    assert_int_equal(has_metadata, 0);
+    assert_int_equal(dsf_read_metadata(handle, &metadata, &size), DSF_ERROR_OUT_OF_MEMORY);
+    check_audio(handle, GROUP);
+    close_handle(handle);
+}
+
 static void test_sample_count_is_limited_to_the_audio_present(void **state)
 {
     (void)state;
@@ -577,10 +600,10 @@ static void test_failed_open_leaves_a_usable_handle(void **state)
     store_image(&image);
     assert_int_not_equal(dsf_open(handle, TEST_FILE), DSF_SUCCESS);
     assert_int_not_equal(dsf_open_modify(handle, TEST_FILE), DSF_SUCCESS);
-    assert_int_not_equal(dsf_open(handle, "no-such-directory/file.dsf"), DSF_SUCCESS);
-    assert_int_not_equal(dsf_create(handle, "no-such-directory/file.dsf", DSF_SAMPLE_FREQ_64FS,
-                                    DSF_CHANNEL_TYPE_STEREO, CHANNELS, DSF_BITS_PER_SAMPLE_1),
-                         DSF_SUCCESS);
+    assert_int_equal(dsf_open(handle, "no-such-directory/file.dsf"), DSF_ERROR_FILE_NOT_FOUND);
+    assert_int_equal(dsf_create(handle, "no-such-directory/file.dsf", DSF_SAMPLE_FREQ_64FS,
+                                DSF_CHANNEL_TYPE_STEREO, CHANNELS, DSF_BITS_PER_SAMPLE_1),
+                     DSF_ERROR_CANNOT_CREATE_FILE);
     assert_int_equal(dsf_close(handle), DSF_SUCCESS);
 
     make_file(GROUP, NULL, 0);
@@ -715,6 +738,7 @@ int main(void)
         cmocka_unit_test(test_bad_header_fields_are_refused),
         cmocka_unit_test(test_truncated_files_are_refused),
         cmocka_unit_test(test_metadata_pointer_outside_the_tail_is_no_metadata),
+        cmocka_unit_test(test_metadata_that_cannot_be_loaded),
         cmocka_unit_test(test_sample_count_is_limited_to_the_audio_present),
         cmocka_unit_test(test_info_has_the_fields_of_the_dsd_chunk),
         cmocka_unit_test(test_reading_stops_before_the_metadata),

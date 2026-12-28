@@ -543,6 +543,9 @@ int DSF_API dsf_get_audio_position(dsf_t *handle, uint64_t *position);
 /**
  * @brief Check if metadata is present
  *
+ * Metadata that could not be loaded counts as not present, dsf_read_metadata()
+ * then returns the reason.
+ *
  * @param handle File handle
  * @param has_metadata Pointer to receive result (1=yes, 0=no)
  * @return 0 on success, negative error code on failure
@@ -566,7 +569,8 @@ int DSF_API dsf_get_metadata_size(dsf_t *handle, uint64_t *metadata_size);
  * @param handle File handle
  * @param buffer Pointer to receive allocated buffer
  * @param size Pointer to receive buffer size
- * @return 0 on success, negative error code on failure
+ * @return 0 on success, DSF_ERROR_NO_METADATA if there is none, other negative
+ *         error code if it could not be loaded
  */
 int DSF_API dsf_read_metadata(dsf_t *handle, uint8_t **buffer, uint64_t *size);
 
