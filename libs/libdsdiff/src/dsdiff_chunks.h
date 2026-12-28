@@ -534,7 +534,7 @@ int dsdiff_chunk_write_diti(dsdiff_chunk_t *chunk, size_t text_length, const cha
  *
  * @param chunk Chunk file handle
  * @param tag_data ID3 tag data
- * @param tag_size Size of ID3 tag in bytes
+ * @param tag_size Size of ID3 tag in bytes, 0 for a place without a tag
  * @return 0 on success, negative error code on failure
  */
 int dsdiff_chunk_write_id3(dsdiff_chunk_t *chunk, uint8_t *tag_data, uint32_t tag_size);

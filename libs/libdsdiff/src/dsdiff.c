@@ -2357,6 +2357,7 @@ static int dsdiff_parse_file(dsdiff_t *handle) {
  */
 static int dsdiff_write_metadata(dsdiff_t *handle) {
     int ret;
+    uint32_t track_id3_end = handle->track_id3_count;
 
     if (dsdiff_is_chunk_writable(handle, handle->diin_chunk_pos)) {
         ret = dsdiff_write_diin(handle);
@@ -2381,7 +2382,16 @@ static int dsdiff_write_metadata(dsdiff_t *handle) {
         }
     }
 
-    if (handle->id3_tag_size != 0 &&
+    /*
+     * Only their order tells what the tags belong to: the first one to the file, the others to the
+     * tracks. An empty chunk takes the place of a tag that is missing in front of another one.
+     */
+    while (track_id3_end > handle->locked_track_id3_count &&
+           handle->track_id3_sizes[track_id3_end - 1] == 0) {
+        track_id3_end--;
+    }
+
+    if ((handle->id3_tag_size != 0 || track_id3_end > handle->locked_track_id3_count) &&
         dsdiff_is_chunk_writable(handle, handle->id3_chunk_pos)) {
         ret = dsdiff_chunk_write_id3(handle->io, handle->id3_tag, handle->id3_tag_size);
         if (ret != DSDIFF_SUCCESS) {
@@ -2389,13 +2399,11 @@ static int dsdiff_write_metadata(dsdiff_t *handle) {
         }
     }
 
-    for (uint32_t i = handle->locked_track_id3_count; i < handle->track_id3_count; i++) {
-        if (handle->track_id3_sizes[i] != 0) {
-            ret = dsdiff_chunk_write_id3(handle->io, handle->track_id3_tags[i],
-                                         handle->track_id3_sizes[i]);
-            if (ret != DSDIFF_SUCCESS) {
-                return ret;
-            }
+    for (uint32_t i = handle->locked_track_id3_count; i < track_id3_end; i++) {
+        ret = dsdiff_chunk_write_id3(handle->io, handle->track_id3_tags[i],
+                                     handle->track_id3_sizes[i]);
+        if (ret != DSDIFF_SUCCESS) {
+            return ret;
         }
     }
 

@@ -341,6 +341,37 @@ static int close_file(dsdpipe_sink_dsdiff_ctx_t *ctx)
     return DSDPIPE_OK;
 }
 
+/** @brief The ID3 tag of a file, not of one of its tracks */
+#define FILE_TAG UINT32_MAX
+
+/**
+ * @brief Store metadata as the ID3 tag of the file or of a track
+ * @param track_index 0-based index of the track, or FILE_TAG
+ */
+static int set_id3_tag(dsdiff_t *handle, uint32_t track_index,
+                       const dsdpipe_metadata_t *metadata, uint8_t track_number)
+{
+    uint8_t *data = NULL;
+    size_t size = 0;
+    int result = dsdpipe_id3_render(metadata, track_number, &data, &size);
+
+    if (result != DSDPIPE_OK) {
+        return result;
+    }
+
+    if (track_index == FILE_TAG) {
+        result = dsdiff_set_id3_tag(handle, data, (uint32_t)size);
+    } else {
+        result = dsdiff_set_track_id3_tag(handle, track_index, data, (uint32_t)size);
+    }
+    free(data);
+
+    if (result == DSDIFF_ERROR_OUT_OF_MEMORY) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+    return (result == DSDIFF_SUCCESS) ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
+}
+
 /**
  * @brief Create and open a new DSDIFF file
  * @param ctx Sink context
@@ -399,13 +430,8 @@ static int create_dsdiff_file(dsdpipe_sink_dsdiff_ctx_t *ctx, const char *filena
             meta = &ctx->album_metadata;
         }
         if (meta) {
-            uint8_t *id3_data = NULL;
-            size_t id3_size = 0;
-            uint8_t tn = track_number > 0 ? track_number : 1;
-            if (dsdpipe_id3_render(meta, tn, &id3_data, &id3_size) == DSDPIPE_OK) {
-                dsdiff_set_id3_tag(ctx->dsdiff_handle, id3_data, (uint32_t)id3_size);
-                free(id3_data);
-            }
+            return set_id3_tag(ctx->dsdiff_handle, FILE_TAG, meta,
+                               track_number > 0 ? track_number : 1);
         }
     }
 
@@ -453,9 +479,10 @@ static int dsdiff_sink_open(void *ctx, const char *path,
     /* Cache album metadata */
     if (metadata) {
         int result = dsdpipe_metadata_copy(&dsdiff_ctx->album_metadata, metadata);
-        if (result == DSDPIPE_OK) {
-            dsdiff_ctx->have_album_metadata = true;
+        if (result != DSDPIPE_OK) {
+            return result;
         }
+        dsdiff_ctx->have_album_metadata = true;
     }
 
     /* In edit master mode, create the single output file now */
@@ -528,7 +555,10 @@ static int dsdiff_sink_track_start(void *ctx, uint8_t track_number,
 
     /* Store track metadata */
     if (metadata) {
-        dsdpipe_metadata_copy(&dsdiff_ctx->track_metadata, metadata);
+        result = dsdpipe_metadata_copy(&dsdiff_ctx->track_metadata, metadata);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
     }
 
     if (dsdiff_ctx->edit_master) {
@@ -592,10 +622,7 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
         dsdiff_ctx->track_is_open = false;
 
         /* Write per-track ID3 tag if enabled */
-        if (dsdiff_ctx->write_id3) {
-            uint8_t *id3_data = NULL;
-            size_t id3_size = 0;
-
+        if (result == DSDPIPE_OK && dsdiff_ctx->write_id3) {
             /* Override track numbering for edit master mode
              * Selection "1,2,3,5" becomes sequential "1/4, 2/4, 3/4, 4/4"
              * tracks_written is 0-indexed at this point (before increment) */
@@ -605,17 +632,10 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
                 dsdiff_ctx->track_metadata.track_total = dsdiff_ctx->track_selection_count;
             }
 
-            /* Generate ID3 tag from track metadata
-             * track_metadata contains both album and track info */
-            if (dsdpipe_id3_render(&dsdiff_ctx->track_metadata,
-                                   sequential_track,
-                                   &id3_data, &id3_size) == DSDPIPE_OK) {
-                /* Track index is 0-based for libdsdiff API */
-                uint32_t track_index = (uint32_t)dsdiff_ctx->tracks_written;
-                dsdiff_set_track_id3_tag(dsdiff_ctx->dsdiff_handle,
-                                         track_index, id3_data, (uint32_t)id3_size);
-                free(id3_data);
-            }
+            /* track_metadata contains both album and track info */
+            result = set_id3_tag(dsdiff_ctx->dsdiff_handle,
+                                 (uint32_t)dsdiff_ctx->tracks_written,
+                                 &dsdiff_ctx->track_metadata, sequential_track);
         }
     } else {
         /* Per-track mode: finalize and close file */

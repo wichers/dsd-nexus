@@ -165,11 +165,13 @@ void vfs_disc_free(vfs_disc_t *disc)
     if (!disc) {
         return;
     }
-    vfs_disc_clear_edits(disc);
     for (int i = 0; i < VFS_AREA_COUNT; i++) {
         for (int t = 0; t < disc->areas[i].track_count; t++) {
-            sa_free(disc->areas[i].tracks[t].name);
-            sa_free(disc->areas[i].tracks[t].disc_tag.data);
+            vfs_track_t *track = &disc->areas[i].tracks[t];
+
+            vfs_track_clear_edit(track);
+            sa_free(track->name);
+            sa_free(track->disc_tag.data);
         }
         sa_free(disc->areas[i].tracks);
     }
@@ -177,27 +179,117 @@ void vfs_disc_free(vfs_disc_t *disc)
     sa_free(disc);
 }
 
-void vfs_disc_clear_edits(vfs_disc_t *disc)
-{
-    for (int i = 0; i < VFS_AREA_COUNT; i++) {
-        for (int t = 0; t < disc->areas[i].track_count; t++) {
-            vfs_track_t *track = &disc->areas[i].tracks[t];
+/* =============================================================================
+ * Edits
+ * ===========================================================================*/
 
-            sa_free(track->edited_tag.data);
-            memset(&track->edited_tag, 0, sizeof(track->edited_tag));
-            track->edited = false;
+void vfs_track_set_edit(vfs_track_t *track, vfs_tag_t tag)
+{
+    sa_free(track->edited_tag.data);
+    track->edited_tag = tag;
+    track->edited = true;
+}
+
+void vfs_track_clear_edit(vfs_track_t *track)
+{
+    sa_free(track->edited_tag.data);
+    memset(&track->edited_tag, 0, sizeof(track->edited_tag));
+    track->edited = false;
+}
+
+/** Return the next track of the disc, or NULL. Start with an index of 0. */
+static vfs_track_t *next_track(const vfs_disc_t *disc, int *index)
+{
+    int t = (*index)++;
+
+    for (int i = 0; i < VFS_AREA_COUNT; i++) {
+        if (t < disc->areas[i].track_count) {
+            return &disc->areas[i].tracks[t];
         }
+        t -= disc->areas[i].track_count;
     }
+    return NULL;
 }
 
 bool vfs_disc_has_edits(const vfs_disc_t *disc)
 {
-    for (int i = 0; i < VFS_AREA_COUNT; i++) {
-        for (int t = 0; t < disc->areas[i].track_count; t++) {
-            if (disc->areas[i].tracks[t].edited) {
-                return true;
-            }
+    const vfs_track_t *track;
+
+    for (int i = 0; (track = next_track(disc, &i)) != NULL;) {
+        if (track->edited) {
+            return true;
         }
     }
     return false;
+}
+
+void vfs_disc_clear_saved_edits(vfs_disc_t *disc)
+{
+    vfs_track_t *track;
+
+    for (int i = 0; (track = next_track(disc, &i)) != NULL;) {
+        if (!track->unsaved) {
+            vfs_track_clear_edit(track);
+        }
+    }
+}
+
+bool vfs_disc_has_unsaved_edits(const vfs_disc_t *disc)
+{
+    const vfs_track_t *track;
+
+    for (int i = 0; (track = next_track(disc, &i)) != NULL;) {
+        if (track->unsaved) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void vfs_disc_mark_saved(vfs_disc_t *disc)
+{
+    vfs_track_t *track;
+
+    for (int i = 0; (track = next_track(disc, &i)) != NULL;) {
+        track->unsaved = false;
+    }
+}
+
+void vfs_disc_mark_unsaved(vfs_disc_t *disc)
+{
+    vfs_track_t *track;
+
+    for (int i = 0; (track = next_track(disc, &i)) != NULL;) {
+        track->unsaved |= track->edited;
+    }
+}
+
+bool vfs_disc_move_unsaved_edits(vfs_disc_t *from, vfs_disc_t *to)
+{
+    bool complete = true;
+
+    for (int i = 0; i < VFS_AREA_COUNT; i++) {
+        for (int t = 0; t < from->areas[i].track_count; t++) {
+            vfs_track_t *old = &from->areas[i].tracks[t];
+            vfs_track_t *track = t < to->areas[i].track_count ? &to->areas[i].tracks[t] : NULL;
+
+            if (!old->unsaved) {
+                continue;
+            }
+            /* A track that moved belongs to another disc */
+            if (!track || track->first_frame != old->first_frame ||
+                track->frame_count != old->frame_count) {
+                complete = false;
+                continue;
+            }
+            vfs_track_clear_edit(track);
+            track->edited_tag = old->edited_tag;
+            track->edited = old->edited;
+            track->unsaved = true;
+            memset(&old->edited_tag, 0, sizeof(old->edited_tag));
+            old->edited = false;
+            old->unsaved = false;
+        }
+    }
+    return complete;
 }

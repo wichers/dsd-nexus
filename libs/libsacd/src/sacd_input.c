@@ -126,6 +126,11 @@ int sacd_input_authenticate(sacd_input_t *input)
     return input->ops->authenticate ? input->ops->authenticate(input) : SACD_INPUT_OK;
 }
 
+bool sacd_input_is_encrypted(const sacd_input_t *input)
+{
+    return input && input->ops->decrypt;
+}
+
 int sacd_input_decrypt(sacd_input_t *input, uint8_t *buffer, uint32_t sector_count)
 {
     if (!input || !buffer) {

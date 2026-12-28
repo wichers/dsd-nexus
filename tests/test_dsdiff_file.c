@@ -748,6 +748,48 @@ static void test_id3_and_manufacturer(void **state)
     dsdiff_close(file);
 }
 
+/* Only the order of the chunks tells which track a tag belongs to */
+static void test_tracks_without_id3(void **state)
+{
+    (void)state;
+    static const uint8_t third[] = "ID3 three";
+    dsdiff_t *file = NULL;
+    uint8_t *tag;
+    uint32_t size, count;
+
+    for (uint32_t last = 2; last <= 3; last++) {
+        assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_create(file, "test_gaps.dff", DSDIFF_AUDIO_DSD, 1, 1,
+                                       DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_set_track_id3_tag(file, 0, third, 2), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_set_track_id3_tag(file, last, third, 2), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_set_track_id3_tag(file, 2, third, sizeof(third)), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_clear_track_id3_tag(file, 0), DSDIFF_SUCCESS);
+        if (last > 2) {
+            assert_int_equal(dsdiff_clear_track_id3_tag(file, last), DSDIFF_SUCCESS);
+        }
+        assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+        assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_open(file, "test_gaps.dff"), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_get_id3_tag(file, &tag, &size), DSDIFF_SUCCESS);
+        assert_null(tag);
+        assert_int_equal(size, 0);
+        assert_int_equal(dsdiff_get_track_id3_count(file, &count), DSDIFF_SUCCESS);
+        assert_int_equal(count, 3);
+        for (uint32_t i = 0; i < 2; i++) {
+            assert_int_equal(dsdiff_get_track_id3_tag(file, i, &tag, &size),
+                             DSDIFF_ERROR_NO_TRACK_ID3);
+        }
+        assert_int_equal(dsdiff_get_track_id3_tag(file, 2, &tag, &size), DSDIFF_SUCCESS);
+        assert_int_equal(size, sizeof(third));
+        assert_memory_equal(tag, third, size);
+        sa_free(tag);
+        dsdiff_close(file);
+    }
+}
+
 /* =============================================================================
  * Test: Handle Lifecycle After Failures
  * ===========================================================================*/
@@ -894,6 +936,7 @@ int main(void)
     const struct CMUnitTest limit_tests[] = {
         cmocka_unit_test(test_text_getters_respect_the_buffer),
         cmocka_unit_test(test_id3_and_manufacturer),
+        cmocka_unit_test(test_tracks_without_id3),
     };
 
     const struct CMUnitTest lifecycle_tests[] = {

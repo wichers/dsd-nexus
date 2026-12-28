@@ -459,6 +459,7 @@ struct dsdpipe_s {
     void *progress_userdata;        /**< Progress callback userdata */
     dsdpipe_progress_t progress;   /**< Current progress state */
     uint64_t earlier_frames;        /**< Length of the tracks before the current one */
+    uint64_t damaged_frames;        /**< Frames of the current track that cannot be decoded */
 
     /* Activities, in progress.activities */
     dsdpipe_activity_t activities[DSDPIPE_MAX_ACTIVITIES];
@@ -647,6 +648,8 @@ char *dsdpipe_strdup(const char *src);
 
 /**
  * @brief Set a metadata string field (frees old value)
+ *
+ * All fields are UTF-8. DSDIFF files and tags can hold text that is not; it is taken as Latin-1.
  */
 int dsdpipe_metadata_set_string(char **field, const char *value);
 

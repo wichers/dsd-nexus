@@ -611,10 +611,6 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
         return result;
     }
 
-    /* Set track-specific fields */
-    metadata->track_number = track_number;
-    metadata->track_total = dsdiff_ctx->track_count;
-
     /* Get track info */
     dsdiff_track_info_t *track = &dsdiff_ctx->tracks[track_number - 1];
 
@@ -642,6 +638,10 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
         /* Free the allocated ID3 data (dsdiff_get_track_id3_tag allocates) */
         sa_free(track_id3_data);
     }
+
+    /* The numbers in the tags can be equal, and file names are made from them */
+    metadata->track_number = track_number;
+    metadata->track_total = dsdiff_ctx->track_count;
 
     uint64_t sample_count = track->end_sample - track->start_sample;
     metadata->duration_seconds = (double)sample_count / (double)dsdiff_ctx->format.sample_rate;
