@@ -1709,6 +1709,12 @@ int DOMXMLDoc_doc_end(SAX_Data* sd)
 {
 	DOM_through_SAX* dom = (DOM_through_SAX*)sd->user;
 
+	/* The data ended inside a node: it was cut off or could not be read further */
+	if (dom->error == PARSE_ERR_NONE && dom->current != NULL) {
+		dom->error = PARSE_ERR_EOF;
+		dom->line_error = sd->line_num;
+	}
+
 	if (dom->error != PARSE_ERR_NONE) {
 		SXML_CHAR* msg;
 
@@ -1851,13 +1857,11 @@ int XMLDoc_parse_file_DOM_text_as_nodes(const SXML_CHAR* filename, XMLDoc* doc, 
 	SAX_Callbacks_init_DOM(&sax);
 
 	ret = XMLDoc_parse_file_SAX(filename, &sax, &dom);
-	if (!ret) {
+	if (!ret || dom.doc == NULL) { /* 'DOMXMLDoc_doc_end' takes the document away after an error */
 		(void)XMLDoc_free(doc);
-		dom.doc = NULL;
-		return ret;
+		return FALSE;
 	}
 
-	/* TODO: Check there is no unfinished root nodes */
 	return ret;
 }
 
@@ -1876,12 +1880,11 @@ int XMLDoc_parse_buffer_DOM_text_as_nodes(const SXML_CHAR* buffer, const SXML_CH
 	SAX_Callbacks_init_DOM(&sax);
 
 	ret = XMLDoc_parse_buffer_SAX(buffer, name, &sax, &dom);
-	if (!ret) {
+	if (!ret || dom.doc == NULL) { /* 'DOMXMLDoc_doc_end' takes the document away after an error */
 		XMLDoc_free(doc);
-		return ret;
+		return FALSE;
 	}
 
-	/* TODO: Check there is no unfinished root nodes */
 	return ret;
 }
 

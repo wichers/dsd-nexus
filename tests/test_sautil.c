@@ -110,6 +110,8 @@ static void test_xml_rejects_malformed_input(void **state)
         "<!--->", "<!-->", "<!--", "<!--->text", "<?>", "<?", "<![CDATA[]>",
         "<![CDATA[>", "<!DOCTYPE[>", "<", ">", "text", "<a", "<a></b>", "</a>",
         "<a b>", "<a b=>", "<a b=\">", "<a b=\"c>", "<a b='c\">", "<a =>",
+        /* Cut off between two tags */
+        "<a>", "<a>\n", "<a><b>text</b>", "<a><b>text</b>\n  ", "<a><b/>",
     };
     (void)state;
 

@@ -60,7 +60,6 @@ struct sacd_vfs_ctx {
     vfs_source_info_t iso;      /* The files that disc was made from */
     vfs_source_info_t sidecar;
     int sidecar_error;          /* Result of reading the sidecar */
-    bool unsaved;
 };
 
 /* The lock guards the tag, the position and the audio. */
@@ -135,16 +134,15 @@ int sacd_vfs_close(sacd_vfs_ctx_t *ctx)
     vfs_disc_free(ctx->disc);
     ctx->disc = NULL;
     ctx->load_error = SACD_VFS_ERROR_NOT_OPEN;
-    ctx->unsaved = false;
     sa_freep(&ctx->iso_path);
     sa_freep(&ctx->sidecar_path);
     return SACD_VFS_OK;
 }
 
+/** Take the edits from the sidecar, except for tracks with an unsaved edit. */
 static void load_sidecar(sacd_vfs_ctx_t *ctx)
 {
-    vfs_disc_clear_edits(ctx->disc);
-    ctx->unsaved = false;
+    vfs_disc_clear_saved_edits(ctx->disc);
     ctx->sidecar_error = vfs_sidecar_load(ctx->sidecar_path, ctx->disc);
     if (ctx->sidecar_error != SACD_VFS_OK) {
         sa_log(NULL, SA_LOG_WARNING, "vfs: cannot use all tags in %s: %s\n", ctx->sidecar_path,
@@ -156,6 +154,8 @@ static void load_sidecar(sacd_vfs_ctx_t *ctx)
 static int refresh(sacd_vfs_ctx_t *ctx)
 {
     vfs_source_info_t iso, sidecar;
+    vfs_disc_t *disc = NULL;
+    int result;
 
     if (!ctx->iso_path) {
         return SACD_VFS_ERROR_NOT_OPEN;
@@ -167,7 +167,7 @@ static int refresh(sacd_vfs_ctx_t *ctx)
         const bool retry = ctx->sidecar_error != SACD_VFS_OK &&
                            ctx->sidecar_error != SACD_VFS_ERROR_FORMAT;
 
-        if (!ctx->unsaved && (retry || !vfs_source_unchanged(&sidecar, &ctx->sidecar))) {
+        if (retry || !vfs_source_unchanged(&sidecar, &ctx->sidecar)) {
             ctx->sidecar = sidecar;
             load_sidecar(ctx);
         }
@@ -177,16 +177,26 @@ static int refresh(sacd_vfs_ctx_t *ctx)
         return ctx->load_error;
     }
 
+    result = iso.is_file ? vfs_disc_load(ctx->iso_path, &disc) : SACD_VFS_ERROR_NOT_FOUND;
+    if (ctx->disc && vfs_disc_has_unsaved_edits(ctx->disc)) {
+        if (!disc) {
+            /* Nothing else has the edits. The next refresh tries again. */
+            return result;
+        }
+        if (!vfs_disc_move_unsaved_edits(ctx->disc, disc)) {
+            sa_log(NULL, SA_LOG_WARNING, "vfs: %s is another disc now, unsaved tags are lost\n",
+                   ctx->iso_path);
+        }
+    }
     vfs_disc_free(ctx->disc);
-    ctx->disc = NULL;
+    ctx->disc = disc;
     ctx->iso = iso;
     ctx->sidecar = sidecar;
-    ctx->load_error =
-        iso.is_file ? vfs_disc_load(ctx->iso_path, &ctx->disc) : SACD_VFS_ERROR_NOT_FOUND;
+    ctx->load_error = result;
     if (ctx->disc) {
         load_sidecar(ctx);
     }
-    return ctx->load_error;
+    return result;
 }
 
 int vfs_set_image(sacd_vfs_ctx_t *ctx, const char *iso_path)
@@ -581,10 +591,8 @@ int sacd_vfs_set_id3_overlay(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area, uint8_t 
         result = copy_tag(buffer, size, &tag);
     }
     if (result == SACD_VFS_OK) {
-        sa_free(track->edited_tag.data);
-        track->edited_tag = tag;
-        track->edited = true;
-        ctx->unsaved = true;
+        vfs_track_set_edit(track, tag);
+        track->unsaved = true;
     }
     mtx_unlock(&ctx->lock);
     return result;
@@ -601,10 +609,8 @@ int sacd_vfs_clear_id3_overlay(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area, uint8_
     mtx_lock(&ctx->lock);
     result = get_track(ctx, area, track_num, &track);
     if (result == SACD_VFS_OK && track->edited) {
-        sa_free(track->edited_tag.data);
-        memset(&track->edited_tag, 0, sizeof(track->edited_tag));
-        track->edited = false;
-        ctx->unsaved = true;
+        vfs_track_clear_edit(track);
+        track->unsaved = true;
     }
     mtx_unlock(&ctx->lock);
     return result;
@@ -618,31 +624,44 @@ bool sacd_vfs_has_unsaved_id3_changes(sacd_vfs_ctx_t *ctx)
         return false;
     }
     mtx_lock(&ctx->lock);
-    result = ctx->unsaved;
+    result = ctx->disc && vfs_disc_has_unsaved_edits(ctx->disc);
     mtx_unlock(&ctx->lock);
     return result;
 }
 
-/** Write the sidecar file. The caller holds the lock. */
+/** Take over what others saved and make way for a new sidecar. The caller holds the lock. */
+static int prepare_save(sacd_vfs_ctx_t *ctx)
+{
+    vfs_source_stat(ctx->sidecar_path, &ctx->sidecar);
+    load_sidecar(ctx);
+    if (ctx->sidecar_error == SACD_VFS_ERROR_FORMAT) {
+        const int result = vfs_sidecar_set_aside(ctx->sidecar_path);
+
+        if (result != SACD_VFS_OK) {
+            return result;
+        }
+        /* What could be read of it is in no sidecar now */
+        vfs_disc_mark_unsaved(ctx->disc);
+        vfs_source_stat(ctx->sidecar_path, &ctx->sidecar);
+        ctx->sidecar_error = SACD_VFS_OK;
+    }
+    return ctx->sidecar_error;
+}
+
+/** Write the sidecar file after prepare_save(). The caller holds the lock. */
 static int save_edits(sacd_vfs_ctx_t *ctx)
 {
     const char *name = ctx->iso_path;
-    int result = ctx->sidecar_error;
+    int result;
 
     for (const char *p = ctx->iso_path; *p; p++) {
         if (*p == '/' || *p == '\\') {
             name = p + 1;
         }
     }
-    if (result == SACD_VFS_ERROR_FORMAT) {
-        result = vfs_sidecar_set_aside(ctx->sidecar_path);
-    }
+    result = vfs_sidecar_save(ctx->sidecar_path, name, ctx->disc);
     if (result == SACD_VFS_OK) {
-        result = vfs_sidecar_save(ctx->sidecar_path, name, ctx->disc);
-    }
-    if (result == SACD_VFS_OK) {
-        ctx->unsaved = false;
-        ctx->sidecar_error = SACD_VFS_OK;
+        vfs_disc_mark_saved(ctx->disc);
         vfs_source_stat(ctx->sidecar_path, &ctx->sidecar);
     }
     return result;
@@ -650,7 +669,7 @@ static int save_edits(sacd_vfs_ctx_t *ctx)
 
 int sacd_vfs_save_id3_overlay(sacd_vfs_ctx_t *ctx)
 {
-    int result;
+    int result = SACD_VFS_OK;
 
     if (!ctx) {
         return SACD_VFS_ERROR_INVALID_PARAMETER;
@@ -658,8 +677,11 @@ int sacd_vfs_save_id3_overlay(sacd_vfs_ctx_t *ctx)
     mtx_lock(&ctx->lock);
     if (!ctx->disc) {
         result = SACD_VFS_ERROR_NOT_OPEN;
-    } else {
-        result = ctx->unsaved ? save_edits(ctx) : SACD_VFS_OK;
+    } else if (vfs_disc_has_unsaved_edits(ctx->disc)) {
+        result = prepare_save(ctx);
+        if (result == SACD_VFS_OK) {
+            result = save_edits(ctx);
+        }
     }
     mtx_unlock(&ctx->lock);
     return result;
@@ -677,7 +699,6 @@ static int commit_tag(sacd_vfs_file_t *file)
         return result;
     }
     mtx_lock(&ctx->lock);
-    /* Start from the edits that others made in the meantime */
     result = refresh(ctx);
     if (result == SACD_VFS_OK && !vfs_source_unchanged(&ctx->iso, &file->iso)) {
         result = SACD_VFS_ERROR_IO;
@@ -686,17 +707,18 @@ static int commit_tag(sacd_vfs_file_t *file)
         result = get_track(ctx, file->source.area, file->source.track_number, &track);
     }
     if (result == SACD_VFS_OK) {
-        const vfs_tag_t old_tag = track->edited_tag;
-        const bool old_edited = track->edited;
+        result = prepare_save(ctx);
+    }
+    if (result == SACD_VFS_OK) {
+        const vfs_track_t old = *track;
 
         track->edited_tag = tag;
         track->edited = true;
         result = save_edits(ctx);
         if (result == SACD_VFS_OK) {
-            tag = old_tag;
+            tag = old.edited_tag;
         } else {
-            track->edited_tag = old_tag;
-            track->edited = old_edited;
+            *track = old;
         }
     }
     mtx_unlock(&ctx->lock);

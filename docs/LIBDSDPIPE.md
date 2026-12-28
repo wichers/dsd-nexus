@@ -69,6 +69,7 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 - There is one PCM converter. Its rate is set with `dsdpipe_set_pcm_sample_rate()` or by the `sample_rate` of the WAV sinks, and is 1/32 of the DSD rate if both are 0. Asking for different rates makes the run fail with `DSDPIPE_ERROR_INVALID_ARG`
 - The converter supports DSD rates of the 44.1 kHz family. Others fail with `DSDPIPE_ERROR_UNSUPPORTED`, see `dsdpcm_init()` for the exact limits
 - Converter state carries over from one track to the next, so tracks that follow each other play without a gap
+- A WAV file that would not fit in the 32-bit sizes of RIFF is written as RF64. The sink decides this from `duration_seconds` when the track starts, see `WAV_SINK_MAX_RIFF_AUDIO`
 
 ### 5. Multiple Simultaneous Sinks
 
@@ -146,6 +147,11 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 - Functions return `DSDPIPE_OK` (0) on success, negative error codes on failure
 - `dsdpipe_get_error_message(pipe)` returns detailed error string
 - `dsdpipe_error_string(code)` converts error code to string
+
+## Metadata
+
+- All text in `dsdpipe_metadata_t` is UTF-8. Text of a DSDIFF file or tag that is not valid UTF-8 is taken as Latin-1
+- Tracks of a DSDIFF file are numbered by their position. Track numbers in its ID3 tags are not used
 
 ## Thread Safety
 

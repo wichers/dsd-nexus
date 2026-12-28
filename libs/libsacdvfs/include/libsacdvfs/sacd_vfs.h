@@ -159,6 +159,8 @@ int SACDVFS_API sacd_vfs_open(sacd_vfs_ctx_t *ctx, const char *iso_path);
  * Notice changes of the ISO image and its XML sidecar file.
  *
  * Costs two file lookups if nothing changed. Open files keep the contents they had.
+ * Unsaved tags are kept: if the image cannot be read now, the context keeps the contents it
+ * had and the next call tries again. They are only lost if the track is not there any more.
  *
  * @param ctx  VFS context
  * @return SACD_VFS_OK if the disc is usable, error code otherwise

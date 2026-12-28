@@ -23,6 +23,7 @@
 #ifndef LIBSACD_SACD_INPUT_H
 #define LIBSACD_SACD_INPUT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -89,6 +90,9 @@ uint32_t sacd_input_total_sectors(sacd_input_t *input);
 
 /** @return SACD_INPUT_OK also for sources that need no authentication */
 int sacd_input_authenticate(sacd_input_t *input);
+
+/** @return Whether the track areas with DST audio are encrypted until sacd_input_decrypt() */
+bool sacd_input_is_encrypted(const sacd_input_t *input);
 
 /** @brief Decrypt sectors in place; does nothing for plain sources. */
 int sacd_input_decrypt(sacd_input_t *input, uint8_t *buffer, uint32_t sector_count);

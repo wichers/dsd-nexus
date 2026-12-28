@@ -6,11 +6,31 @@
 
 - libps3drive: the messages of `ps3drive_set_verbose()` go to the log of libsautil, so
   `sa_log_set_callback()` receives them. By default they still go to stderr.
+- libsacd: `sacd_init()` returns `SACD_IO_ERROR` if the contents of an area cannot be read. The disc was
+  opened as if it did not have that area.
+- libsacd: `sacd_read_raw_sectors()` fails for an area with damaged contents on a PS3 drive, instead of
+  returning sectors that are still encrypted.
+- libsacdvfs: while there are unsaved tags, a context keeps the contents of an image that
+  `sacd_vfs_refresh()` cannot read.
+- libdsdpipe: a run fails with `DSDPIPE_ERROR_DST_DECODE` if no frame of a track can be decoded.
 - libdsdpipe: the texts of an ID3v2.2 tag have their ID3v2.3 names in the tag list, for example `TIT2`
   instead of `TT2`.
 
 ### Fixed
 
+- **WAV files over 4 GiB:** the size in the file was wrong, so programs played only a part or refused it.
+  They are now written as RF64.
+- **DSDIFF with several tracks:** a track was lost if two tracks had the same number in their tags, because
+  the second one replaced the file of the first.
+- **DSDIFF with several tracks:** if a track or the album had no tag, the tags of the tracks after it
+  moved to the wrong track.
+- **FLAC:** titles and names that are not UTF-8 in the source were left out.
+- A track of which nothing can be decoded was converted to silence, without an error.
+- **SACD:** an area that could not be read was missing without an error. When copying a disc with damaged
+  contents of an area from a PS3 drive, that area was still encrypted in the image.
+- **sacd-vfs:** a tag file that was cut off was overwritten with the tags before the cut. It is now set
+  aside like other damaged tag files.
+- **sacd-vfs:** tags that two programs saved for the same disc replaced each other.
 - A damaged ID3 tag in a DSF or DSDIFF file could crash the program.
 - ID3 tags: UTF-16 text without a byte order mark is read, and empty UTF-16 text no longer shows as "ÿþ".
 - ID3v2.2 tags: the publisher, copyright, ISRC, lyricist and arranger are read too.

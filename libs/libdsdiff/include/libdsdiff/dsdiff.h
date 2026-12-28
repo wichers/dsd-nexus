@@ -991,7 +991,9 @@ int DSDIFF_API dsdiff_set_id3_tag(dsdiff_t *handle, const uint8_t *tag_data, uin
  * @brief Get number of per-track ID3 tags
  *
  * Returns the count of per-track ID3 tags stored for Edit Master files.
- * Each track in an Edit Master file can have its own ID3 tag.
+ * Each track in an Edit Master file can have its own ID3 tag. In the file, the first ID3
+ * chunk belongs to the file and the others to the tracks in order. A track without a tag
+ * in front of one that has a tag gets an empty chunk, and is part of the count.
  *
  * @param handle File handle
  * @param count Pointer to receive the count

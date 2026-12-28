@@ -100,7 +100,10 @@ Edits of `Disc.iso` are saved in `Disc.iso.xml`:
 
 - Only edited tracks are listed. An empty `<Id3>` means that the tag was removed.
 - The file is replaced as a whole, and deleted when no edit is left.
-- A file that cannot be understood is renamed to `Disc.iso.xml.bad<N>`, not overwritten.
+- A file that cannot be understood, or is cut off, is renamed to `Disc.iso.xml.bad<N>`, not overwritten.
+- Saving first takes over the tags that others saved. For a track edited by both, the last to save wins.
+- Tags that are not saved yet survive a changed or unreachable image. They are only dropped, with a warning,
+  if the image is another disc now.
 
 ## Threads
 
