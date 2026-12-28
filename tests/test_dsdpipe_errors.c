@@ -23,9 +23,12 @@
 #include "id3_parser.h"
 
 #include <libdsdpipe/dsdpipe.h>
+#include <libsautil/log.h>
+#include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
 #include <libsautil/sa_threads.h>
 
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -435,11 +438,51 @@ static void test_changes_during_a_run_are_refused(void **state)
 }
 
 /* =============================================================================
+ * Refused requests
+ * ===========================================================================*/
+
+static void test_refused_selection_keeps_the_old_one(void **state)
+{
+    (void)state;
+    static const uint8_t impossible[] = {1, 0};
+    uint8_t selected[4];
+    size_t count = 0;
+    dsdpipe_t *pipe = create_pipe(2);
+
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, "1"), DSDPIPE_OK);
+    assert_int_not_equal(dsdpipe_select_tracks_str(pipe, "1,x"), DSDPIPE_OK);
+    assert_int_not_equal(dsdpipe_select_tracks(pipe, impossible, 2), DSDPIPE_OK);
+
+    assert_int_equal(dsdpipe_get_selected_tracks(pipe, selected, sizeof(selected), &count),
+                     DSDPIPE_OK);
+    assert_int_equal(count, 1);
+    assert_int_equal(selected[0], 1);
+    dsdpipe_destroy(pipe);
+}
+
+/** The caller can free the metadata whatever the result is */
+static void test_metadata_without_a_source(void **state)
+{
+    (void)state;
+    dsdpipe_metadata_t metadata;
+    dsdpipe_t *pipe = dsdpipe_create();
+    assert_non_null(pipe);
+
+    memset(&metadata, 0xA5, sizeof(metadata));
+    assert_int_equal(dsdpipe_get_album_metadata(pipe, &metadata), DSDPIPE_ERROR_NO_SOURCE);
+    dsdpipe_metadata_free(&metadata);
+    memset(&metadata, 0xA5, sizeof(metadata));
+    assert_int_equal(dsdpipe_get_track_metadata(pipe, 1, &metadata), DSDPIPE_ERROR_NO_SOURCE);
+    dsdpipe_metadata_free(&metadata);
+    dsdpipe_destroy(pipe);
+}
+
+/* =============================================================================
  * ID3 tags
  * ===========================================================================*/
 
 typedef struct tag_s {
-    uint8_t data[4096];
+    uint8_t data[32768];
     size_t size;
 } tag_t;
 
@@ -581,7 +624,7 @@ static void test_any_damage_is_survived(void **state)
 static void test_long_title(void **state)
 {
     (void)state;
-    enum { TITLE = 3000 };
+    enum { TITLE = 20000 };
     char *body = malloc(TITLE + 1);
     assert_non_null(body);
     body[0] = 3;
@@ -607,6 +650,12 @@ static void test_long_title(void **state)
     assert_int_equal(strlen(metadata.track_title), TITLE);
     dsdpipe_metadata_free(&metadata);
 
+    sa_max_alloc(TITLE / 2);
+    int result = dsdpipe_get_track_metadata(pipe, 1, &metadata);
+    sa_max_alloc(INT_MAX);
+    assert_int_equal(result, DSDPIPE_ERROR_OUT_OF_MEMORY);
+    dsdpipe_metadata_free(&metadata);
+
     for (size_t i = 0; i < SINK_COUNT; i++) {
         if (sink_available(i)) {
             assert_int_equal(s_sinks[i].add(pipe, s_sinks[i].track_file ? "out" : "text"),
@@ -628,6 +677,50 @@ static void test_long_title(void **state)
     assert_int_equal(longest, TITLE);
     free(file);
     free(body);
+}
+
+static unsigned g_warnings;
+
+static void count_warnings(void *context, int level, const char *format, va_list args)
+{
+    (void)context;
+    (void)format;
+    (void)args;
+    if (level <= SA_LOG_WARNING) {
+        g_warnings++;
+    }
+}
+
+static void test_cut_off_tag_is_logged(void **state)
+{
+    (void)state;
+    size_t size = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(size, 1);
+    tag_t tag;
+    tag_begin(&tag, 4);
+    tag_add(&tag, "TIT2", TEXT("\3Title"));
+    tag_add(&tag, "TALB", TEXT("\3Album"));
+    tag_end(&tag);
+
+    for (size_t missing = 0; missing <= 3; missing += 3) {
+        dsdpipe_metadata_t metadata;
+        dsdpipe_t *pipe = dsdpipe_create();
+        assert_non_null(pipe);
+        write_dsf("in.dsf", DSD64_RATE, 2, dsd, size, tag.data, tag.size - missing);
+
+        g_warnings = 0;
+        sa_log_set_callback(count_warnings);
+        int result = dsdpipe_set_source_dsf(pipe, "in.dsf");
+        sa_log_set_callback(sa_log_default_callback);
+        assert_int_equal(result, DSDPIPE_OK);
+        assert_int_equal(g_warnings, missing ? 1 : 0);
+
+        assert_int_equal(dsdpipe_get_track_metadata(pipe, 1, &metadata), DSDPIPE_OK);
+        assert_string_equal(metadata.track_title, "Title");
+        dsdpipe_metadata_free(&metadata);
+        dsdpipe_destroy(pipe);
+    }
+    free(dsd);
 }
 
 /* =============================================================================
@@ -653,10 +746,13 @@ int main(void)
         pipe_test(test_cancel_at_any_moment),
         pipe_test(test_run_again),
         pipe_test(test_changes_during_a_run_are_refused),
+        pipe_test(test_refused_selection_keeps_the_old_one),
+        cmocka_unit_test(test_metadata_without_a_source),
         cmocka_unit_test(test_damaged_tag_keeps_the_readable_frames),
         cmocka_unit_test(test_tag_size_beyond_the_data),
         cmocka_unit_test(test_any_damage_is_survived),
         pipe_test(test_long_title),
+        pipe_test(test_cut_off_tag_is_logged),
     };
 
     return cmocka_run_group_tests_name("dsdpipe failures", tests, NULL, NULL);

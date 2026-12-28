@@ -192,32 +192,29 @@ static char *generate_edit_master_filename(const char *base_path,
 /**
  * @brief Set DIIN metadata (disc artist, title) on DSDIFF file
  */
-static void set_diin_metadata(dsdiff_t *handle, const dsdpipe_metadata_t *metadata)
+static int set_diin_metadata(dsdiff_t *handle, const dsdpipe_metadata_t *metadata)
 {
-    if (!handle || !metadata) {
-        return;
-    }
+    int result = DSDIFF_SUCCESS;
 
     if (metadata->album_artist && metadata->album_artist[0]) {
-        dsdiff_set_disc_artist(handle, metadata->album_artist);
+        result = dsdiff_set_disc_artist(handle, metadata->album_artist);
     }
 
-    if (metadata->album_title && metadata->album_title[0]) {
-        dsdiff_set_disc_title(handle, metadata->album_title);
+    if (result == DSDIFF_SUCCESS && metadata->album_title && metadata->album_title[0]) {
+        result = dsdiff_set_disc_title(handle, metadata->album_title);
     }
+
+    return result;
 }
 
 /**
  * @brief Add standard comments to DSDIFF file
  */
-static void add_standard_comments(dsdiff_t *handle, const dsdpipe_metadata_t *metadata)
+static int add_standard_comments(dsdiff_t *handle, const dsdpipe_metadata_t *metadata)
 {
     dsdiff_comment_t comment = {0};
     char comment_text[512];
-
-    if (!handle) {
-        return;
-    }
+    int result;
 
     /* Comment 1: Source information */
     /* Use metadata date if available, otherwise use zeros */
@@ -237,7 +234,10 @@ static void add_standard_comments(dsdiff_t *handle, const dsdpipe_metadata_t *me
              (metadata && metadata->album_title) ? metadata->album_title : "Unknown");
     comment.text_length = (uint32_t)strlen(comment_text);
     comment.text = comment_text;
-    dsdiff_add_comment(handle, &comment);
+    result = dsdiff_add_comment(handle, &comment);
+    if (result != DSDIFF_SUCCESS) {
+        return result;
+    }
 
     /* Comment 2: Generator information */
     comment.comment_type = DSDIFF_COMMENT_TYPE_FILE_HISTORY;
@@ -246,7 +246,7 @@ static void add_standard_comments(dsdiff_t *handle, const dsdpipe_metadata_t *me
     snprintf(comment_text, sizeof(comment_text), "Created by libdsdpipe");
     comment.text_length = (uint32_t)strlen(comment_text);
     comment.text = comment_text;
-    dsdiff_add_comment(handle, &comment);
+    return dsdiff_add_comment(handle, &comment);
 }
 
 static int add_marker(dsdiff_t *handle, const dsdiff_marker_t *marker)
@@ -414,14 +414,19 @@ static int create_dsdiff_file(dsdpipe_sink_dsdiff_ctx_t *ctx, const char *filena
 
     /* Set DIIN metadata */
     if (metadata) {
-        set_diin_metadata(ctx->dsdiff_handle, metadata);
+        result = set_diin_metadata(ctx->dsdiff_handle, metadata);
     } else if (ctx->have_album_metadata) {
-        set_diin_metadata(ctx->dsdiff_handle, &ctx->album_metadata);
+        result = set_diin_metadata(ctx->dsdiff_handle, &ctx->album_metadata);
     }
 
     /* Add standard comments */
-    add_standard_comments(ctx->dsdiff_handle,
-                          ctx->have_album_metadata ? &ctx->album_metadata : metadata);
+    if (result == DSDIFF_SUCCESS) {
+        result = add_standard_comments(ctx->dsdiff_handle,
+                                       ctx->have_album_metadata ? &ctx->album_metadata : metadata);
+    }
+    if (result != DSDIFF_SUCCESS) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
 
     /* Set ID3 tag if enabled */
     if (ctx->write_id3) {

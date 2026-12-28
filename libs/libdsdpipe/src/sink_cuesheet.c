@@ -122,6 +122,27 @@ static char *cue_escape_string(const char *src)
     return replaced;
 }
 
+/**
+ * @brief Write a line with a quoted text; a text that is absent or empty has no line
+ * @return DSDPIPE_ERROR_OUT_OF_MEMORY if the text could not be prepared
+ */
+static int cue_write_text(FILE *fd, const char *before, const char *text, const char *after)
+{
+    char *escaped;
+
+    if (!text || !text[0]) {
+        return DSDPIPE_OK;
+    }
+
+    escaped = cue_escape_string(text);
+    if (!escaped) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+    fprintf(fd, "%s \"%s\"%s\n", before, escaped, after);
+    sa_free(escaped);
+    return DSDPIPE_OK;
+}
+
 /*============================================================================
  * Sink Operations
  *============================================================================*/
@@ -148,19 +169,12 @@ static int cue_sink_open(void *ctx, const char *path,
     }
 
     /* Store album metadata */
+    int copied = DSDPIPE_OK;
     if (metadata) {
-        if (metadata->album_title) {
-            cue_ctx->album_title = dsdpipe_strdup(metadata->album_title);
-        }
-        if (metadata->album_artist) {
-            cue_ctx->album_artist = dsdpipe_strdup(metadata->album_artist);
-        }
-        if (metadata->catalog_number) {
-            cue_ctx->catalog_number = dsdpipe_strdup(metadata->catalog_number);
-        }
-        if (metadata->genre) {
-            cue_ctx->genre = dsdpipe_strdup(metadata->genre);
-        }
+        dsdpipe_copy_string(&copied, &cue_ctx->album_title, metadata->album_title);
+        dsdpipe_copy_string(&copied, &cue_ctx->album_artist, metadata->album_artist);
+        dsdpipe_copy_string(&copied, &cue_ctx->catalog_number, metadata->catalog_number);
+        dsdpipe_copy_string(&copied, &cue_ctx->genre, metadata->genre);
         cue_ctx->year = metadata->year;
         cue_ctx->month = metadata->month;
         cue_ctx->day = metadata->day;
@@ -174,7 +188,7 @@ static int cue_sink_open(void *ctx, const char *path,
     memset(cue_ctx->tracks, 0, sizeof(cue_ctx->tracks));
 
     cue_ctx->is_open = true;
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static void cue_sink_close(void *ctx)
@@ -240,16 +254,12 @@ static int cue_sink_track_start(void *ctx, uint8_t track_number,
     cue_track_info_t *track = &cue_ctx->tracks[cue_ctx->track_count];
     track->track_number = track_number;
 
+    int copied = DSDPIPE_OK;
     if (metadata) {
-        if (metadata->track_title) {
-            track->title = dsdpipe_strdup(metadata->track_title);
-        }
-        if (metadata->track_performer) {
-            track->performer = dsdpipe_strdup(metadata->track_performer);
-        } else if (cue_ctx->album_artist && !track->performer) {
-            /* Fall back to album artist */
-            track->performer = dsdpipe_strdup(cue_ctx->album_artist);
-        }
+        dsdpipe_copy_string(&copied, &track->title, metadata->track_title);
+        dsdpipe_copy_string(&copied, &track->performer,
+                            metadata->track_performer ? metadata->track_performer
+                                                      : cue_ctx->album_artist);
         if (metadata->isrc[0]) {
             sa_strlcpy(track->isrc, metadata->isrc, sizeof(track->isrc));
         }
@@ -260,7 +270,7 @@ static int cue_sink_track_start(void *ctx, uint8_t track_number,
     cue_ctx->current_track = track_number;
     cue_ctx->track_count++;
 
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static int cue_sink_track_end(void *ctx, uint8_t track_number)
@@ -287,7 +297,7 @@ static int cue_sink_finalize(void *ctx)
 {
     dsdpipe_sink_cue_ctx_t *cue_ctx = (dsdpipe_sink_cue_ctx_t *)ctx;
     FILE *fd;
-    char *escaped;
+    int written = DSDPIPE_OK;
 
     if (!cue_ctx || !cue_ctx->is_open || !cue_ctx->path) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -326,22 +336,10 @@ static int cue_sink_finalize(void *ctx)
     }
 
     /* Write performer */
-    if (cue_ctx->album_artist && cue_ctx->album_artist[0]) {
-        escaped = cue_escape_string(cue_ctx->album_artist);
-        if (escaped) {
-            fprintf(fd, "PERFORMER \"%s\"\n", escaped);
-            sa_free(escaped);
-        }
-    }
+    dsdpipe_keep_error(&written, cue_write_text(fd, "PERFORMER", cue_ctx->album_artist, ""));
 
     /* Write title */
-    if (cue_ctx->album_title && cue_ctx->album_title[0]) {
-        escaped = cue_escape_string(cue_ctx->album_title);
-        if (escaped) {
-            fprintf(fd, "TITLE \"%s\"\n", escaped);
-            sa_free(escaped);
-        }
-    }
+    dsdpipe_keep_error(&written, cue_write_text(fd, "TITLE", cue_ctx->album_title, ""));
 
     /* Write catalog number (truncated to 16 chars, trimmed) */
     if (cue_ctx->catalog_number && cue_ctx->catalog_number[0]) {
@@ -354,24 +352,14 @@ static int cue_sink_finalize(void *ctx)
             catalog_buf[--len] = '\0';
         }
 
-        if (catalog_buf[0] != '\0') {
-            escaped = cue_escape_string(catalog_buf);
-            if (escaped) {
-                fprintf(fd, "CATALOG \"%s\"\n", escaped);
-                sa_free(escaped);
-            }
-        }
+        dsdpipe_keep_error(&written, cue_write_text(fd, "CATALOG", catalog_buf, ""));
     }
 
     /* Write audio file reference */
     {
         const char *audio_file = cue_ctx->audio_filename
                                      ? cue_ctx->audio_filename : "audio.dff";
-        escaped = cue_escape_string(audio_file);
-        if (escaped) {
-            fprintf(fd, "FILE \"%s\" WAVE\n", escaped);
-            sa_free(escaped);
-        }
+        dsdpipe_keep_error(&written, cue_write_text(fd, "FILE", audio_file, " WAVE"));
     }
 
     /* Write tracks using frame-based timing from SACD TOC */
@@ -384,22 +372,10 @@ static int cue_sink_finalize(void *ctx)
             fprintf(fd, "  TRACK %02d AUDIO\n", track->track_number);
 
             /* Track title */
-            if (track->title && track->title[0]) {
-                escaped = cue_escape_string(track->title);
-                if (escaped) {
-                    fprintf(fd, "      TITLE \"%s\"\n", escaped);
-                    sa_free(escaped);
-                }
-            }
+            dsdpipe_keep_error(&written, cue_write_text(fd, "      TITLE", track->title, ""));
 
             /* Track performer */
-            if (track->performer && track->performer[0]) {
-                escaped = cue_escape_string(track->performer);
-                if (escaped) {
-                    fprintf(fd, "      PERFORMER \"%s\"\n", escaped);
-                    sa_free(escaped);
-                }
-            }
+            dsdpipe_keep_error(&written, cue_write_text(fd, "      PERFORMER", track->performer, ""));
 
             /* ISRC */
             if (track->isrc[0]) {
@@ -433,7 +409,8 @@ static int cue_sink_finalize(void *ctx)
         }
     }
 
-    return dsdpipe_close_written_file(fd);
+    dsdpipe_keep_error(&written, dsdpipe_close_written_file(fd));
+    return written;
 }
 
 static uint32_t cue_sink_get_capabilities(void *ctx)

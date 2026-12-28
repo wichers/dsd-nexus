@@ -26,237 +26,7 @@
 #include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
 
-#include <string.h>
-#include <stdio.h>
-
-/*============================================================================
- * Constants
- *============================================================================*/
-
-/** Maximum ID3 tag buffer size */
-#define DSF_ID3_BUFFER_SIZE     8192
-
-/*============================================================================
- * ID3v2.4 Tag Generation
- *============================================================================*/
-
-/**
- * @brief Write ID3v2.4 syncsafe integer (28 bits spread across 4 bytes)
- */
-static void write_syncsafe_int(uint8_t *buf, uint32_t value)
-{
-    buf[0] = (uint8_t)((value >> 21) & 0x7F);
-    buf[1] = (uint8_t)((value >> 14) & 0x7F);
-    buf[2] = (uint8_t)((value >> 7) & 0x7F);
-    buf[3] = (uint8_t)(value & 0x7F);
-}
-
-/**
- * @brief Write ID3v2.4 frame header and UTF-8 text content
- * @return Number of bytes written, or 0 on error
- */
-static size_t write_id3_text_frame(uint8_t *buf, size_t buf_size,
-                                   const char *frame_id, const char *text)
-{
-    size_t text_len;
-    size_t frame_size;
-    size_t total_size;
-
-    if (!text || !text[0]) {
-        return 0;
-    }
-
-    text_len = strlen(text);
-    frame_size = 1 + text_len;  /* encoding byte + text */
-    total_size = 10 + frame_size;  /* header + content */
-
-    if (total_size > buf_size) {
-        return 0;
-    }
-
-    /* Frame ID (4 bytes) */
-    buf[0] = (uint8_t)frame_id[0];
-    buf[1] = (uint8_t)frame_id[1];
-    buf[2] = (uint8_t)frame_id[2];
-    buf[3] = (uint8_t)frame_id[3];
-
-    /* Frame size (syncsafe) */
-    write_syncsafe_int(buf + 4, (uint32_t)frame_size);
-
-    /* Flags (2 bytes) */
-    buf[8] = 0;
-    buf[9] = 0;
-
-    /* Encoding (UTF-8 = 3) */
-    buf[10] = 3;
-
-    /* Text content */
-#ifdef _MSC_VER
-    memcpy_s(buf + 11, buf_size - 11, text, text_len);
-#else
-    memcpy(buf + 11, text, text_len);
-#endif
-
-    return total_size;
-}
-
-/**
- * @brief Write ID3v2.4 TRCK frame (track number)
- */
-static size_t write_id3_track_frame(uint8_t *buf, size_t buf_size,
-                                    uint8_t track_num, uint8_t track_total)
-{
-    char track_str[16];
-
-    if (track_total > 0) {
-#ifdef _MSC_VER
-        sprintf_s(track_str, sizeof(track_str), "%d/%d", track_num, track_total);
-#else
-        snprintf(track_str, sizeof(track_str), "%d/%d", track_num, track_total);
-#endif
-    } else {
-#ifdef _MSC_VER
-        sprintf_s(track_str, sizeof(track_str), "%d", track_num);
-#else
-        snprintf(track_str, sizeof(track_str), "%d", track_num);
-#endif
-    }
-
-    return write_id3_text_frame(buf, buf_size, "TRCK", track_str);
-}
-
-/**
- * @brief Write ID3v2.4 TYER frame (year)
- */
-static size_t write_id3_year_frame(uint8_t *buf, size_t buf_size, uint16_t year)
-{
-    char year_str[8];
-
-    if (year == 0) {
-        return 0;
-    }
-
-#ifdef _MSC_VER
-    sprintf_s(year_str, sizeof(year_str), "%d", year);
-#else
-    snprintf(year_str, sizeof(year_str), "%d", year);
-#endif
-
-    return write_id3_text_frame(buf, buf_size, "TYER", year_str);
-}
-
-/**
- * @brief Build complete ID3v2.4 tag from metadata
- * @return Size of ID3 tag in bytes, or 0 on error
- */
-static size_t build_id3_tag(uint8_t *buf, size_t buf_size,
-                            const dsdpipe_metadata_t *album_meta,
-                            const dsdpipe_metadata_t *track_meta)
-{
-    size_t offset = 10;  /* Skip header, fill in later */
-    size_t written;
-
-    if (buf_size < 128) {
-        return 0;
-    }
-
-    /* Track title (TIT2) */
-    if (track_meta && track_meta->track_title) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TIT2", track_meta->track_title);
-        offset += written;
-    }
-
-    /* Track performer (TPE1) - fall back to album artist */
-    if (track_meta && track_meta->track_performer) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TPE1", track_meta->track_performer);
-        offset += written;
-    } else if (album_meta && album_meta->album_artist) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TPE1", album_meta->album_artist);
-        offset += written;
-    }
-
-    /* Album title (TALB) */
-    if (album_meta && album_meta->album_title) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TALB", album_meta->album_title);
-        offset += written;
-    }
-
-    /* Album artist (TPE2) */
-    if (album_meta && album_meta->album_artist) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TPE2", album_meta->album_artist);
-        offset += written;
-    }
-
-    /* Track number (TRCK) */
-    if (track_meta && track_meta->track_number > 0) {
-        written = write_id3_track_frame(buf + offset, buf_size - offset,
-                                        track_meta->track_number,
-                                        track_meta->track_total);
-        offset += written;
-    }
-
-    /* Year (TYER) */
-    if (album_meta && album_meta->year > 0) {
-        written = write_id3_year_frame(buf + offset, buf_size - offset,
-                                       album_meta->year);
-        offset += written;
-    }
-
-    /* Genre (TCON) */
-    if (track_meta && track_meta->genre) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TCON", track_meta->genre);
-        offset += written;
-    } else if (album_meta && album_meta->genre) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TCON", album_meta->genre);
-        offset += written;
-    }
-
-    /* Composer (TCOM) */
-    if (track_meta && track_meta->track_composer) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TCOM", track_meta->track_composer);
-        offset += written;
-    }
-
-    /* ISRC (TSRC) */
-    if (track_meta && track_meta->isrc[0]) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TSRC", track_meta->isrc);
-        offset += written;
-    }
-
-    /* Publisher (TPUB) */
-    if (album_meta && album_meta->album_publisher) {
-        written = write_id3_text_frame(buf + offset, buf_size - offset,
-                                       "TPUB", album_meta->album_publisher);
-        offset += written;
-    }
-
-    /* If no frames were written, don't create a tag */
-    if (offset == 10) {
-        return 0;
-    }
-
-    /* Write ID3v2.4 header */
-    buf[0] = 'I';
-    buf[1] = 'D';
-    buf[2] = '3';
-    buf[3] = 4;  /* Version 2.4 */
-    buf[4] = 0;  /* Revision */
-    buf[5] = 0;  /* Flags */
-
-    /* Tag size (excluding header) */
-    write_syncsafe_int(buf + 6, (uint32_t)(offset - 10));
-
-    return offset;
-}
+#include <stdlib.h>
 
 /*============================================================================
  * DSF Sink Context
@@ -274,12 +44,9 @@ typedef struct dsdpipe_sink_dsf_ctx_s {
     uint8_t current_track;              /**< Current track number */
     bool track_is_open;                 /**< Whether a track file is open */
 
-    /* Album metadata (cached for ID3 generation) */
-    dsdpipe_metadata_t album_metadata; /**< Cached album metadata */
-    bool have_album_metadata;           /**< Whether album metadata is set */
-
-    /* Current track metadata */
+    /* Current track metadata, which includes that of the album */
     dsdpipe_metadata_t track_metadata; /**< Current track metadata */
+    bool have_track_metadata;           /**< Whether track metadata is set */
 
     /* Statistics */
     uint64_t frames_written;            /**< Total frames written */
@@ -400,13 +167,7 @@ static int dsf_sink_open(void *ctx, const char *path,
     dsf_ctx->bytes_written = 0;
     dsf_ctx->tracks_written = 0;
 
-    /* Cache album metadata for ID3 generation */
-    if (metadata) {
-        int result = dsdpipe_metadata_copy(&dsf_ctx->album_metadata, metadata);
-        if (result == DSDPIPE_OK) {
-            dsf_ctx->have_album_metadata = true;
-        }
-    }
+    (void)metadata;  /* The metadata of each track includes that of the album */
 
     dsf_ctx->is_open = true;
     return DSDPIPE_OK;
@@ -423,12 +184,7 @@ static void dsf_sink_close(void *ctx)
     /* Close any open track */
     close_current_track(dsf_ctx);
     dsdpipe_metadata_free(&dsf_ctx->track_metadata);
-
-    /* Free album metadata */
-    if (dsf_ctx->have_album_metadata) {
-        dsdpipe_metadata_free(&dsf_ctx->album_metadata);
-        dsf_ctx->have_album_metadata = false;
-    }
+    dsf_ctx->have_track_metadata = false;
 
     /* Free base path */
     if (dsf_ctx->base_path) {
@@ -459,8 +215,12 @@ static int dsf_sink_track_start(void *ctx, uint8_t track_number,
     close_current_track(dsf_ctx);
 
     /* Store track metadata for ID3 generation */
+    dsf_ctx->have_track_metadata = metadata != NULL;
     if (metadata) {
-        dsdpipe_metadata_copy(&dsf_ctx->track_metadata, metadata);
+        result = dsdpipe_metadata_copy(&dsf_ctx->track_metadata, metadata);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
     }
 
     dsf_ctx->current_track = track_number;
@@ -502,11 +262,35 @@ static int dsf_sink_track_start(void *ctx, uint8_t track_number,
     return DSDPIPE_OK;
 }
 
+/**
+ * @brief Write the metadata of the current track as its ID3 tag
+ */
+static int write_id3_tag(dsdpipe_sink_dsf_ctx_t *dsf_ctx)
+{
+    const dsdpipe_metadata_t *metadata = &dsf_ctx->track_metadata;
+    uint8_t *data = NULL;
+    size_t size = 0;
+    int result = dsdpipe_id3_render(metadata,
+                                    metadata->track_number > 0 ? metadata->track_number
+                                                               : dsf_ctx->current_track,
+                                    &data, &size);
+
+    if (result != DSDPIPE_OK) {
+        return result;
+    }
+
+    result = dsf_write_metadata(dsf_ctx->dsf_handle, data, size);
+    free(data);
+
+    if (result == DSF_ERROR_OUT_OF_MEMORY) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+    return result == DSF_SUCCESS ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
+}
+
 static int dsf_sink_track_end(void *ctx, uint8_t track_number)
 {
     dsdpipe_sink_dsf_ctx_t *dsf_ctx = (dsdpipe_sink_dsf_ctx_t *)ctx;
-    uint8_t id3_buffer[DSF_ID3_BUFFER_SIZE];
-    size_t id3_size;
     int result = DSDPIPE_OK;
 
     if (!dsf_ctx) {
@@ -520,23 +304,15 @@ static int dsf_sink_track_end(void *ctx, uint8_t track_number)
     (void)track_number;  /* Unused, we track current_track internally */
 
     /* Write ID3 metadata if enabled */
-    if (dsf_ctx->write_id3) {
-        id3_size = build_id3_tag(id3_buffer, sizeof(id3_buffer),
-                                 dsf_ctx->have_album_metadata ? &dsf_ctx->album_metadata : NULL,
-                                 &dsf_ctx->track_metadata);
-        if (id3_size > 0 &&
-            dsf_write_metadata(dsf_ctx->dsf_handle, id3_buffer, id3_size) != DSF_SUCCESS) {
-            result = DSDPIPE_ERROR_FILE_WRITE;
-        }
+    if (dsf_ctx->write_id3 && dsf_ctx->have_track_metadata) {
+        result = write_id3_tag(dsf_ctx);
     }
 
-    int close_result = close_current_track(dsf_ctx);
-    if (result != DSDPIPE_OK || close_result != DSDPIPE_OK) {
-        return DSDPIPE_ERROR_FILE_WRITE;
+    dsdpipe_keep_error(&result, close_current_track(dsf_ctx));
+    if (result == DSDPIPE_OK) {
+        dsf_ctx->tracks_written++;
     }
-
-    dsf_ctx->tracks_written++;
-    return DSDPIPE_OK;
+    return result;
 }
 
 static int dsf_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
@@ -651,7 +427,6 @@ int dsdpipe_sink_dsf_create(dsdpipe_sink_t **sink,
     ctx->track_filename_format = config->track_filename_format;
 
     /* Initialize metadata structures */
-    dsdpipe_metadata_init(&ctx->album_metadata);
     dsdpipe_metadata_init(&ctx->track_metadata);
 
     new_sink->type = DSDPIPE_SINK_DSF;

@@ -26,6 +26,7 @@
 #include "id3_parser.h"
 
 #include <libdsf/dsf.h>
+#include <libsautil/log.h>
 #include <libsautil/mem.h>
 
 #include <string.h>
@@ -61,6 +62,30 @@ typedef struct dsdpipe_source_dsf_ctx_s {
     /* State flags */
     bool is_open;                   /**< Whether source is open */
 } dsdpipe_source_dsf_ctx_t;
+
+/*============================================================================
+ * Helper Functions
+ *============================================================================*/
+
+/**
+ * @brief Log that a file has a tag of which some or all is lost
+ */
+static void warn_about_damaged_tag(dsf_t *dsf, const char *path)
+{
+    uint8_t *data = NULL;
+    uint64_t size = 0;
+    int result = dsf_read_metadata(dsf, &data, &size);
+
+    if (result == DSF_SUCCESS) {
+        if (!id3_is_complete(data, (size_t)size)) {
+            sa_log(NULL, SA_LOG_WARNING, "The tag of %s is damaged or cut off\n", path);
+        }
+        sa_free(data);
+    } else if (result != DSF_ERROR_NO_METADATA) {
+        sa_log(NULL, SA_LOG_WARNING, "The tag of %s cannot be read: %s\n", path,
+               dsf_error_string(result));
+    }
+}
 
 /*============================================================================
  * Source Operations
@@ -146,6 +171,8 @@ static int dsf_source_open(void *ctx, const char *path)
     dsf_ctx->current_track = 0;
     dsf_ctx->audio_position = 0;
     dsf_ctx->is_open = true;
+
+    warn_about_damaged_tag(dsf_ctx->dsf, path);
 
     return DSDPIPE_OK;
 }
@@ -284,7 +311,6 @@ static int dsf_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
 static int dsf_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadata)
 {
     dsdpipe_source_dsf_ctx_t *dsf_ctx = (dsdpipe_source_dsf_ctx_t *)ctx;
-    int has_metadata = 0;
     int result;
 
     if (!dsf_ctx || !metadata) {
@@ -303,19 +329,15 @@ static int dsf_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadata
     metadata->disc_number = 1;
     metadata->disc_total = 1;
 
-    /* Check if file has metadata (ID3v2 tag) */
-    result = dsf_has_metadata(dsf_ctx->dsf, &has_metadata);
-    if (result != DSF_SUCCESS || !has_metadata) {
-        /* No metadata available - return empty but valid metadata */
-        return DSDPIPE_OK;
-    }
-
     /* Read ID3v2 metadata */
     uint8_t *id3_data = NULL;
     uint64_t id3_size = 0;
     result = dsf_read_metadata(dsf_ctx->dsf, &id3_data, &id3_size);
-    if (result != DSF_SUCCESS || !id3_data || id3_size == 0) {
-        return DSDPIPE_OK;  /* No metadata, not an error */
+    if (result == DSF_ERROR_OUT_OF_MEMORY) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+    if (result != DSF_SUCCESS) {
+        return DSDPIPE_OK;  /* The audio can be used without a tag */
     }
 
     /* Parse ID3v2 tag using id3dev library */
@@ -324,10 +346,8 @@ static int dsf_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadata
     /* Free the ID3 data buffer */
     sa_free(id3_data);
 
-    /* ID3 parsing failure is not fatal - we still return success */
-    (void)parse_result;
-
-    return DSDPIPE_OK;
+    /* A tag that cannot be read has been reported by dsf_source_open() */
+    return parse_result == ID3_PARSE_ERROR_MEMORY ? DSDPIPE_ERROR_OUT_OF_MEMORY : DSDPIPE_OK;
 }
 
 static int dsf_source_get_track_metadata(void *ctx, uint8_t track_number,

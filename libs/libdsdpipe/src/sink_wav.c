@@ -480,23 +480,16 @@ static int wav_sink_open(void *ctx, const char *path,
     }
 
     /* Store album-level metadata for use in track_start() */
+    int copied = DSDPIPE_OK;
     if (metadata) {
-        if (metadata->album_title) {
-            wav_ctx->album_title = dsdpipe_strdup(metadata->album_title);
-        }
-        if (metadata->album_artist) {
-            wav_ctx->album_artist = dsdpipe_strdup(metadata->album_artist);
-        }
-        if (metadata->album_copyright) {
-            wav_ctx->album_copyright = dsdpipe_strdup(metadata->album_copyright);
-        }
-        if (metadata->genre) {
-            wav_ctx->genre = dsdpipe_strdup(metadata->genre);
-        }
+        dsdpipe_copy_string(&copied, &wav_ctx->album_title, metadata->album_title);
+        dsdpipe_copy_string(&copied, &wav_ctx->album_artist, metadata->album_artist);
+        dsdpipe_copy_string(&copied, &wav_ctx->album_copyright, metadata->album_copyright);
+        dsdpipe_copy_string(&copied, &wav_ctx->genre, metadata->genre);
         wav_ctx->year = metadata->year;
     }
 
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static void wav_sink_close(void *ctx)

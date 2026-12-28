@@ -485,6 +485,16 @@ void dsdpipe_set_error(dsdpipe_t *pipe, dsdpipe_error_t error,
 int dsdpipe_close_written_file(FILE *file);
 
 /**
+ * @brief Keep the first error of several steps that are all taken
+ */
+static inline void dsdpipe_keep_error(int *result, int step)
+{
+    if (*result == DSDPIPE_OK) {
+        *result = step;
+    }
+}
+
+/**
  * @brief Allocate a buffer from a pool
  */
 dsdpipe_buffer_t *dsdpipe_buffer_alloc(sa_buffer_pool_t *pool);
@@ -652,6 +662,14 @@ char *dsdpipe_strdup(const char *src);
  * All fields are UTF-8. DSDIFF files and tags can hold text that is not; it is taken as Latin-1.
  */
 int dsdpipe_metadata_set_string(char **field, const char *value);
+
+/**
+ * @brief Set a metadata string as one of several steps that are all taken
+ */
+static inline void dsdpipe_copy_string(int *result, char **field, const char *value)
+{
+    dsdpipe_keep_error(result, dsdpipe_metadata_set_string(field, value));
+}
 
 #ifdef __cplusplus
 }

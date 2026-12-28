@@ -178,7 +178,7 @@ static int parse_tracks_from_markers(dsdpipe_source_dsdiff_ctx_t *ctx)
         memset(&marker, 0, sizeof(marker));
 
         if (dsdiff_get_dsd_marker(ctx->dsdiff, i, &marker) != DSDIFF_SUCCESS) {
-            continue;
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
         }
 
         if (marker.mark_type == DSDIFF_MARK_TRACK_START) {
@@ -208,7 +208,7 @@ static int parse_tracks_from_markers(dsdpipe_source_dsdiff_ctx_t *ctx)
         memset(&marker, 0, sizeof(marker));
 
         if (dsdiff_get_dsd_marker(ctx->dsdiff, i, &marker) != DSDIFF_SUCCESS) {
-            continue;
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
         }
         if (marker.mark_type == DSDIFF_MARK_TRACK_STOP) {
             end_tracks_at(ctx, marker_position(ctx, &marker));
@@ -539,6 +539,8 @@ static int dsdiff_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metad
         return DSDPIPE_ERROR_NOT_CONFIGURED;
     }
 
+    int copied = DSDPIPE_OK;
+
     /* Initialize metadata structure */
     dsdpipe_metadata_init(metadata);
 
@@ -553,7 +555,9 @@ static int dsdiff_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metad
     result = dsdiff_get_id3_tag(dsdiff_ctx->dsdiff, &id3_data, &id3_size);
     if (result == DSDIFF_SUCCESS && id3_data && id3_size > 0) {
         /* id3_data points to internal memory, do not free */
-        (void)id3_parse_to_metadata(id3_data, (size_t)id3_size, metadata);
+        if (id3_parse_to_metadata(id3_data, (size_t)id3_size, metadata) == ID3_PARSE_ERROR_MEMORY) {
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
     }
 
     /* DIIN native metadata takes priority over ID3 */
@@ -565,9 +569,9 @@ static int dsdiff_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metad
         result = dsdiff_get_disc_title(dsdiff_ctx->dsdiff, &length, buffer);
         if (result == DSDIFF_SUCCESS && length > 0) {
             buffer[length < sizeof(buffer) ? length : sizeof(buffer) - 1] = '\0';
-            dsdpipe_metadata_set_string(&metadata->album_title, buffer);
+            dsdpipe_copy_string(&copied, &metadata->album_title, buffer);
             /* Also store in tags as "DITI" (DSDIFF Disc Title) */
-            dsdpipe_metadata_set_tag(metadata, "DITI", buffer);
+            dsdpipe_keep_error(&copied, dsdpipe_metadata_set_tag(metadata, "DITI", buffer));
         }
     }
 
@@ -578,13 +582,13 @@ static int dsdiff_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metad
         result = dsdiff_get_disc_artist(dsdiff_ctx->dsdiff, &length, buffer);
         if (result == DSDIFF_SUCCESS && length > 0) {
             buffer[length < sizeof(buffer) ? length : sizeof(buffer) - 1] = '\0';
-            dsdpipe_metadata_set_string(&metadata->album_artist, buffer);
+            dsdpipe_copy_string(&copied, &metadata->album_artist, buffer);
             /* Also store in tags as "DIAR" (DSDIFF Disc Artist) */
-            dsdpipe_metadata_set_tag(metadata, "DIAR", buffer);
+            dsdpipe_keep_error(&copied, dsdpipe_metadata_set_tag(metadata, "DIAR", buffer));
         }
     }
 
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
@@ -592,6 +596,7 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
 {
     dsdpipe_source_dsdiff_ctx_t *dsdiff_ctx = (dsdpipe_source_dsdiff_ctx_t *)ctx;
     int result;
+    int copied = DSDPIPE_OK;
 
     if (!dsdiff_ctx || !metadata) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -616,7 +621,7 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
 
     /* Track title from marker text (as fallback) */
     if (track->title) {
-        dsdpipe_metadata_set_string(&metadata->track_title, track->title);
+        dsdpipe_copy_string(&copied, &metadata->track_title, track->title);
     }
 
     /* Read per-track ID3 tag if present (Edit Master mode)
@@ -632,11 +637,15 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
          * id3_parse_to_metadata() only overwrites fields present in the tag,
          * so album-level fields and marker-derived title remain unless
          * the per-track ID3 has those frames. */
-        (void)id3_parse_to_metadata(track_id3_data, (size_t)track_id3_size,
-                                     metadata);
+        if (id3_parse_to_metadata(track_id3_data, (size_t)track_id3_size,
+                                  metadata) == ID3_PARSE_ERROR_MEMORY) {
+            copied = DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
 
         /* Free the allocated ID3 data (dsdiff_get_track_id3_tag allocates) */
         sa_free(track_id3_data);
+    } else if (result == DSDIFF_ERROR_OUT_OF_MEMORY) {
+        copied = DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
     /* The numbers in the tags can be equal, and file names are made from them */
@@ -648,7 +657,7 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
     metadata->duration_frames = (uint32_t)(sample_count / dsdiff_ctx->samples_per_frame);
     metadata->start_frame = (uint32_t)(track->start_sample / dsdiff_ctx->samples_per_frame);
 
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static int dsdiff_source_get_track_frames(void *ctx, uint8_t track_number,

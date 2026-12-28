@@ -404,6 +404,7 @@ static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadat
     uint8_t genre_table;
     uint16_t genre_index;
     int result;
+    int copied = DSDPIPE_OK;
 
     if (!sacd_ctx || !metadata) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -420,34 +421,34 @@ static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadat
     result = sacd_get_album_text(sacd_ctx->sacd, SACD_TEXT_CHANNEL,
                                         ALBUM_TEXT_TYPE_TITLE, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->album_title, text);
+        dsdpipe_copy_string(&copied, &metadata->album_title, text);
     }
 
     /* Album artist */
     result = sacd_get_album_text(sacd_ctx->sacd, SACD_TEXT_CHANNEL,
                                         ALBUM_TEXT_TYPE_ARTIST, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->album_artist, text);
+        dsdpipe_copy_string(&copied, &metadata->album_artist, text);
     }
 
     /* Publisher */
     result = sacd_get_album_text(sacd_ctx->sacd, SACD_TEXT_CHANNEL,
                                         ALBUM_TEXT_TYPE_PUBLISHER, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->album_publisher, text);
+        dsdpipe_copy_string(&copied, &metadata->album_publisher, text);
     }
 
     /* Copyright */
     result = sacd_get_album_text(sacd_ctx->sacd, SACD_TEXT_CHANNEL,
                                         ALBUM_TEXT_TYPE_COPYRIGHT, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->album_copyright, text);
+        dsdpipe_copy_string(&copied, &metadata->album_copyright, text);
     }
 
     /* Catalog number */
     result = sacd_get_album_catalog_num(sacd_ctx->sacd, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->catalog_number, text);
+        dsdpipe_copy_string(&copied, &metadata->catalog_number, text);
     }
 
     /* Date */
@@ -463,7 +464,7 @@ static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadat
     if (result == SACD_OK) {
         const char *genre_str = sacd_genre_string(genre_table, genre_index);
         if (genre_str) {
-            dsdpipe_metadata_set_string(&metadata->genre, genre_str);
+            dsdpipe_copy_string(&copied, &metadata->genre, genre_str);
         }
     }
 
@@ -481,7 +482,7 @@ static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadat
         metadata->disc_number = disc_seq;
     }
 
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
@@ -494,6 +495,7 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     uint8_t genre_table;
     uint16_t genre_index;
     int result;
+    int copied = DSDPIPE_OK;
 
     if (!sacd_ctx || !metadata) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -517,42 +519,42 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     result = sacd_get_track_text(sacd_ctx->sacd, track_number,
                                         SACD_TEXT_CHANNEL, TRACK_TYPE_TITLE, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->track_title, text);
+        dsdpipe_copy_string(&copied, &metadata->track_title, text);
     }
 
     /* Track performer */
     result = sacd_get_track_text(sacd_ctx->sacd, track_number,
                                         SACD_TEXT_CHANNEL, TRACK_TYPE_PERFORMER, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->track_performer, text);
+        dsdpipe_copy_string(&copied, &metadata->track_performer, text);
     }
 
     /* Track composer */
     result = sacd_get_track_text(sacd_ctx->sacd, track_number,
                                         SACD_TEXT_CHANNEL, TRACK_TYPE_COMPOSER, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->track_composer, text);
+        dsdpipe_copy_string(&copied, &metadata->track_composer, text);
     }
 
     /* Track arranger */
     result = sacd_get_track_text(sacd_ctx->sacd, track_number,
                                         SACD_TEXT_CHANNEL, TRACK_TYPE_ARRANGER, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->track_arranger, text);
+        dsdpipe_copy_string(&copied, &metadata->track_arranger, text);
     }
 
     /* Track songwriter */
     result = sacd_get_track_text(sacd_ctx->sacd, track_number,
                                         SACD_TEXT_CHANNEL, TRACK_TYPE_SONGWRITER, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->track_songwriter, text);
+        dsdpipe_copy_string(&copied, &metadata->track_songwriter, text);
     }
 
     /* Track message */
     result = sacd_get_track_text(sacd_ctx->sacd, track_number,
                                         SACD_TEXT_CHANNEL, TRACK_TYPE_MESSAGE, &text);
     if (result == SACD_OK && text && text[0]) {
-        dsdpipe_metadata_set_string(&metadata->track_message, text);
+        dsdpipe_copy_string(&copied, &metadata->track_message, text);
     }
 
     /* ISRC */
@@ -587,7 +589,7 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     if (result == SACD_OK) {
         const char *genre_str = sacd_genre_string(genre_table, genre_index);
         if (genre_str) {
-            dsdpipe_metadata_set_string(&metadata->genre, genre_str);
+            dsdpipe_copy_string(&copied, &metadata->genre, genre_str);
         }
     }
 
@@ -597,7 +599,7 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     result = sacd_get_disc_sequence_num(sacd_ctx->sacd, &metadata->disc_number);
     (void)result;  /* Ignore error */
 
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static int sacd_source_get_track_frames(void *ctx, uint8_t track_number,

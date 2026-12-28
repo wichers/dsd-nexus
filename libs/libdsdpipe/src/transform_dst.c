@@ -65,7 +65,8 @@ static int dst_transform_init(void *ctx, const dsdpipe_format_t *input_format,
     /* 0 = one thread per CPU */
     dst_ctx->decoder = dst_batch_decoder_create(input_format->channel_count, 0);
     if (!dst_ctx->decoder) {
-        return DSDPIPE_ERROR_UNSUPPORTED;
+        return input_format->channel_count >= 1 && input_format->channel_count <= 6
+               ? DSDPIPE_ERROR_OUT_OF_MEMORY : DSDPIPE_ERROR_UNSUPPORTED;
     }
 
     size_t frames = (size_t)dst_batch_decoder_thread_count(dst_ctx->decoder) *

@@ -159,9 +159,10 @@ static int print_sink_open(void *ctx, const char *path,
     /* Store album metadata */
     if (metadata) {
         int result = dsdpipe_metadata_copy(&print_ctx->album_metadata, metadata);
-        if (result == DSDPIPE_OK) {
-            print_ctx->has_album_metadata = true;
+        if (result != DSDPIPE_OK) {
+            return result;
         }
+        print_ctx->has_album_metadata = true;
     }
 
     /* Initialize track collection */
@@ -220,7 +221,10 @@ static int print_sink_track_start(void *ctx, uint8_t track_number,
 
     if (metadata) {
         int result = dsdpipe_metadata_copy(&track->metadata, metadata);
-        track->has_metadata = (result == DSDPIPE_OK);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
+        track->has_metadata = true;
 
         /* Use duration from metadata if available */
         if (metadata->duration_seconds > 0) {
@@ -398,7 +402,7 @@ static int print_sink_finalize(void *ctx)
     print_separator(out);
 
     if (print_ctx->use_stdout) {
-        return (fflush(out) == 0) ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
+        return (fflush(out) == 0 && !ferror(out)) ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
     }
     return dsdpipe_close_written_file(out);
 }
