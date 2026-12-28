@@ -15,6 +15,8 @@
 - libsacdvfs: while there are unsaved tags, a context keeps the contents of an image that
   `sacd_vfs_refresh()` cannot read.
 - libdsdpipe: a run fails with `DSDPIPE_ERROR_DST_DECODE` if no frame of a track can be decoded.
+- libdsdpipe: the texts of an ID3v2.2 tag have their ID3v2.3 names in the tag list, for example `TIT2`
+  instead of `TT2`.
 
 ### Fixed
 
@@ -33,6 +35,9 @@
 - **sacd-vfs:** a tag file that was cut off was overwritten with the tags before the cut. It is now set
   aside like other damaged tag files.
 - **sacd-vfs:** tags that two programs saved for the same disc replaced each other.
+- A damaged ID3 tag in a DSF or DSDIFF file could crash the program.
+- ID3 tags: UTF-16 text without a byte order mark is read, and empty UTF-16 text no longer shows as "ÿþ".
+- ID3v2.2 tags: the publisher, copyright, ISRC, lyricist and arranger are read too.
 
 ## 0.3.2
 

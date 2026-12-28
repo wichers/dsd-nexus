@@ -73,7 +73,7 @@ else()
             libdsdiff
             libdsf
             libdst
-            id3dev
+            dsdid3
     )
     # libdsdpcm for DSD-to-PCM conversion
     if(TARGET libdsdpcm)
