@@ -1387,7 +1387,7 @@ int dsdiff_chunk_write_id3(dsdiff_chunk_t *chunk, uint8_t *tag_data, uint32_t ta
     size_t actual_written;
     int ret;
 
-    if (!chunk || !tag_data || tag_size == 0) {
+    if (!chunk || (!tag_data && tag_size != 0)) {
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
@@ -1399,7 +1399,7 @@ int dsdiff_chunk_write_id3(dsdiff_chunk_t *chunk, uint8_t *tag_data, uint32_t ta
     }
 
     ret = dsdiff_io_write_uint64_be(chunk, chunk_data_size);
-    if (ret != DSDIFF_SUCCESS) {
+    if (ret != DSDIFF_SUCCESS || tag_size == 0) {
         return ret;
     }
 
