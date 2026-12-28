@@ -1,3 +1,12 @@
+sacd-vfs (0.3.3-1) unstable; urgency=medium
+
+  * Set a tag file that was cut off aside instead of overwriting it
+  * Keep the tags that two programs save for the same disc
+  * Keep a disc image listed while it cannot be read
+  * Play the readable audio behind a large damaged part of a disc
+
+ -- Alexander Wichers <sander.wichers@gmail.com>  Mon, 28 Dec 2026 00:00:00 +0000
+
 sacd-vfs (0.3.2-1) unstable; urgency=medium
 
   * Install the .rpm package on Fedora
