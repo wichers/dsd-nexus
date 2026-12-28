@@ -46,13 +46,22 @@
  * ===========================================================================*/
 
 enum {
+    OP_INQUIRY = 0x12,
     OP_START_STOP = 0x1b,
     OP_READ_CAPACITY = 0x25,
+    OP_WRITE_BUFFER = 0x3b,
     OP_REPORT_KEY = 0xa4,
     OP_READ_DISC_STRUCTURE = 0xad,
 };
 
+#define PS3_PRODUCT "PS-SYSTEM   302R"
+#define OTHER_PRODUCT "BD-RE  BH16NS40 "
+
 static struct {
+    const char *product;  /* 16 characters, padded with spaces */
+    int inquiry_fails;
+    int open_devices;
+    int firmware_writes;
     uint8_t layer_list[16];
     uint32_t layer_sectors[2];
     int layer;            /* selected layer */
@@ -66,6 +75,7 @@ struct sg_pt_base {
     const unsigned char *cdb;
     unsigned char *data_in;
     int data_in_len;
+    int failed;
 };
 
 static void reply(struct sg_pt_base *pt, const void *data, int len)
@@ -80,6 +90,21 @@ int do_scsi_pt(struct sg_pt_base *pt, int fd, int timeout_secs, int verbose)
     (void)verbose;
 
     switch (pt->cdb[0]) {
+    case OP_INQUIRY: {
+        uint8_t identity[36] = { 0x05 };
+        if (g_drive.inquiry_fails) {
+            pt->failed = 1;
+            break;
+        }
+        memcpy(identity + 8, "SONY    ", 8);
+        memcpy(identity + 16, g_drive.product, 16);
+        memcpy(identity + 32, "1.00", 4);
+        reply(pt, identity, sizeof(identity));
+        break;
+    }
+    case OP_WRITE_BUFFER:
+        g_drive.firmware_writes++;
+        break;
     case OP_START_STOP:
         g_drive.layer = pt->cdb[3];
         g_drive.layer_selections++;
@@ -134,6 +159,7 @@ int scsi_pt_open_device(const char *name, int read_only, int verbose)
     (void)name;
     (void)read_only;
     (void)verbose;
+    g_drive.open_devices++;
     return 3;
 }
 
@@ -143,7 +169,7 @@ int scsi_pt_open_flags(const char *name, int flags, int verbose)
 }
 
 /* The library does not depend on anything these report for a good command */
-int scsi_pt_close_device(int fd) { (void)fd; return 0; }
+int scsi_pt_close_device(int fd) { (void)fd; g_drive.open_devices--; return 0; }
 void destruct_scsi_pt_obj(struct sg_pt_base *pt) { (void)pt; }
 void set_scsi_pt_data_out(struct sg_pt_base *pt, const unsigned char *data, int len)
 { (void)pt; (void)data; (void)len; }
@@ -151,7 +177,7 @@ void set_scsi_pt_sense(struct sg_pt_base *pt, unsigned char *sense, int len)
 { (void)pt; (void)sense; (void)len; }
 void set_scsi_pt_packet_id(struct sg_pt_base *pt, int id) { (void)pt; (void)id; }
 int get_scsi_pt_result_category(const struct sg_pt_base *pt)
-{ (void)pt; return SCSI_PT_RESULT_GOOD; }
+{ return pt->failed ? SCSI_PT_RESULT_TRANSPORT_ERR : SCSI_PT_RESULT_GOOD; }
 int get_scsi_pt_resid(const struct sg_pt_base *pt) { (void)pt; return 0; }
 int get_scsi_pt_status_response(const struct sg_pt_base *pt) { (void)pt; return 0; }
 int get_scsi_pt_sense_len(const struct sg_pt_base *pt) { (void)pt; return 0; }
@@ -170,6 +196,7 @@ static int setup(void **state)
     ps3drive_t *handle = NULL;
 
     memset(&g_drive, 0, sizeof(g_drive));
+    g_drive.product = PS3_PRODUCT;
     g_drive.layer_sectors[0] = 1000;
     g_drive.layer_sectors[1] = 2000;
     if (ps3drive_open("simulated", &handle) != PS3DRIVE_OK)
@@ -190,6 +217,65 @@ static void set_layers(int claimed, const uint16_t *types, int count)
     g_drive.layer_list[4] = (uint8_t)claimed;
     for (int i = 0; i < count; i++)
         sg_put_unaligned_be16(types[i], g_drive.layer_list + 6 + 2 * i);
+}
+
+/* =============================================================================
+ * Identification
+ * ===========================================================================*/
+
+static void test_open_identifies_the_drive(void **state)
+{
+    ps3drive_info_t info;
+    ps3drive_type_t type = PS3DRIVE_TYPE_UNKNOWN;
+    bool is_ps3 = false;
+
+    assert_int_equal(ps3drive_get_info(*state, &info), PS3DRIVE_OK);
+    assert_string_equal(info.vendor_id, "SONY");
+    assert_string_equal(info.product_id, PS3_PRODUCT);
+    assert_int_equal(ps3drive_get_type(*state, &type), PS3DRIVE_OK);
+    assert_string_equal(ps3drive_type_string(type), PS3_PRODUCT);
+    assert_true(info.drive_type == (uint64_t)type);
+
+    assert_int_equal(ps3drive_is_ps3_drive("simulated", &is_ps3), PS3DRIVE_OK);
+    assert_true(is_ps3);
+}
+
+static void test_open_refuses_another_drive(void **state)
+{
+    ps3drive_t *handle = NULL;
+    bool is_ps3 = true;
+    int open_devices = g_drive.open_devices;
+
+    (void)state;
+    g_drive.product = OTHER_PRODUCT;
+    assert_int_equal(ps3drive_open("simulated", &handle), PS3DRIVE_ERR_NOT_PS3_DRIVE);
+    assert_null(handle);
+    assert_int_equal(ps3drive_is_ps3_drive("simulated", &is_ps3), PS3DRIVE_OK);
+    assert_false(is_ps3);
+    assert_int_equal(g_drive.open_devices, open_devices);
+}
+
+/* Not knowing what the drive is differs from knowing that it is another one */
+static void test_failed_identification_is_an_error(void **state)
+{
+    bool is_ps3 = true;
+
+    (void)state;
+    g_drive.inquiry_fails = 1;
+    assert_int_equal(ps3drive_is_ps3_drive("simulated", &is_ps3), PS3DRIVE_ERR_SCSI_FAILED);
+    assert_false(is_ps3);
+}
+
+/* The device behind an open handle can be replaced */
+static void test_firmware_is_not_sent_to_another_drive(void **state)
+{
+    static const uint8_t firmware[64] = { 1 };
+
+    g_drive.product = OTHER_PRODUCT;
+    assert_int_equal(ps3drive_update_firmware(*state, firmware, sizeof(firmware), 0, 1),
+                     PS3DRIVE_ERR_NOT_PS3_DRIVE);
+    assert_int_equal(g_drive.firmware_writes, 0);
+    assert_int_equal(g_drive.layer_selections, 0); /* START STOP UNIT also ejects */
 }
 
 /* =============================================================================
@@ -341,6 +427,10 @@ static void test_commands_are_logged(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test_setup_teardown(test_open_identifies_the_drive, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_open_refuses_another_drive, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_failed_identification_is_an_error, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_firmware_is_not_sent_to_another_drive, setup, teardown),
         cmocka_unit_test_setup_teardown(test_capacity_follows_layer_selection, setup, teardown),
         cmocka_unit_test_setup_teardown(test_layer_list_longer_than_response, setup, teardown),
         cmocka_unit_test_setup_teardown(test_exchange_rejects_certificate_type, setup, teardown),

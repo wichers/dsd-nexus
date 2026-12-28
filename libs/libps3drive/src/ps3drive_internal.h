@@ -222,6 +222,15 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
 ps3drive_error_t ps3drive_inquiry_internal(ps3drive_t *handle);
 
 /**
+ * @brief Perform INQUIRY and determine the type of the drive.
+ *
+ * @param[in] handle  Drive handle
+ * @return PS3DRIVE_OK on success, PS3DRIVE_ERR_NOT_PS3_DRIVE if the drive is
+ *         not a known PS3 drive, another error code on failure
+ */
+ps3drive_error_t ps3drive_identify_internal(ps3drive_t *handle);
+
+/**
  * @brief Check if SACD feature is enabled.
  *
  * @param[in] handle  Drive handle

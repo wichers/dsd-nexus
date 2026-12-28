@@ -6,6 +6,8 @@
 
 - libps3drive: the messages of `ps3drive_set_verbose()` go to the log of libsautil, so
   `sa_log_set_callback()` receives them. By default they still go to stderr.
+- libps3drive: `ps3drive_open()` returns `PS3DRIVE_ERR_NOT_PS3_DRIVE` for a drive that is not a known PS3
+  drive. The information and the type of the drive are available as soon as it is open.
 - libsacd: `sacd_init()` returns `SACD_IO_ERROR` if the contents of an area cannot be read. The disc was
   opened as if it did not have that area.
 - libsacd: `sacd_read_raw_sectors()` fails for an area with damaged contents on a PS3 drive, instead of
@@ -26,6 +28,8 @@
 - A track of which nothing can be decoded was converted to silence, without an error.
 - **SACD:** an area that could not be read was missing without an error. When copying a disc with damaged
   contents of an area from a PS3 drive, that area was still encrypted in the image.
+- **PS3 drive:** `ps3drive-tool detect` reported every optical drive as a PS3 drive, and a firmware update
+  was also sent to other drives. `ps3drive-tool info` did not show the type of the drive.
 - **sacd-vfs:** a tag file that was cut off was overwritten with the tags before the cut. It is now set
   aside like other damaged tag files.
 - **sacd-vfs:** tags that two programs saved for the same disc replaced each other.
