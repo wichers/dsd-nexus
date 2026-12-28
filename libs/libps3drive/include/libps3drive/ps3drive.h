@@ -193,7 +193,7 @@ PS3DRIVE_API ps3drive_error_t ps3drive_sac_key_exchange(ps3drive_t *handle,
  * Performs BD drive authentication protocol. This must be called before
  * operations that require authentication:
  *   - ps3drive_sac_key_exchange() - for SACD reading
- *   - ps3drive_enable_sacd_mode() / ps3drive_get_sacd_mode() - D7 commands
+ *   - ps3drive_enable_sacd_mode() - D7 command
  *
  * Operations that do NOT require authentication:
  *   - ps3drive_eject()
@@ -240,8 +240,8 @@ PS3DRIVE_API ps3drive_error_t ps3drive_select_sacd_layer(ps3drive_t *handle);
  * for SACD mode.
  *
  * The enable parameter controls the drive behavior:
- *   - false: Set flag to 0xFF (disable SACD)
- *   - true:  Set flag to 0x53 (enable SACD)
+ *   - true:  Set flag to 0xFF (enable SACD)
+ *   - false: Set flag to 0x53 (disable SACD)
  *
  * @param[in] handle  Drive handle
  * @param[in] enable  true to enable SACD, false to disable
