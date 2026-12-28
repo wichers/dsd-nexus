@@ -73,26 +73,33 @@ struct dst_batch_decoder_s {
 /**
  * @brief Acquire a decoder slot (blocks if none available)
  *
- * @return Slot index; its decoder is NULL if it could not be allocated
+ * A slot whose decoder cannot be allocated is not used again. The first one always
+ * has a decoder, so there is always one to wait for.
+ *
+ * @return Slot index
  */
 static int acquire_decoder(dst_batch_decoder_t *dec)
 {
-    int index = 0;
+    int index;
 
-    mtx_lock(&dec->pool_mutex);
-    while (dec->available_count == 0) {
-        cnd_wait(&dec->pool_cond, &dec->pool_mutex);
-    }
-    while (!dec->decoder_available[index]) {
-        index++;
-    }
-    dec->decoder_available[index] = 0;
-    dec->available_count--;
-    mtx_unlock(&dec->pool_mutex);
+    do {
+        index = 0;
+        mtx_lock(&dec->pool_mutex);
+        while (dec->available_count == 0) {
+            cnd_wait(&dec->pool_cond, &dec->pool_mutex);
+        }
+        while (!dec->decoder_available[index]) {
+            index++;
+        }
+        dec->decoder_available[index] = 0;
+        dec->available_count--;
+        mtx_unlock(&dec->pool_mutex);
 
-    if (!dec->decoders[index]) {
-        dec->decoders[index] = dst_group_create(dec->channel_count, DST_SAMPLE_RATE);
-    }
+        if (!dec->decoders[index]) {
+            dec->decoders[index] = dst_group_create(dec->channel_count, DST_SAMPLE_RATE);
+        }
+    } while (!dec->decoders[index]);
+
     return index;
 }
 
@@ -118,10 +125,8 @@ static void *dst_decode_worker(void *arg)
     dst_batch_decoder_t *dec = job->batch_decoder;
     int index = acquire_decoder(dec);
 
-    if (dec->decoders[index]) {
-        job->error = dst_group_decode(dec->decoders[index], job->inputs, job->input_sizes,
-                                      job->outputs, job->output_sizes, job->count);
-    }
+    job->error = dst_group_decode(dec->decoders[index], job->inputs, job->input_sizes,
+                                  job->outputs, job->output_sizes, job->count);
 
     release_decoder(dec, index);
     return job;
@@ -268,11 +273,11 @@ static int decode_slice(dst_batch_decoder_t *decoder,
                         size_t count)
 {
     const size_t group_size = (size_t)decoder->group_size;
-    size_t dispatched = 0, start, i;
+    size_t jobs = 0, dispatched = 0, start, i;
     int first_error = 0;
 
     for (start = 0; start < count; start += group_size) {
-        dst_decode_job_t *job = &decoder->jobs[dispatched];
+        dst_decode_job_t *job = &decoder->jobs[jobs++];
 
         job->batch_decoder = decoder;
         job->inputs = inputs + start;
@@ -280,28 +285,26 @@ static int decode_slice(dst_batch_decoder_t *decoder,
         job->outputs = outputs + start;
         job->output_sizes = output_sizes + start;
         job->count = count - start < group_size ? count - start : group_size;
-        job->error = -1;
 
-        if (sa_tpool_dispatch(decoder->pool, decoder->queue, dst_decode_worker, job) != 0) {
-            break;
+        if (sa_tpool_dispatch(decoder->pool, decoder->queue, dst_decode_worker, job) == 0) {
+            dispatched++;
+        } else {
+            /* Out of memory for the queue: decode on this thread */
+            dst_decode_worker(job);
         }
-        dispatched++;
     }
 
     /* Workers own the jobs and buffers until every dispatched result is back */
     for (i = 0; i < dispatched; i++) {
         sa_tpool_result *result = sa_tpool_next_result_wait(decoder->queue);
         if (!result) {
-            return -1;
+            return DST_ERROR_THREAD_POOL;
         }
         sa_tpool_delete_result(result, 0);
     }
 
-    for (i = 0; i < dispatched && !first_error; i++) {
+    for (i = 0; i < jobs && !first_error; i++) {
         first_error = decoder->jobs[i].error;
-    }
-    if (start < count && !first_error) {
-        first_error = -1;
     }
     return first_error;
 }
@@ -315,7 +318,7 @@ int dst_batch_decode(dst_batch_decoder_t *decoder,
     size_t slice, start;
 
     if (!decoder || !inputs || !input_sizes || !outputs || !output_sizes) {
-        return -1;
+        return DST_ERROR_INVALID_ARG;
     }
 
     memset(output_sizes, 0, count * sizeof(*output_sizes));

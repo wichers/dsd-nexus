@@ -23,6 +23,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 typedef struct {
     bool is_dir;
@@ -41,6 +42,9 @@ typedef struct {
 
 /** Look up a path, following links. Returns 0 or an errno value; info is zeroed on failure. */
 int vfs_source_stat(const char *path, vfs_source_info_t *info);
+
+/** As vfs_source_stat(), for an open file, which may have no path any more. */
+int vfs_source_stat_open(FILE *file, vfs_source_info_t *info);
 
 /** Whether two lookups of one path found the same, unmodified file (or both found nothing). */
 bool vfs_source_unchanged(const vfs_source_info_t *a, const vfs_source_info_t *b);

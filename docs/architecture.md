@@ -45,6 +45,7 @@ are not touched.
 |---|---|
 | `decoder.c` | Public single-frame decoder; the reference for every other path |
 | `decoder_batch.c` | Public batch decoder: hands groups of frames to a thread pool |
+| `dst_error.c` | Descriptions of the `DST_ERROR_*` codes, the only errors that libdst returns |
 | `dst_group.c` | Splits one group between the lane decoder and the single-frame decoder |
 | `frame_header.c` | Parses a compressed frame up to its arithmetic code; shared by both decoders |
 | `dst_lanes.c` | Lane decoder: variant selection and frame eligibility |

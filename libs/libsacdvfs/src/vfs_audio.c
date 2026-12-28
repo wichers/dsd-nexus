@@ -19,6 +19,8 @@
 
 #include "vfs_audio.h"
 
+#include "vfs_disc.h"
+
 #include <libdst/decoder_batch.h>
 #include <libsacd/sacd.h>
 #include <libsautil/log.h>
@@ -61,6 +63,7 @@ struct vfs_audio {
     uint32_t last;                  /* Index of the window that was loaded last */
     uint32_t span;                  /* Size wanted for that window */
 
+    uint32_t area_frames;           /* The disc has no audio behind these */
     uint32_t packed_capacity;       /* Size of packed, in frames */
     uint8_t *packed;                /* As on the disc, one after the other */
     uint16_t packed_sizes[WINDOW_MAX];
@@ -75,6 +78,7 @@ int vfs_audio_open(const vfs_audio_source_t *source, sa_tpool *pool, vfs_audio_t
     const channel_t type =
         source->area == SACD_VFS_AREA_MULTICHANNEL ? MULTI_CHANNEL : TWO_CHANNEL;
     vfs_audio_t *a = (vfs_audio_t *)sa_calloc(1, sizeof(*a));
+    int result;
 
     *audio = NULL;
     if (!a) {
@@ -83,10 +87,17 @@ int vfs_audio_open(const vfs_audio_source_t *source, sa_tpool *pool, vfs_audio_t
     a->source = *source;
     a->frame_size = (size_t)SACD_FRAME_SIZE_64 * source->channels;
     a->reader = sacd_create();
-    if (!a->reader || sacd_init(a->reader, source->iso_path, 1, 1) != SACD_OK ||
-        sacd_select_channel_type(a->reader, type) != SACD_OK) {
+    result = a->reader ? sacd_init(a->reader, source->iso_path, 1, 1)
+                       : SACD_MEMORY_ALLOCATION_ERROR;
+    if (result == SACD_OK) {
+        result = sacd_select_channel_type(a->reader, type);
+    }
+    if (result == SACD_OK) {
+        result = sacd_get_total_area_play_time(a->reader, &a->area_frames);
+    }
+    if (result != SACD_OK) {
         vfs_audio_close(a);
-        return SACD_VFS_ERROR_IO;
+        return vfs_error_from_sacd(result);
     }
     if (source->frame_format == SACD_VFS_FRAME_DST) {
         a->decoder = pool ? dst_batch_decoder_create_with_pool((int)source->channels, pool)
@@ -151,13 +162,13 @@ static void read_frames(vfs_audio_t *a, const window_t *w, uint8_t *data, bool k
     uint32_t done = 0;
 
     while (done < w->count) {
-        uint32_t good = w->count - done;
-        const int result = sacd_get_sound_data(a->reader, data,
-                                               a->source.first_frame + w->first + done, &good,
-                                               a->packed_sizes + done);
+        const uint32_t frame = a->source.first_frame + w->first + done;
+        uint32_t good = 0;
 
-        if (result != SACD_OK && result != SACD_IO_ERROR) {
-            good = 0;
+        /* A track can be longer than its area on a damaged disc */
+        if (frame < a->area_frames) {
+            good = SAMIN(w->count - done, a->area_frames - frame);
+            sacd_get_sound_data(a->reader, data, frame, &good, a->packed_sizes + done);
         }
         for (uint32_t i = 0; i < good; i++) {
             data += a->packed_sizes[done++];

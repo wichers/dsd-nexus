@@ -31,6 +31,7 @@
 #include <cmocka.h>
 
 #include <errno.h>
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -536,6 +537,37 @@ static void test_tpool_accounts_for_every_job_on_reset(void **state)
     sa_tpool_destroy(pool);
 }
 
+static void *use_up_memory(void *arg)
+{
+    sa_max_alloc(1);
+    return arg;
+}
+
+/* A job that is accepted has a result, whatever happens after that */
+static void test_tpool_needs_no_memory_for_results(void **state)
+{
+    sa_tpool *pool = sa_tpool_init(1);
+    sa_tpool_process *q = sa_tpool_process_init(pool, THREADS, 0);
+    int value = 3;
+    (void)state;
+
+    assert_int_equal(sa_tpool_dispatch(pool, q, use_up_memory, &value), 0);
+    sa_tpool_result *r = sa_tpool_next_result_wait(q);
+    int refused = sa_tpool_dispatch(pool, q, square, &value);
+    sa_max_alloc(INT_MAX);
+    assert_non_null(r);
+    assert_ptr_equal(sa_tpool_result_data(r), &value);
+    sa_tpool_delete_result(r, 0);
+    assert_int_equal(refused, -1);
+
+    /* Neither the queue nor its only thread is lost */
+    assert_int_equal(sa_tpool_dispatch(pool, q, square, &value), 0);
+    take_result(q, 3);
+
+    sa_tpool_process_destroy(q);
+    sa_tpool_destroy(pool);
+}
+
 static int wait_for_result(void *arg)
 {
     return sa_tpool_next_result_wait(arg) != NULL;
@@ -584,6 +616,7 @@ int main(void)
         cmocka_unit_test(test_base64_decode_edge_cases),
         cmocka_unit_test(test_tpool_returns_results_in_order),
         cmocka_unit_test(test_tpool_accounts_for_every_job_on_reset),
+        cmocka_unit_test(test_tpool_needs_no_memory_for_results),
         cmocka_unit_test(test_tpool_shutdown_wakes_waiting_consumer),
     };
 

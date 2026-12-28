@@ -144,6 +144,12 @@ static bool id3_is_valid(const uint8_t *data, size_t size)
            data[3] >= 2 && data[3] <= 4 && is_syncsafe(data + 6);
 }
 
+bool id3_is_complete(const uint8_t *data, size_t size)
+{
+    return id3_is_valid(data, size) &&
+           decode_syncsafe(data + 6) <= size - ID3V2_HEADER_SIZE;
+}
+
 /*============================================================================
  * Tag Sanitizing
  *

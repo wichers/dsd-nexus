@@ -396,6 +396,22 @@ int dsdpipe_get_track_count(dsdpipe_t *pipe, uint8_t *count)
     return pipe->source.ops->get_track_count(pipe->source.ctx, count);
 }
 
+/**
+ * @brief Use a new selection, or keep the current one if making the new one failed
+ */
+static int dsdpipe_replace_selection(dsdpipe_t *pipe, dsdpipe_track_selection_t *selection,
+                                     int result)
+{
+    dsdpipe_track_selection_t unused = *selection;
+
+    if (result == DSDPIPE_OK) {
+        unused = pipe->tracks;
+        pipe->tracks = *selection;
+    }
+    dsdpipe_track_selection_free(&unused);
+    return result;
+}
+
 int dsdpipe_select_tracks(dsdpipe_t *pipe, const uint8_t *track_numbers,
                            size_t count)
 {
@@ -407,16 +423,14 @@ int dsdpipe_select_tracks(dsdpipe_t *pipe, const uint8_t *track_numbers,
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    dsdpipe_track_selection_clear(&pipe->tracks);
+    dsdpipe_track_selection_t selection = {0};
+    int result = dsdpipe_track_selection_init(&selection);
 
-    for (size_t i = 0; i < count; i++) {
-        int result = dsdpipe_track_selection_add(&pipe->tracks, track_numbers[i]);
-        if (result != DSDPIPE_OK) {
-            return result;
-        }
+    for (size_t i = 0; i < count && result == DSDPIPE_OK; i++) {
+        result = dsdpipe_track_selection_add(&selection, track_numbers[i]);
     }
 
-    return DSDPIPE_OK;
+    return dsdpipe_replace_selection(pipe, &selection, result);
 }
 
 int dsdpipe_select_tracks_str(dsdpipe_t *pipe, const char *selection)
@@ -431,14 +445,16 @@ int dsdpipe_select_tracks_str(dsdpipe_t *pipe, const char *selection)
         return result;
     }
 
-    dsdpipe_track_selection_clear(&pipe->tracks);
-
-    result = dsdpipe_track_selection_parse(&pipe->tracks, selection, max_track);
-    if (result != DSDPIPE_OK) {
-        dsdpipe_set_error(pipe, result, "Invalid track specification: %s", selection);
+    dsdpipe_track_selection_t parsed = {0};
+    result = dsdpipe_track_selection_init(&parsed);
+    if (result == DSDPIPE_OK) {
+        result = dsdpipe_track_selection_parse(&parsed, selection, max_track);
+        if (result != DSDPIPE_OK) {
+            dsdpipe_set_error(pipe, result, "Invalid track specification: %s", selection);
+        }
     }
 
-    return result;
+    return dsdpipe_replace_selection(pipe, &parsed, result);
 }
 
 int dsdpipe_select_all_tracks(dsdpipe_t *pipe)
@@ -453,16 +469,13 @@ int dsdpipe_select_all_tracks(dsdpipe_t *pipe)
         return result;
     }
 
-    dsdpipe_track_selection_clear(&pipe->tracks);
-
-    for (unsigned int i = 1; i <= count; i++) {
-        result = dsdpipe_track_selection_add(&pipe->tracks, (uint8_t)i);
-        if (result != DSDPIPE_OK) {
-            return result;
-        }
+    dsdpipe_track_selection_t selection = {0};
+    result = dsdpipe_track_selection_init(&selection);
+    for (unsigned int i = 1; i <= count && result == DSDPIPE_OK; i++) {
+        result = dsdpipe_track_selection_add(&selection, (uint8_t)i);
     }
 
-    return DSDPIPE_OK;
+    return dsdpipe_replace_selection(pipe, &selection, result);
 }
 
 int dsdpipe_get_selected_tracks(dsdpipe_t *pipe, uint8_t *tracks,
@@ -1573,11 +1586,11 @@ int dsdpipe_get_album_metadata(dsdpipe_t *pipe, dsdpipe_metadata_t *metadata)
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
+    dsdpipe_metadata_init(metadata);
     if (pipe->source.type == DSDPIPE_SOURCE_NONE || !pipe->source.ops) {
         return DSDPIPE_ERROR_NO_SOURCE;
     }
 
-    dsdpipe_metadata_init(metadata);
     return pipe->source.ops->get_album_metadata(pipe->source.ctx, metadata);
 }
 
@@ -1588,11 +1601,11 @@ int dsdpipe_get_track_metadata(dsdpipe_t *pipe, uint8_t track_number,
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
+    dsdpipe_metadata_init(metadata);
     if (pipe->source.type == DSDPIPE_SOURCE_NONE || !pipe->source.ops) {
         return DSDPIPE_ERROR_NO_SOURCE;
     }
 
-    dsdpipe_metadata_init(metadata);
     return pipe->source.ops->get_track_metadata(pipe->source.ctx, track_number,
                                                 metadata);
 }

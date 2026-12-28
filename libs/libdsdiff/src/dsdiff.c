@@ -502,21 +502,10 @@ int dsdiff_modify(dsdiff_t *handle, const char *filename) {
     return dsdiff_open_existing(handle, filename, DSDIFF_FILE_MODE_MODIFY);
 }
 
-int dsdiff_finalize(dsdiff_t *handle) {
+/* Write everything behind the audio and update the headers */
+static int dsdiff_write_file_structure(dsdiff_t *handle) {
     int ret;
     uint64_t end_pos;
-
-    if (!handle) {
-        return DSDIFF_ERROR_INVALID_ARG;
-    }
-
-    if (handle->mode == DSDIFF_FILE_MODE_CLOSED) {
-        return DSDIFF_ERROR_NOT_OPEN;
-    }
-
-    if (handle->mode == DSDIFF_FILE_MODE_READ) {
-        return DSDIFF_ERROR_MODE_READ_ONLY;
-    }
 
     /* The index is about to be overwritten in the file */
     ret = dsdiff_read_index(handle);
@@ -561,13 +550,35 @@ int dsdiff_finalize(dsdiff_t *handle) {
         return ret;
     }
 
-    ret = dsdiff_io_flush(handle->io);
+    return dsdiff_io_flush(handle->io);
+}
+
+int dsdiff_finalize(dsdiff_t *handle) {
+    int ret;
+    int position_ret;
+
+    if (!handle) {
+        return DSDIFF_ERROR_INVALID_ARG;
+    }
+
+    if (handle->mode == DSDIFF_FILE_MODE_CLOSED) {
+        return DSDIFF_ERROR_NOT_OPEN;
+    }
+
+    if (handle->mode == DSDIFF_FILE_MODE_READ) {
+        return DSDIFF_ERROR_MODE_READ_ONLY;
+    }
+
+    ret = dsdiff_io_check_written(handle->io);
     if (ret != DSDIFF_SUCCESS) {
         return ret;
     }
 
-    /* Audio written after this continues where it stopped */
-    return dsdiff_io_set_position(handle->io, handle->sound_data_end_pos);
+    ret = dsdiff_write_file_structure(handle);
+
+    /* Audio written after this continues where it stopped, also after a failure */
+    position_ret = dsdiff_io_set_position(handle->io, handle->sound_data_end_pos);
+    return ret != DSDIFF_SUCCESS ? ret : position_ret;
 }
 
 int dsdiff_close(dsdiff_t *handle) {
@@ -717,16 +728,16 @@ int dsdiff_read_dsd_data(dsdiff_t *handle,
 
     *bytes_read_out = 0;
 
-    if (handle->is_dst_format) {
-        return DSDIFF_SUCCESS;
-    }
-
     if (handle->mode == DSDIFF_FILE_MODE_CLOSED) {
         return DSDIFF_ERROR_NOT_OPEN;
     }
 
-    if (handle->mode != DSDIFF_FILE_MODE_READ) {
+    if (handle->mode == DSDIFF_FILE_MODE_WRITE) {
         return DSDIFF_ERROR_MODE_WRITE_ONLY;
+    }
+
+    if (handle->is_dst_format) {
+        return DSDIFF_ERROR_REQUIRES_DSD;
     }
 
     if (byte_count > 0) {
@@ -745,6 +756,8 @@ int dsdiff_read_dsd_data(dsdiff_t *handle,
             ret = dsdiff_io_read_bytes(handle->io, buffer, transfer_count, &bytes_read);
             if (ret == DSDIFF_SUCCESS) {
                 *bytes_read_out = (uint32_t)bytes_read;
+            } else {
+                dsdiff_io_set_position(handle->io, file_pos);
             }
         } else {
             ret = DSDIFF_ERROR_END_OF_DATA;
@@ -788,6 +801,11 @@ int dsdiff_write_dsd_data(dsdiff_t *handle,
         return DSDIFF_ERROR_MAX_FILE_SIZE;
     }
 
+    ret = dsdiff_io_check_written(handle->io);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
     ret = dsdiff_io_get_position(handle->io, &file_pos);
     if (ret != DSDIFF_SUCCESS) {
         return ret;
@@ -795,8 +813,7 @@ int dsdiff_write_dsd_data(dsdiff_t *handle,
 
     ret = dsdiff_io_write_bytes(handle->io, buffer, byte_count, &bytes_written);
     if (ret != DSDIFF_SUCCESS) {
-        dsdiff_io_set_position(handle->io, file_pos);
-        return DSDIFF_ERROR_WRITE_FAILED;
+        return ret;
     }
 
     /* After a seek back, only what goes past the old end makes the audio longer */
@@ -829,6 +846,10 @@ int dsdiff_skip_dsd_data(dsdiff_t *handle,
 
     if ((handle->mode != DSDIFF_FILE_MODE_READ) && (handle->mode != DSDIFF_FILE_MODE_MODIFY)) {
         return DSDIFF_ERROR_MODE_WRITE_ONLY;
+    }
+
+    if (handle->is_dst_format) {
+        return DSDIFF_ERROR_REQUIRES_DSD;
     }
 
     if (skip_count > 0) {
@@ -867,13 +888,13 @@ int dsdiff_seek_dsd_data(dsdiff_t *handle,
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
-    /* DST format uses frame-based seeking, not byte-based */
-    if (handle->is_dst_format) {
-        return DSDIFF_SUCCESS;
-    }
-
     if (handle->mode == DSDIFF_FILE_MODE_CLOSED) {
         return DSDIFF_ERROR_NOT_OPEN;
+    }
+
+    /* A DST file is positioned by frame */
+    if (handle->is_dst_format) {
+        return DSDIFF_ERROR_REQUIRES_DSD;
     }
 
     switch (origin) {
@@ -1050,6 +1071,11 @@ static int dsdiff_append_dst_frame(dsdiff_t *handle,
         total_size += dsdiff_padded_chunk_size(crc_size);
     }
 
+    ret = dsdiff_io_check_written(handle->io);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
     if (total_size > DSDIFF_MAX_DATA_SIZE - handle->sound_data_size ||
         handle->dst_frame_count == UINT32_MAX) {
         return DSDIFF_ERROR_MAX_FILE_SIZE;
@@ -1071,7 +1097,6 @@ static int dsdiff_append_dst_frame(dsdiff_t *handle,
         ret = dsdiff_chunk_write_dstc(handle->io, crc_size, crc_data);
     }
     if (ret != DSDIFF_SUCCESS) {
-        dsdiff_io_set_position(handle->io, handle->sound_data_end_pos);
         return ret;
     }
 
@@ -1126,8 +1151,7 @@ int dsdiff_write_dst_frame_with_crc(dsdiff_t *handle,
 /**
  * @brief Read the next DST frame, with its CRC if crc_data is not NULL
  *
- * If a buffer is too small or the frame is damaged, the file stays positioned
- * at the frame.
+ * On an error, the file stays positioned at the frame.
  */
 static int dsdiff_read_next_dst_frame(dsdiff_t *handle,
                                       uint8_t *dst_data, uint32_t max_frame_size,
@@ -1135,6 +1159,7 @@ static int dsdiff_read_next_dst_frame(dsdiff_t *handle,
                                       uint8_t *crc_data, uint32_t max_crc_size,
                                       uint32_t *crc_size) {
     int ret;
+    uint64_t start_pos;
     dsdiff_chunk_info_t frame;
     dsdiff_chunk_info_t crc;
 
@@ -1150,13 +1175,15 @@ static int dsdiff_read_next_dst_frame(dsdiff_t *handle,
         return DSDIFF_ERROR_REQUIRES_DST;
     }
 
+    ret = dsdiff_io_get_position(handle->io, &start_pos);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
+    }
+
     for (;;) {
         ret = dsdiff_chunk_next(handle->io, handle->sound_data_end_pos, &frame);
-        if (ret == DSDIFF_ERROR_INVALID_CHUNK) {
-            dsdiff_io_set_position(handle->io, frame.header_pos);
-        }
         if (ret != DSDIFF_SUCCESS) {
-            return ret;
+            goto fail;
         }
 
         if (frame.type == DSDIFF_CHUNK_DSTF) {
@@ -1165,24 +1192,24 @@ static int dsdiff_read_next_dst_frame(dsdiff_t *handle,
 
         ret = dsdiff_io_set_position(handle->io, frame.next);
         if (ret != DSDIFF_SUCCESS) {
-            return ret;
+            goto fail;
         }
     }
 
     if (frame.size > max_frame_size) {
-        dsdiff_io_set_position(handle->io, frame.header_pos);
-        return DSDIFF_ERROR_BUFFER_TOO_SMALL;
+        ret = DSDIFF_ERROR_BUFFER_TOO_SMALL;
+        goto fail;
     }
 
     ret = dsdiff_io_read_bytes(handle->io, dst_data, (size_t)frame.size, NULL);
     if (ret != DSDIFF_SUCCESS) {
-        return ret;
+        goto fail;
     }
 
     if (frame.next != frame.data_end) {
         ret = dsdiff_io_read_pad_byte(handle->io);
         if (ret != DSDIFF_SUCCESS) {
-            return ret;
+            goto fail;
         }
     }
 
@@ -1190,26 +1217,32 @@ static int dsdiff_read_next_dst_frame(dsdiff_t *handle,
         ret = dsdiff_chunk_next(handle->io, handle->sound_data_end_pos, &crc);
         if (ret == DSDIFF_SUCCESS && crc.type == DSDIFF_CHUNK_DSTC) {
             if (crc.size > max_crc_size) {
-                dsdiff_io_set_position(handle->io, frame.header_pos);
-                return DSDIFF_ERROR_BUFFER_TOO_SMALL;
+                ret = DSDIFF_ERROR_BUFFER_TOO_SMALL;
+                goto fail;
             }
 
             ret = dsdiff_io_read_bytes(handle->io, crc_data, (size_t)crc.size, NULL);
             if (ret != DSDIFF_SUCCESS) {
-                return ret;
+                goto fail;
             }
             *crc_size = (uint32_t)crc.size;
+        } else if (ret == DSDIFF_ERROR_READ_FAILED) {
+            goto fail;
         }
 
         /* Whatever is wrong with the next chunk shows up when it is read itself */
         ret = dsdiff_io_set_position(handle->io, *crc_size != 0 ? crc.next : frame.next);
         if (ret != DSDIFF_SUCCESS) {
-            return ret;
+            goto fail;
         }
     }
 
     *frame_size = (uint32_t)frame.size;
     return DSDIFF_SUCCESS;
+
+fail:
+    dsdiff_io_set_position(handle->io, start_pos);
+    return ret;
 }
 
 int dsdiff_read_dst_frame(dsdiff_t *handle,
@@ -1548,6 +1581,10 @@ int dsdiff_set_loudspeaker_config(dsdiff_t *handle,
         return DSDIFF_ERROR_INVALID_ARG;
     }
 
+    if (handle->mode == DSDIFF_FILE_MODE_READ) {
+        return DSDIFF_ERROR_MODE_READ_ONLY;
+    }
+
     if ((handle->mode == DSDIFF_FILE_MODE_MODIFY) &&
         (handle->has_loudspeaker_config == 0)) {
         return DSDIFF_ERROR_NO_LSCONFIG;
@@ -1816,14 +1853,14 @@ static int dsdiff_store_track_id3(dsdiff_t *handle, uint32_t track_index,
         uint8_t **new_tags;
         uint32_t *new_sizes;
 
-        new_tags = (uint8_t **)sa_realloc(handle->track_id3_tags, new_count * sizeof(*new_tags));
+        new_tags = (uint8_t **)sa_realloc_array(handle->track_id3_tags, new_count, sizeof(*new_tags));
         if (!new_tags) {
             sa_free(tag_data);
             return DSDIFF_ERROR_OUT_OF_MEMORY;
         }
         handle->track_id3_tags = new_tags;
 
-        new_sizes = (uint32_t *)sa_realloc(handle->track_id3_sizes, new_count * sizeof(*new_sizes));
+        new_sizes = (uint32_t *)sa_realloc_array(handle->track_id3_sizes, new_count, sizeof(*new_sizes));
         if (!new_sizes) {
             sa_free(tag_data);
             return DSDIFF_ERROR_OUT_OF_MEMORY;
@@ -1875,8 +1912,15 @@ int dsdiff_set_track_id3_tag(dsdiff_t *handle, uint32_t track_index,
 }
 
 int dsdiff_clear_track_id3_tag(dsdiff_t *handle, uint32_t track_index) {
+    int ret;
+
     if (!handle) {
         return DSDIFF_ERROR_INVALID_ARG;
+    }
+
+    ret = dsdiff_verify_metadata_writable(handle, 0);
+    if (ret != DSDIFF_SUCCESS) {
+        return ret;
     }
 
     if (track_index >= handle->track_id3_count) {
@@ -2935,6 +2979,8 @@ const char *dsdiff_error_string(int error_code) {
             return "No CRC data";
         case DSDIFF_ERROR_NO_MANUFACTURER:
             return "No manufacturer data";
+        case DSDIFF_ERROR_NO_TRACK_ID3:
+            return "No ID3 tag for track";
 
         /* Validation errors */
         case DSDIFF_ERROR_INVALID_ARG:
@@ -2949,6 +2995,8 @@ const char *dsdiff_error_string(int error_code) {
             return "Invalid file mode";
         case DSDIFF_ERROR_BUFFER_TOO_SMALL:
             return "Buffer too small";
+        case DSDIFF_ERROR_TRACK_INDEX_INVALID:
+            return "Invalid track index";
 
         /* Operation errors */
         case DSDIFF_ERROR_POST_CREATE_FORBIDDEN:

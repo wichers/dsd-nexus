@@ -56,16 +56,21 @@ static int sa_tpool_mtx_init_recursive(mtx_t *mutex)
  * Process-queue results management
  * ========================================================================== */
 
+/* Frees a job that was not executed */
+static void sa_tpool_free_job(sa_tpool_job *j)
+{
+    sa_free(j->result);
+    sa_free(j);
+}
+
 /*
  * Adds a result to the end of the process result queue.
  * Called from worker thread context after job execution.
- *
- * Returns 0 on success, -1 on failure.
  */
-static int sa_tpool_add_result(sa_tpool_job *j, void *data)
+static void sa_tpool_add_result(sa_tpool_job *j, void *data)
 {
     sa_tpool_process *q = j->q;
-    sa_tpool_result *r;
+    sa_tpool_result *r = j->result;
 
     mtx_lock(&q->p->pool_m);
 
@@ -73,16 +78,9 @@ static int sa_tpool_add_result(sa_tpool_job *j, void *data)
         cnd_signal(&q->none_processing_c);
 
     /* No results queue is fine if we don't want any results back */
-    if (q->in_only) {
-        mtx_unlock(&q->p->pool_m);
-        return 0;
-    }
-
-    r = sa_malloc(sizeof(*r));
     if (!r) {
         mtx_unlock(&q->p->pool_m);
-        sa_tpool_process_shutdown(q);
-        return -1;
+        return;
     }
 
     r->next = NULL;
@@ -105,8 +103,6 @@ static int sa_tpool_add_result(sa_tpool_job *j, void *data)
     }
 
     mtx_unlock(&q->p->pool_m);
-
-    return 0;
 }
 
 /* Core of sa_tpool_next_result() -- must be called with pool_m held */
@@ -479,8 +475,7 @@ static int tpool_worker(void *arg)
 
             mtx_unlock(&p->pool_m);
 
-            if (sa_tpool_add_result(j, j->func(j->arg)) < 0)
-                goto err;
+            sa_tpool_add_result(j, j->func(j->arg));
             sa_free(j);
 
             mtx_lock(&p->pool_m);
@@ -495,22 +490,6 @@ static int tpool_worker(void *arg)
     }
 
 shutdown:
-    mtx_unlock(&p->pool_m);
-    return 0;
-
-err:
-    /* Hard failure, shutdown all queues */
-    mtx_lock(&p->pool_m);
-    {
-        sa_tpool_process *first2 = p->q_head, *q2 = first2;
-        if (q2) {
-            do {
-                sa_tpool_process_shutdown_locked(q2);
-                q2->shutdown = 2; /* signify error */
-                q2 = q2->next;
-            } while (q2 != first2);
-        }
-    }
     mtx_unlock(&p->pool_m);
     return 0;
 }
@@ -649,6 +628,16 @@ int sa_tpool_dispatch3(sa_tpool *p, sa_tpool_process *q,
         mtx_unlock(&p->pool_m);
         return -1;
     }
+    /* Allocated here, because a worker cannot report that it failed */
+    j->result = NULL;
+    if (!q->in_only) {
+        j->result = sa_malloc(sizeof(*j->result));
+        if (!j->result) {
+            mtx_unlock(&p->pool_m);
+            sa_free(j);
+            return -1;
+        }
+    }
     j->func = exec_func;
     j->arg = arg;
     j->job_cleanup = job_cleanup;
@@ -664,7 +653,7 @@ int sa_tpool_dispatch3(sa_tpool *p, sa_tpool_process *q,
             cnd_wait(&q->input_not_full_c, &q->p->pool_m);
         }
         if (q->no_more_input || q->shutdown) {
-            sa_free(j);
+            sa_tpool_free_job(j);
             mtx_unlock(&p->pool_m);
             return -1;
         }
@@ -773,7 +762,7 @@ int sa_tpool_process_reset(sa_tpool_process *q, int free_results)
     for (j = j_head; j; j = jn) {
         jn = j->next;
         if (j->job_cleanup) j->job_cleanup(j->arg);
-        sa_free(j);
+        sa_tpool_free_job(j);
     }
 
     for (r = r_head; r; r = rn) {

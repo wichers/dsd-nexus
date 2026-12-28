@@ -25,6 +25,7 @@
 
 #include <libsautil/mem.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -34,8 +35,11 @@
 #include <cmocka.h>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 /* =============================================================================
@@ -899,7 +903,199 @@ static void test_disk_full_is_reported(void **state)
     assert_true(created);
     assert_int_equal(ret, DSDIFF_ERROR_WRITE_FAILED);
 }
+
+/* Files cannot grow past size until allow_all_sizes() */
+static struct rlimit g_old_limit;
+
+static void limit_file_size(const char *path)
+{
+    struct stat st;
+    struct rlimit limit;
+
+    assert_int_equal(stat(path, &st), 0);
+    assert_int_equal(getrlimit(RLIMIT_FSIZE, &g_old_limit), 0);
+    signal(SIGXFSZ, SIG_IGN);
+    limit = g_old_limit;
+    limit.rlim_cur = (rlim_t)st.st_size;
+    assert_int_equal(setrlimit(RLIMIT_FSIZE, &limit), 0);
+}
+
+static void allow_all_sizes(void)
+{
+    assert_int_equal(setrlimit(RLIMIT_FSIZE, &g_old_limit), 0);
+    signal(SIGXFSZ, SIG_DFL);
+}
+
+/* The failed write took audio with it that was reported as written */
+static void test_lost_audio_is_not_forgotten(void **state)
+{
+    (void)state;
+    static uint8_t data[1000];
+    uint32_t written;
+
+    for (int fail_in_finalize = 0; fail_in_finalize < 2; fail_in_finalize++) {
+        dsdiff_t *file = NULL;
+        int ret = DSDIFF_SUCCESS;
+
+        assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_create(file, "test_full.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                       DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+        for (int i = 0; i < 50; i++)
+            assert_int_equal(dsdiff_write_dsd_data(file, data, sizeof(data), &written), DSDIFF_SUCCESS);
+
+        limit_file_size("test_full.dff");
+        if (fail_in_finalize) {
+            ret = dsdiff_finalize(file);
+        } else {
+            for (int i = 0; i < 1000 && ret == DSDIFF_SUCCESS; i++)
+                ret = dsdiff_write_dsd_data(file, data, sizeof(data), &written);
+        }
+        allow_all_sizes();
+        assert_int_equal(ret, DSDIFF_ERROR_WRITE_FAILED);
+
+        assert_int_equal(dsdiff_write_dsd_data(file, data, sizeof(data), &written),
+                         DSDIFF_ERROR_WRITE_FAILED);
+        assert_int_equal(written, 0);
+        assert_int_equal(dsdiff_finalize(file), DSDIFF_ERROR_WRITE_FAILED);
+        assert_int_equal(dsdiff_close(file), DSDIFF_ERROR_WRITE_FAILED);
+    }
+}
+
+/* The audio of an existing file is safe, so its metadata can be written again */
+static void test_modify_can_be_retried(void **state)
+{
+    (void)state;
+    static uint8_t data[1000];
+    static char title[20000];
+    char title_read[sizeof(title)];
+    uint32_t written, length = sizeof(title_read);
+    dsdiff_t *file = NULL;
+
+    memset(title, 'x', sizeof(title) - 1);
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "test_full.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_write_dsd_data(file, data, sizeof(data), &written), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_modify(file, "test_full.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_set_disc_title(file, title), DSDIFF_SUCCESS);
+    limit_file_size("test_full.dff");
+    int ret = dsdiff_finalize(file);
+    allow_all_sizes();
+    assert_int_equal(ret, DSDIFF_ERROR_WRITE_FAILED);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_full.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_disc_title(file, &length, title_read), DSDIFF_SUCCESS);
+    assert_string_equal(title_read, title);
+    dsdiff_close(file);
+}
+
+/* A part of the file cannot be read for a moment */
+static void test_failed_read_can_be_retried(void **state)
+{
+    (void)state;
+    static uint8_t data[60000], read[sizeof(data)], blob[2 * sizeof(data)];
+    uint32_t count;
+    dsdiff_t *file = NULL;
+
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i * 7 + i / 256);
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "test_full.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_write_dsd_data(file, data, sizeof(data), &count), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    int fd = open("test_full.dff", O_RDWR);
+    assert_true(fd >= 0);
+    ssize_t size = pread(fd, blob, sizeof(blob), 0);
+    assert_true(size > (ssize_t)sizeof(data));
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_full.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(ftruncate(fd, size / 2), 0);
+    assert_int_equal(dsdiff_read_dsd_data(file, read, sizeof(read), &count), DSDIFF_ERROR_READ_FAILED);
+    assert_int_equal(count, 0);
+    assert_int_equal(pwrite(fd, blob, (size_t)size, 0), size);
+    close(fd);
+
+    assert_int_equal(dsdiff_read_dsd_data(file, read, sizeof(read), &count), DSDIFF_SUCCESS);
+    assert_int_equal(count, sizeof(read));
+    assert_memory_equal(read, data, sizeof(data));
+    dsdiff_close(file);
+}
 #endif
+
+/* Audio written after a failed finalize still goes where the audio stopped */
+static void test_audio_continues_after_failed_finalize(void **state)
+{
+    (void)state;
+    static uint8_t data[1000], read[2 * sizeof(data)];
+    dsdiff_marker_t marker = {0};
+    uint32_t count;
+    dsdiff_t *file = NULL;
+
+    memset(data, 0xaa, sizeof(data));
+    marker.marker_text = (char *)"a marker";
+    marker.text_length = 8;
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "test_full.dff", DSDIFF_AUDIO_DSD, 2, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_add_dsd_marker(file, &marker), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_write_dsd_data(file, data, sizeof(data), &count), DSDIFF_SUCCESS);
+
+    sa_max_alloc(1);
+    int ret = dsdiff_finalize(file);
+    sa_max_alloc(INT_MAX);
+    assert_int_equal(ret, DSDIFF_ERROR_OUT_OF_MEMORY);
+
+    assert_int_equal(dsdiff_write_dsd_data(file, data, sizeof(data), &count), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_modify(file, "test_full.dff"), DSDIFF_SUCCESS); /* can be read as well */
+    assert_int_equal(dsdiff_read_dsd_data(file, read, sizeof(read), &count), DSDIFF_SUCCESS);
+    assert_int_equal(count, sizeof(read));
+    for (size_t i = 0; i < sizeof(read); i++)
+        assert_int_equal(read[i], 0xaa);
+    assert_int_equal(dsdiff_read_dsd_data(file, read, 1, &count), DSDIFF_ERROR_END_OF_DATA);
+    dsdiff_close(file);
+}
+
+static void test_dsd_calls_refuse_dst(void **state)
+{
+    (void)state;
+    static const uint8_t frame[10] = {1};
+    uint8_t buffer[10];
+    uint32_t count;
+    dsdiff_t *file = NULL;
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "test_full.dff", DSDIFF_AUDIO_DST, 2, 1,
+                                   DSDIFF_SAMPLE_FREQ_64FS), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_write_dst_frame(file, frame, sizeof(frame)), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, "test_full.dff"), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_read_dsd_data(file, buffer, sizeof(buffer), &count), DSDIFF_ERROR_REQUIRES_DSD);
+    assert_int_equal(dsdiff_skip_dsd_data(file, 1, &count), DSDIFF_ERROR_REQUIRES_DSD);
+    assert_int_equal(dsdiff_seek_dsd_data(file, 1, DSDIFF_SEEK_SET), DSDIFF_ERROR_REQUIRES_DSD);
+
+    /* The refused calls did not move the position */
+    assert_int_equal(dsdiff_read_dst_frame(file, buffer, sizeof(buffer), &count), DSDIFF_SUCCESS);
+    assert_int_equal(count, sizeof(frame));
+    dsdiff_close(file);
+}
 
 /* =============================================================================
  * Main Test Runner
@@ -943,8 +1139,13 @@ int main(void)
         cmocka_unit_test(test_failed_open_keeps_the_handle),
         cmocka_unit_test(test_failed_create_keeps_the_handle),
         cmocka_unit_test(test_open_handle_refuses_another_file),
+        cmocka_unit_test(test_audio_continues_after_failed_finalize),
+        cmocka_unit_test(test_dsd_calls_refuse_dst),
 #ifndef _WIN32
         cmocka_unit_test(test_disk_full_is_reported),
+        cmocka_unit_test(test_lost_audio_is_not_forgotten),
+        cmocka_unit_test(test_modify_can_be_retried),
+        cmocka_unit_test(test_failed_read_can_be_retried),
 #endif
     };
 

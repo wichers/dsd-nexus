@@ -39,6 +39,9 @@
 /** An ID3v2 tag can't be larger, because its header has 28 bits for the size */
 #define MAX_TAG_SIZE ((size_t)1 << 28)
 
+/** A shorter file has no room for the master TOC, sectors 510 to 519 of every SACD */
+#define MIN_IMAGE_SIZE ((uint64_t)520 * 2048)
+
 static const char *const area_names[VFS_AREA_COUNT] = {
     [SACD_VFS_AREA_STEREO] = "Stereo",
     [SACD_VFS_AREA_MULTICHANNEL] = "Multi-channel",
@@ -177,7 +180,13 @@ static int refresh(sacd_vfs_ctx_t *ctx)
         return ctx->load_error;
     }
 
-    result = iso.is_file ? vfs_disc_load(ctx->iso_path, &disc) : SACD_VFS_ERROR_NOT_FOUND;
+    if (!iso.is_file) {
+        result = SACD_VFS_ERROR_NOT_FOUND;
+    } else if (iso.size < MIN_IMAGE_SIZE) {
+        result = SACD_VFS_ERROR_FORMAT;
+    } else {
+        result = vfs_disc_load(ctx->iso_path, &disc);
+    }
     if (ctx->disc && vfs_disc_has_unsaved_edits(ctx->disc)) {
         if (!disc) {
             /* Nothing else has the edits. The next refresh tries again. */
@@ -582,8 +591,11 @@ int sacd_vfs_set_id3_overlay(sacd_vfs_ctx_t *ctx, sacd_vfs_area_t area, uint8_t 
     vfs_tag_t tag;
     int result;
 
-    if (!ctx || !buffer || size == 0 || size > MAX_TAG_SIZE) {
+    if (!ctx || !buffer || size == 0) {
         return SACD_VFS_ERROR_INVALID_PARAMETER;
+    }
+    if (size > MAX_TAG_SIZE) {
+        return SACD_VFS_ERROR_ACCESS;
     }
     mtx_lock(&ctx->lock);
     result = get_track(ctx, area, track_num, &track);

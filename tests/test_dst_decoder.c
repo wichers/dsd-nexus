@@ -27,11 +27,13 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <libdst/decoder.h>
 #include <libdst/decoder_batch.h>
+#include <libsautil/mem.h>
 
 #include "dst_encoder.h"
 
@@ -161,7 +163,7 @@ static void test_uncompressed_frame(void **state)
         assert_int_equal(out_len, dsd_size);
         assert_memory_equal(s_out, s_dsd, dsd_size);
 
-        assert_true(decode(channels, s_frame, size - 1, &out_len) < 0);
+        assert_int_equal(decode(channels, s_frame, size - 1, &out_len), DST_ERROR_INVALID_DATA);
         assert_int_equal(out_len, 0);
     }
 }
@@ -222,7 +224,11 @@ static void test_damaged_frames_fail_cleanly(void **state)
     }
 
     memset(damaged, 0xFF, sizeof(damaged));
-    assert_true(decode(2, damaged, sizeof(damaged), &out_len) < 0);
+    assert_int_equal(decode(2, damaged, sizeof(damaged), &out_len), DST_ERROR_INVALID_DATA);
+
+    /* The start of a frame with several segments */
+    damaged[0] = 0x80;
+    assert_int_equal(decode(2, damaged, 1000, &out_len), DST_ERROR_UNSUPPORTED);
 }
 
 static void test_unsupported_formats_rejected(void **state)
@@ -230,22 +236,25 @@ static void test_unsupported_formats_rejected(void **state)
     dst_decoder_t *decoder = NULL;
     (void)state;
 
-    assert_true(dst_decoder_init(&decoder, 0, SAMPLE_RATE) < 0);
-    assert_true(dst_decoder_init(&decoder, 7, SAMPLE_RATE) < 0);
-    assert_true(dst_decoder_init(&decoder, 2, 0) < 0);
+    assert_int_equal(dst_decoder_init(&decoder, 0, SAMPLE_RATE), DST_ERROR_INVALID_ARG);
+    assert_int_equal(dst_decoder_init(&decoder, 7, SAMPLE_RATE), DST_ERROR_INVALID_ARG);
+    assert_int_equal(dst_decoder_init(&decoder, 2, 0), DST_ERROR_INVALID_ARG);
+    sa_max_alloc(100);
+    int error = dst_decoder_init(&decoder, 2, SAMPLE_RATE);
+    sa_max_alloc(INT_MAX);
+    assert_int_equal(error, DST_ERROR_OUT_OF_MEMORY);
     assert_null(decoder);
     assert_null(dst_batch_decoder_create(7, 2));
 }
 
-/* A damaged frame must not disturb its neighbours or outlive the call */
-static void test_batch_with_damaged_frames(void **state)
+/* Decodes with at most max_alloc bytes for each allocation of the library */
+static void check_batch(size_t max_alloc)
 {
     const size_t dsd_size = 5 * DST_TEST_CHANNEL_BYTES;
     dst_test_params_t params;
     dst_batch_decoder_t *batch = dst_batch_decoder_create(5, 4);
     uint8_t *signals = malloc(BATCH * dsd_size);
     int round, i;
-    (void)state;
 
     assert_non_null(batch);
     assert_non_null(signals);
@@ -273,7 +282,10 @@ static void test_batch_with_damaged_frames(void **state)
             inputs[i] = frame;
         }
 
-        assert_true(dst_batch_decode(batch, inputs, input_sizes, outputs, output_sizes, BATCH) < 0);
+        sa_max_alloc(max_alloc);
+        int error = dst_batch_decode(batch, inputs, input_sizes, outputs, output_sizes, BATCH);
+        sa_max_alloc(INT_MAX);
+        assert_int_equal(error, DST_ERROR_INVALID_DATA);
 
         for (i = 0; i < BATCH; i++) {
             if (i % 7 == 3) {
@@ -291,6 +303,21 @@ static void test_batch_with_damaged_frames(void **state)
     dst_batch_decoder_destroy(batch);
 }
 
+/* A damaged frame must not disturb its neighbours or outlive the call */
+static void test_batch_with_damaged_frames(void **state)
+{
+    (void)state;
+    check_batch(INT_MAX);
+}
+
+/* Low memory makes decoding slower, it does not cost frames */
+static void test_batch_without_memory(void **state)
+{
+    (void)state;
+    check_batch(1024); /* too little for the decoder of another thread */
+    check_batch(1);    /* too little for a job in the queue */
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -304,6 +331,7 @@ int main(void)
         cmocka_unit_test(test_damaged_frames_fail_cleanly),
         cmocka_unit_test(test_unsupported_formats_rejected),
         cmocka_unit_test(test_batch_with_damaged_frames),
+        cmocka_unit_test(test_batch_without_memory),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

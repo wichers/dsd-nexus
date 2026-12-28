@@ -22,6 +22,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -290,6 +291,92 @@ static void test_user_filter(void **state)
     free(dsd);
 }
 
+static void test_unknown_conversion_is_rejected(void **state)
+{
+    (void)state;
+    dsdpcm_decoder_t *decoder = create_decoder();
+
+    for (int type = -2; type <= 4; type++) {
+        if (type >= DSDPCM_CONV_MULTISTAGE && type <= DSDPCM_CONV_USER) {
+            continue;
+        }
+        assert_int_equal(dsdpcm_init(decoder, 2, FRAME_RATE, DSD64, 88200, (dsdpcm_conv_type_t)type,
+                                     DSDPCM_PRECISION_FP32, NULL), DSDPCM_ERR_INVALID_PARAM);
+    }
+    dsdpcm_destroy(decoder);
+}
+
+#define FIR_FILE "test_dsdpcm_filter.txt"
+
+static int load_text(dsdpcm_fir_t *fir, const char *text)
+{
+    FILE *file = fopen(FIR_FILE, "wb");
+
+    assert_non_null(file);
+    assert_true(fputs(text, file) >= 0);
+    assert_int_equal(fclose(file), 0);
+    int ret = dsdpcm_fir_load(fir, FIR_FILE);
+    remove(FIR_FILE);
+    return ret;
+}
+
+static void test_filter_files_round_trip(void **state)
+{
+    (void)state;
+    double taps[] = { 1.0, -0.1, 1e-310, 0.0, 1.0 / 3.0 }; /* 1e-310 is subnormal */
+    char name[1200];
+    dsdpcm_fir_t *fir = dsdpcm_fir_create();
+    dsdpcm_fir_t *loaded = dsdpcm_fir_create();
+
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    assert_int_equal(dsdpcm_fir_set_coefficients(fir, taps, 5, DSDPCM_DECIMATION_16), DSDPCM_OK);
+    fir->name = name;
+    for (int binary = 0; binary < 2; binary++) {
+        assert_int_equal(dsdpcm_fir_save(fir, FIR_FILE, binary), DSDPCM_OK);
+        assert_int_equal(dsdpcm_fir_load(loaded, FIR_FILE), DSDPCM_OK);
+        assert_int_equal(loaded->count, 5);
+        assert_memory_equal(loaded->coefficients, taps, sizeof(taps));
+        assert_int_equal(loaded->decimation, DSDPCM_DECIMATION_16);
+    }
+    remove(FIR_FILE);
+    fir->name = NULL;
+    dsdpcm_fir_destroy(fir);
+    dsdpcm_fir_destroy(loaded);
+}
+
+static void test_damaged_filter_files_are_refused(void **state)
+{
+    (void)state;
+    dsdpcm_fir_t *fir = dsdpcm_fir_create();
+
+    assert_int_equal(load_text(fir, "\xEF\xBB\xBF# Count: 2\r\n\r\n 0.5 \r\n-1e-3"), DSDPCM_OK);
+    assert_int_equal(fir->count, 2);
+
+    assert_int_equal(load_text(fir, "0.5\n0,123\n"), DSDPCM_ERR_FILE_FORMAT);
+    assert_int_equal(load_text(fir, "0.5\nx\n"), DSDPCM_ERR_FILE_FORMAT);
+    assert_int_equal(load_text(fir, "0.5\n1e999\n"), DSDPCM_ERR_FILE_FORMAT);
+    assert_int_equal(load_text(fir, "# Count: 3\n0.5\n0.5\n"), DSDPCM_ERR_FILE_FORMAT);
+
+    /* The filter that was loaded before stays */
+    assert_int_equal(fir->count, 2);
+    dsdpcm_fir_destroy(fir);
+}
+
+#ifdef __linux__
+static void test_filter_on_a_full_disk(void **state)
+{
+    (void)state;
+    double taps[] = { 0.5, 0.5 };
+    dsdpcm_fir_t *fir = dsdpcm_fir_create();
+
+    assert_int_equal(dsdpcm_fir_set_coefficients(fir, taps, 2, DSDPCM_DECIMATION_8), DSDPCM_OK);
+    assert_int_equal(dsdpcm_fir_save(fir, "/dev/full", 0), DSDPCM_ERR_FILE_WRITE);
+    assert_int_equal(dsdpcm_fir_save(fir, "/dev/full", 1), DSDPCM_ERR_FILE_WRITE);
+    dsdpcm_fir_destroy(fir);
+}
+#endif
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -298,6 +385,12 @@ int main(void)
         cmocka_unit_test(test_partial_frame_is_rejected),
         cmocka_unit_test(test_unsupported_rates_are_rejected),
         cmocka_unit_test(test_user_filter),
+        cmocka_unit_test(test_unknown_conversion_is_rejected),
+        cmocka_unit_test(test_filter_files_round_trip),
+        cmocka_unit_test(test_damaged_filter_files_are_refused),
+#ifdef __linux__
+        cmocka_unit_test(test_filter_on_a_full_disk),
+#endif
     };
 
     return cmocka_run_group_tests_name("dsdpcm", tests, NULL, NULL);

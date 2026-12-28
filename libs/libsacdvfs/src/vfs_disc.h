@@ -63,6 +63,9 @@ typedef struct {
  *         or another error if it could not be read
  */
 int vfs_disc_load(const char *iso_path, vfs_disc_t **disc);
+
+/** Translate a result of libsacd about an image. */
+int vfs_error_from_sacd(int error);
 void vfs_disc_free(vfs_disc_t *disc);
 
 static inline const vfs_tag_t *vfs_track_tag(const vfs_track_t *track)

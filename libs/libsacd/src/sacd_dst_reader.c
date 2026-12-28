@@ -177,6 +177,40 @@ static int scan_for_frame(sacd_frame_reader_t *self, uint32_t frame, uint32_t fi
     }
 }
 
+/*
+ * Finds a frame by halving the area. A hole in the disc does not tell on which side of it the
+ * frame is, so the caller chooses.
+ */
+static int search_for_frame(sacd_frame_reader_t *self, uint32_t frame, bool behind_holes,
+                            uint32_t *found_lsn, uint32_t *frame_sectors)
+{
+    uint32_t first_lsn = self->area->track_area_start;
+    uint32_t last_lsn = self->window.last_lsn;
+
+    if (first_lsn > last_lsn) {
+        return SACD_FRAME_READER_ERR_NOT_FOUND;
+    }
+
+    while (last_lsn - first_lsn > 2 * MAX_FRAME_SECTORS) {
+        const uint32_t middle = first_lsn + (last_lsn - first_lsn) / 2;
+        sector_packets_t parsed;
+        uint32_t lsn;
+
+        if (next_frame_start(self, middle, last_lsn, &parsed, &lsn) == SACD_FRAME_READER_OK) {
+            if (first_frame_start(&parsed)->frame > frame) {
+                last_lsn = middle - 1;
+            } else {
+                first_lsn = lsn;
+            }
+        } else if (behind_holes && last_lsn - middle >= MAX_EMPTY_SECTORS) {
+            first_lsn = middle + MAX_EMPTY_SECTORS;
+        } else {
+            last_lsn = middle - 1;
+        }
+    }
+    return scan_for_frame(self, frame, first_lsn, last_lsn, found_lsn, frame_sectors);
+}
+
 static int find_frame(sacd_frame_reader_t *self, uint32_t frame, uint32_t *found_lsn,
                       uint32_t *frame_sectors)
 {
@@ -188,25 +222,10 @@ static int find_frame(sacd_frame_reader_t *self, uint32_t frame, uint32_t *found
         return SACD_FRAME_READER_OK;
     }
 
-    first_lsn = self->area->track_area_start;
-    last_lsn = self->window.last_lsn;
-    if (first_lsn > last_lsn) {
-        return SACD_FRAME_READER_ERR_NOT_FOUND;
+    if (search_for_frame(self, frame, false, found_lsn, frame_sectors) == SACD_FRAME_READER_OK) {
+        return SACD_FRAME_READER_OK;
     }
-
-    while (last_lsn - first_lsn > 2 * MAX_FRAME_SECTORS) {
-        const uint32_t middle = first_lsn + (last_lsn - first_lsn) / 2;
-        sector_packets_t parsed;
-        uint32_t lsn;
-
-        if (next_frame_start(self, middle, last_lsn, &parsed, &lsn) != SACD_FRAME_READER_OK ||
-            first_frame_start(&parsed)->frame > frame) {
-            last_lsn = middle - 1;
-        } else {
-            first_lsn = lsn;
-        }
-    }
-    return scan_for_frame(self, frame, first_lsn, last_lsn, found_lsn, frame_sectors);
+    return search_for_frame(self, frame, true, found_lsn, frame_sectors);
 }
 
 /* Copies the packets of a frame, up to the start of the next one */

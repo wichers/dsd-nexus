@@ -35,21 +35,23 @@
 #include <dirent.h>
 #endif
 
-int vfs_source_stat(const char *path, vfs_source_info_t *info)
-{
 #ifdef _WIN32
-    struct __stat64 st;
-    const int result = stat64_utf8(path, &st);
+typedef struct __stat64 native_stat_t;
 #else
-    struct stat st;
-    const int result = stat(path, &st);
+typedef struct stat native_stat_t;
 #endif
+
+/** Translate the result of a lookup that set errno if it failed. */
+static int set_info(vfs_source_info_t *info, int result, const native_stat_t *native)
+{
+    const int error = errno;
 
     memset(info, 0, sizeof(*info));
     if (result != 0) {
-        return errno ? errno : EIO;
+        return error ? error : EIO;
     }
 
+    const native_stat_t st = *native;
 #ifdef _WIN32
     info->is_dir = (st.st_mode & _S_IFMT) == _S_IFDIR;
     info->is_file = (st.st_mode & _S_IFMT) == _S_IFREG;
@@ -71,6 +73,30 @@ int vfs_source_stat(const char *path, vfs_source_info_t *info)
     info->ctime_ns = (uint32_t)st.st_ctim.tv_nsec;
 #endif
     return 0;
+}
+
+int vfs_source_stat(const char *path, vfs_source_info_t *info)
+{
+    native_stat_t st;
+#ifdef _WIN32
+    const int result = stat64_utf8(path, &st);
+#else
+    const int result = stat(path, &st);
+#endif
+
+    return set_info(info, result, &st);
+}
+
+int vfs_source_stat_open(FILE *file, vfs_source_info_t *info)
+{
+    native_stat_t st;
+#ifdef _WIN32
+    const int result = _fstat64(_fileno(file), &st);
+#else
+    const int result = fstat(fileno(file), &st);
+#endif
+
+    return set_info(info, result, &st);
 }
 
 bool vfs_source_unchanged(const vfs_source_info_t *a, const vfs_source_info_t *b)
@@ -111,6 +137,16 @@ static int add_entry(entry_list_t *list, const char *name, bool is_dir)
 }
 
 #ifdef _WIN32
+static int find_error(DWORD error)
+{
+    switch (error) {
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND: return ENOENT;
+    case ERROR_ACCESS_DENIED: return EACCES;
+    default: return EIO;
+    }
+}
+
 static int read_directory(const char *path, entry_list_t *list)
 {
     char *pattern = sa_asprintf("%s\\*", path);
@@ -126,8 +162,7 @@ static int read_directory(const char *path, entry_list_t *list)
     find = FindFirstFileW(wide, &data);
     sa_free(wide);
     if (find == INVALID_HANDLE_VALUE) {
-        const DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ENOENT : EIO;
+        return find_error(GetLastError());
     }
     do {
         char *name = utf8_from_wchar(data.cFileName);
@@ -137,6 +172,10 @@ static int read_directory(const char *path, entry_list_t *list)
                       : ENOMEM;
         sa_free(name);
     } while (result == 0 && FindNextFileW(find, &data));
+    if (result == 0) {
+        const DWORD error = GetLastError();
+        result = error == ERROR_NO_MORE_FILES ? 0 : find_error(error);
+    }
     FindClose(find);
     return result;
 }

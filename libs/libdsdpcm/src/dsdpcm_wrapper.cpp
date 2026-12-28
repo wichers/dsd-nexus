@@ -310,7 +310,8 @@ extern "C" int dsdpcm_init(dsdpcm_decoder_s *decoder,
         return DSDPCM_ERR_INVALID_PARAM;
     }
 
-    if (conv_type == DSDPCM_CONV_UNKNOWN) {
+    if (conv_type != DSDPCM_CONV_MULTISTAGE && conv_type != DSDPCM_CONV_DIRECT &&
+        conv_type != DSDPCM_CONV_USER) {
         return DSDPCM_ERR_INVALID_PARAM;
     }
 

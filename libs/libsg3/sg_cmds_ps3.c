@@ -406,6 +406,7 @@ sg_ll_ps3_sac_send_key(int sg_fd,
  * @param block_cnt     Block count
  * @param resp          Buffer to receive response data
  * @param resp_len      Size of response buffer in bytes
+ * @param residp        Receives the number of bytes that are missing in resp (may be NULL)
  * @param key_class     Key class
  * @param agid          Authentication Grant ID (2 bits)
  * @param key_fmt       Key format (6 bits)
@@ -416,7 +417,8 @@ sg_ll_ps3_sac_send_key(int sg_fd,
  */
 int
 sg_ll_ps3_sac_report_key(int sg_fd, unsigned char block_cnt,
-                         void * resp, int resp_len, unsigned char key_class,
+                         void * resp, int resp_len, int * residp,
+                         unsigned char key_class,
                          unsigned char agid, unsigned char key_fmt,
                          unsigned char ctrl, int noisy, int verbose)
 {
@@ -473,6 +475,8 @@ sg_ll_ps3_sac_report_key(int sg_fd, unsigned char block_cnt,
 		}
 	} else
 		ret = 0;
+	if ((0 == ret) && residp)
+		*residp = get_scsi_pt_resid(ptvp);
 	destruct_scsi_pt_obj(ptvp);
 	return ret;
 } 
@@ -1161,13 +1165,15 @@ sg_ll_ps3_mode_select10(int sg_fd, int pf, int reserved, int sp, int naca,
  * @param num_sectors   Number of sectors to read
  * @param buffer        Buffer to receive data (must be num_sectors * sector_size bytes)
  * @param sector_size   Size of each sector in bytes (typically 2048)
+ * @param residp        Receives the number of bytes that were not read (may be NULL)
  * @param noisy         If non-zero, print error messages
  * @param verbose       Verbosity level for debug output
  * @return 0 on success, SG_LIB_CAT_* error code or -1 on failure
  */
 int
 sg_ll_ps3_read12(int sg_fd, uint32_t lba, uint32_t num_sectors,
-                 void *buffer, int sector_size, int noisy, int verbose)
+                 void *buffer, int sector_size, int *residp,
+                 int noisy, int verbose)
 {
     int res, ret, sense_cat;
     int transfer_len;
@@ -1239,6 +1245,8 @@ sg_ll_ps3_read12(int sg_fd, uint32_t lba, uint32_t num_sectors,
         }
         ret = 0;
     }
+    if ((0 == ret) && residp)
+        *residp = get_scsi_pt_resid(ptvp);
     destruct_scsi_pt_obj(ptvp);
     return ret;
 }

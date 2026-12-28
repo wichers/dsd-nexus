@@ -30,7 +30,6 @@
 
 #include <libsautil/get_bits.h>
 #include <libsautil/intmath.h>
-#include <libsautil/error.h>
 #include <libsautil/log.h>
 
 #include <string.h>
@@ -63,9 +62,9 @@ static int read_map(GetBitContext *gb, dst_table_t *t, unsigned int map[DST_MAX_
             if (map[ch] == t->elements) {
                 t->elements++;
                 if (t->elements >= DST_MAX_ELEMENTS)
-                    return AVERROR_INVALIDDATA;
+                    return DST_ERROR_INVALID_DATA;
             } else if (map[ch] > t->elements) {
-                return AVERROR_INVALIDDATA;
+                return DST_ERROR_INVALID_DATA;
             }
         }
     } else {
@@ -92,13 +91,13 @@ static int read_rice(GetBitContext *gb, int lsb_size, int *value)
         skip_bits(gb, MIN_CACHE_BITS);
         run += MIN_CACHE_BITS;
         if (run > max_run)
-            return AVERROR_INVALIDDATA;
+            return DST_ERROR_INVALID_DATA;
     }
     zeros = MIN_CACHE_BITS - 1 - sa_log2(window);
     skip_bits(gb, zeros + 1);
     run += zeros;
     if (run > max_run)
-        return AVERROR_INVALIDDATA;
+        return DST_ERROR_INVALID_DATA;
 
     v = run << lsb_size;
     if (lsb_size)
@@ -135,7 +134,7 @@ static int read_table(GetBitContext *gb, dst_table_t *t, const int8_t code_pred_
             int lsb_size;
 
             if (method == 3 || method + 1 > t->length[i])
-                return AVERROR_INVALIDDATA;
+                return DST_ERROR_INVALID_DATA;
 
             read_uncoded_coeff(gb, t->coeff[i], method + 1, coeff_bits, is_signed, offset);
 
@@ -145,13 +144,13 @@ static int read_table(GetBitContext *gb, dst_table_t *t, const int8_t code_pred_
                 for (k = 0; k < method + 1; k++)
                     x += code_pred_coeff[method][k] * t->coeff[i][j - k - 1];
                 if (read_rice(gb, lsb_size, &c) < 0)
-                    return AVERROR_INVALIDDATA;
+                    return DST_ERROR_INVALID_DATA;
                 if (x >= 0)
                     c -= (x + 4) / 8;
                 else
                     c += (-x + 3) / 8;
                 if (c < min_coeff || c > max_coeff)
-                    return AVERROR_INVALIDDATA;
+                    return DST_ERROR_INVALID_DATA;
                 t->coeff[i][j] = c;
             }
         }
@@ -165,15 +164,15 @@ int dst_frame_header_read(dst_frame_header_t *header, const uint8_t *frame, int 
     GetBitContext gb;
     int ch, ret, same_map;
 
-    if ((ret = init_get_bits8(&gb, frame, size)) < 0)
-        return ret;
+    if (init_get_bits8(&gb, frame, size) < 0)
+        return DST_ERROR_INVALID_DATA;
     skip_bits1(&gb);
 
     /* Segmentation (10.4, 10.5, 10.6): one segment shared by all channels */
 
     if (get_bits(&gb, 3) != 7) {
         sa_log(NULL, SA_LOG_WARNING, "dst: frames with several segments are not supported\n");
-        return AVERROR_PATCHWELCOME;
+        return DST_ERROR_UNSUPPORTED;
     }
 
     /* Mapping (10.7, 10.8, 10.9) */
@@ -207,7 +206,7 @@ int dst_frame_header_read(dst_frame_header_t *header, const uint8_t *frame, int 
 
     /* Encoders drop trailing zeros, even those of the tables: bits past the end read as zero */
     if (get_bits1(&gb))
-        return AVERROR_INVALIDDATA;
+        return DST_ERROR_INVALID_DATA;
 
     header->code_position = get_bits_count(&gb);
     return 0;

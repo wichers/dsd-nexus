@@ -39,6 +39,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include <libsautil/compat.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
@@ -76,6 +77,7 @@ typedef struct dsdpipe_sink_flac_ctx_s {
 #ifdef HAVE_LIBFLAC
     /* FLAC encoder instance */
     FLAC__StreamEncoder *encoder;
+    FILE *file;                 /**< File that the encoder writes to */
 
     /* Metadata for current track */
     FLAC__StreamMetadata *vorbis_comment;
@@ -372,6 +374,49 @@ static FLAC__StreamMetadata *build_vorbis_comments(
 }
 
 /*============================================================================
+ * libFLAC I/O Callbacks
+ *
+ * libFLAC does not report an error of closing a file that it opened itself.
+ *============================================================================*/
+
+static FLAC__StreamEncoderWriteStatus flac_write(const FLAC__StreamEncoder *encoder,
+                                                 const FLAC__byte buffer[], size_t bytes,
+                                                 uint32_t samples, uint32_t current_frame,
+                                                 void *client_data)
+{
+    (void)encoder;
+    (void)samples;
+    (void)current_frame;
+    return fwrite(buffer, 1, bytes, (FILE *)client_data) == bytes
+               ? FLAC__STREAM_ENCODER_WRITE_STATUS_OK
+               : FLAC__STREAM_ENCODER_WRITE_STATUS_FATAL_ERROR;
+}
+
+static FLAC__StreamEncoderSeekStatus flac_seek(const FLAC__StreamEncoder *encoder,
+                                               FLAC__uint64 absolute_byte_offset,
+                                               void *client_data)
+{
+    (void)encoder;
+    return sa_fseek64((FILE *)client_data, (int64_t)absolute_byte_offset, SEEK_SET) == 0
+               ? FLAC__STREAM_ENCODER_SEEK_STATUS_OK
+               : FLAC__STREAM_ENCODER_SEEK_STATUS_ERROR;
+}
+
+static FLAC__StreamEncoderTellStatus flac_tell(const FLAC__StreamEncoder *encoder,
+                                               FLAC__uint64 *absolute_byte_offset,
+                                               void *client_data)
+{
+    int64_t offset = sa_ftell64((FILE *)client_data);
+
+    (void)encoder;
+    if (offset < 0) {
+        return FLAC__STREAM_ENCODER_TELL_STATUS_ERROR;
+    }
+    *absolute_byte_offset = (FLAC__uint64)offset;
+    return FLAC__STREAM_ENCODER_TELL_STATUS_OK;
+}
+
+/*============================================================================
  * Helper: Close encoder if active
  *============================================================================*/
 
@@ -388,6 +433,11 @@ static int close_encoder(dsdpipe_sink_flac_ctx_t *ctx)
         }
         FLAC__stream_encoder_delete(ctx->encoder);
         ctx->encoder = NULL;
+    }
+
+    if (ctx->file) {
+        dsdpipe_keep_error(&result, dsdpipe_close_written_file(ctx->file));
+        ctx->file = NULL;
     }
 
     if (ctx->vorbis_comment) {
@@ -532,13 +582,16 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    /* Initialize encoder with file output */
-    FLAC__StreamEncoderInitStatus init_status;
-    init_status = FLAC__stream_encoder_init_file(flac_ctx->encoder,
-                                                  output_path,
-                                                  NULL,  /* progress callback */
-                                                  NULL); /* client data */
+    flac_ctx->file = sa_fopen(output_path, "wb");
     sa_free(output_path);
+    if (!flac_ctx->file) {
+        close_encoder(flac_ctx);
+        return DSDPIPE_ERROR_FILE_CREATE;
+    }
+
+    FLAC__StreamEncoderInitStatus init_status;
+    init_status = FLAC__stream_encoder_init_stream(flac_ctx->encoder, flac_write, flac_seek,
+                                                   flac_tell, NULL, flac_ctx->file);
 
     if (init_status != FLAC__STREAM_ENCODER_INIT_STATUS_OK) {
         close_encoder(flac_ctx);

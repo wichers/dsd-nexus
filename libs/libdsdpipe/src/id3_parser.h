@@ -27,6 +27,7 @@ extern "C" {
 #endif
 
 #include <libdsdpipe/metadata_tags.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -73,6 +74,11 @@ extern "C" {
 struct dsdpipe_metadata_s;
 int id3_parse_to_metadata(const uint8_t *data, size_t size,
                            struct dsdpipe_metadata_s *metadata);
+
+/**
+ * @brief Check that data is an ID3v2 tag of which no end is missing
+ */
+bool id3_is_complete(const uint8_t *data, size_t size);
 
 #ifdef __cplusplus
 }

@@ -39,6 +39,7 @@ struct dsf_s {
     /* ID3v2 tag, written by dsf_finalize() */
     uint8_t *metadata_buffer;
     uint64_t metadata_size;
+    int metadata_error;     /* Why the tag of a file open for reading could not be loaded */
 
     /* One block group in file order: [Ch0 block][Ch1 block]...[ChN block].
      * Collects samples when writing, holds file data when reading.
@@ -136,9 +137,12 @@ static int dsf_read_file_structure(dsf_t *handle) {
                                   &handle->metadata_size, &handle->metadata_buffer);
     if (ret == DSF_SUCCESS) {
         info->metadata_offset = metadata_offset;
-    } else if (ret != DSF_ERROR_NO_METADATA && handle->mode == DSF_FILE_MODE_MODIFY) {
-        /* Finalizing would silently drop it */
-        return ret;
+    } else if (ret != DSF_ERROR_NO_METADATA) {
+        if (handle->mode == DSF_FILE_MODE_MODIFY) {
+            /* Finalizing would silently drop it */
+            return ret;
+        }
+        handle->metadata_error = ret;
     }
 
     return dsf_io_set_position(handle->io, info->audio_data_offset);
@@ -346,12 +350,10 @@ int dsf_finalize(dsf_t *handle) {
         }
     }
 
-    ret = dsf_write_metadata_and_headers(handle);
-    if (ret != DSF_SUCCESS) {
-        handle->io_error = ret;
-    }
+    /* Success also restores the position after an earlier read error */
+    handle->io_error = dsf_write_metadata_and_headers(handle);
 
-    return ret;
+    return handle->io_error;
 }
 
 int dsf_close(dsf_t *handle) {
@@ -866,6 +868,10 @@ int dsf_read_metadata(dsf_t *handle, uint8_t **buffer, uint64_t *size) {
 
     if (handle->mode == DSF_FILE_MODE_CLOSED) {
         return DSF_ERROR_NOT_OPEN;
+    }
+
+    if (handle->metadata_error != DSF_SUCCESS) {
+        return handle->metadata_error;
     }
 
     if (!handle->metadata_buffer || handle->metadata_size == 0) {

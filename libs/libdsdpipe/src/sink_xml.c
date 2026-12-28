@@ -104,33 +104,34 @@ typedef struct dsdpipe_sink_xml_ctx_s {
  *============================================================================*/
 
 /**
- * @brief Add a text element to an XML node
+ * @brief Add a text element to an XML node; an empty text has no element
+ * @return DSDPIPE_ERROR_OUT_OF_MEMORY if the element could not be added
  */
-static XMLNode *xml_add_text_element(XMLNode *parent, const char *tag, const char *text)
+static int xml_add_text_element(XMLNode *parent, const char *tag, const char *text)
 {
     XMLNode *node;
 
-    if (!parent || !tag || !text || !text[0]) {
-        return NULL;
+    if (!text || !text[0]) {
+        return DSDPIPE_OK;
     }
 
     node = XMLNode_new(TAG_FATHER, tag, text);
     if (!node) {
-        return NULL;
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
     if (!XMLNode_add_child(parent, node)) {
         XMLNode_free(node);
-        return NULL;
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    return node;
+    return DSDPIPE_OK;
 }
 
 /**
  * @brief Add an integer element to an XML node
  */
-static XMLNode *xml_add_int_element(XMLNode *parent, const char *tag, int value)
+static int xml_add_int_element(XMLNode *parent, const char *tag, int value)
 {
     char buf[32];
 #ifdef _MSC_VER
@@ -142,24 +143,9 @@ static XMLNode *xml_add_int_element(XMLNode *parent, const char *tag, int value)
 }
 
 /**
- * @brief Add a uint64 element to an XML node
- */
-sa_unused
-static XMLNode *xml_add_uint64_element(XMLNode *parent, const char *tag, uint64_t value)
-{
-    char buf[32];
-#ifdef _MSC_VER
-    sprintf_s(buf, sizeof(buf), "%llu", (unsigned long long)value);
-#else
-    snprintf(buf, sizeof(buf), "%llu", (unsigned long long)value);
-#endif
-    return xml_add_text_element(parent, tag, buf);
-}
-
-/**
  * @brief Add a double element to an XML node
  */
-static XMLNode *xml_add_double_element(XMLNode *parent, const char *tag, double value)
+static int xml_add_double_element(XMLNode *parent, const char *tag, double value)
 {
     char buf[32];
 #ifdef _MSC_VER
@@ -214,25 +200,14 @@ static int xml_sink_open(void *ctx, const char *path,
     }
 
     /* Store album metadata */
+    int copied = DSDPIPE_OK;
     if (metadata) {
-        if (metadata->album_title) {
-            xml_ctx->album_title = dsdpipe_strdup(metadata->album_title);
-        }
-        if (metadata->album_artist) {
-            xml_ctx->album_artist = dsdpipe_strdup(metadata->album_artist);
-        }
-        if (metadata->album_publisher) {
-            xml_ctx->album_publisher = dsdpipe_strdup(metadata->album_publisher);
-        }
-        if (metadata->album_copyright) {
-            xml_ctx->album_copyright = dsdpipe_strdup(metadata->album_copyright);
-        }
-        if (metadata->catalog_number) {
-            xml_ctx->catalog_number = dsdpipe_strdup(metadata->catalog_number);
-        }
-        if (metadata->genre) {
-            xml_ctx->genre = dsdpipe_strdup(metadata->genre);
-        }
+        dsdpipe_copy_string(&copied, &xml_ctx->album_title, metadata->album_title);
+        dsdpipe_copy_string(&copied, &xml_ctx->album_artist, metadata->album_artist);
+        dsdpipe_copy_string(&copied, &xml_ctx->album_publisher, metadata->album_publisher);
+        dsdpipe_copy_string(&copied, &xml_ctx->album_copyright, metadata->album_copyright);
+        dsdpipe_copy_string(&copied, &xml_ctx->catalog_number, metadata->catalog_number);
+        dsdpipe_copy_string(&copied, &xml_ctx->genre, metadata->genre);
         xml_ctx->year = metadata->year;
         xml_ctx->month = metadata->month;
         xml_ctx->day = metadata->day;
@@ -247,7 +222,7 @@ static int xml_sink_open(void *ctx, const char *path,
     memset(xml_ctx->tracks, 0, sizeof(xml_ctx->tracks));
 
     xml_ctx->is_open = true;
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static void xml_sink_close(void *ctx)
@@ -333,25 +308,14 @@ static int xml_sink_track_start(void *ctx, uint8_t track_number,
     xml_track_info_t *track = &xml_ctx->tracks[xml_ctx->track_count];
     track->track_number = track_number;
 
+    int copied = DSDPIPE_OK;
     if (metadata) {
-        if (metadata->track_title) {
-            track->title = dsdpipe_strdup(metadata->track_title);
-        }
-        if (metadata->track_performer) {
-            track->performer = dsdpipe_strdup(metadata->track_performer);
-        }
-        if (metadata->track_composer) {
-            track->composer = dsdpipe_strdup(metadata->track_composer);
-        }
-        if (metadata->track_arranger) {
-            track->arranger = dsdpipe_strdup(metadata->track_arranger);
-        }
-        if (metadata->track_songwriter) {
-            track->songwriter = dsdpipe_strdup(metadata->track_songwriter);
-        }
-        if (metadata->track_message) {
-            track->message = dsdpipe_strdup(metadata->track_message);
-        }
+        dsdpipe_copy_string(&copied, &track->title, metadata->track_title);
+        dsdpipe_copy_string(&copied, &track->performer, metadata->track_performer);
+        dsdpipe_copy_string(&copied, &track->composer, metadata->track_composer);
+        dsdpipe_copy_string(&copied, &track->arranger, metadata->track_arranger);
+        dsdpipe_copy_string(&copied, &track->songwriter, metadata->track_songwriter);
+        dsdpipe_copy_string(&copied, &track->message, metadata->track_message);
         if (metadata->isrc[0]) {
             sa_strlcpy(track->isrc, metadata->isrc, sizeof(track->isrc));
         }
@@ -363,7 +327,7 @@ static int xml_sink_track_start(void *ctx, uint8_t track_number,
     xml_ctx->current_track_idx = xml_ctx->track_count;
     xml_ctx->track_count++;
 
-    return DSDPIPE_OK;
+    return copied;
 }
 
 static int xml_sink_track_end(void *ctx, uint8_t track_number)
@@ -428,18 +392,12 @@ static int xml_sink_finalize(void *ctx)
     XMLNode_add_child(root, album_node);
 
     /* Album fields */
-    if (xml_ctx->album_title && xml_ctx->album_title[0]) {
-        xml_add_text_element(album_node, "title", xml_ctx->album_title);
-    }
-    if (xml_ctx->album_artist && xml_ctx->album_artist[0]) {
-        xml_add_text_element(album_node, "artist", xml_ctx->album_artist);
-    }
-    if (xml_ctx->album_publisher && xml_ctx->album_publisher[0]) {
-        xml_add_text_element(album_node, "publisher", xml_ctx->album_publisher);
-    }
-    if (xml_ctx->album_copyright && xml_ctx->album_copyright[0]) {
-        xml_add_text_element(album_node, "copyright", xml_ctx->album_copyright);
-    }
+    dsdpipe_keep_error(&result, xml_add_text_element(album_node, "title", xml_ctx->album_title));
+    dsdpipe_keep_error(&result, xml_add_text_element(album_node, "artist", xml_ctx->album_artist));
+    dsdpipe_keep_error(&result,
+                       xml_add_text_element(album_node, "publisher", xml_ctx->album_publisher));
+    dsdpipe_keep_error(&result,
+                       xml_add_text_element(album_node, "copyright", xml_ctx->album_copyright));
     if (xml_ctx->catalog_number && xml_ctx->catalog_number[0]) {
         char catalog_buf[XML_MAX_CATALOG];
         sa_strlcpy(catalog_buf, xml_ctx->catalog_number, sizeof(catalog_buf));
@@ -450,13 +408,10 @@ static int xml_sink_finalize(void *ctx)
             catalog_buf[--cat_len] = '\0';
         }
 
-        if (catalog_buf[0] != '\0') {
-            xml_add_text_element(album_node, "catalog_number", catalog_buf);
-        }
+        dsdpipe_keep_error(&result,
+                           xml_add_text_element(album_node, "catalog_number", catalog_buf));
     }
-    if (xml_ctx->genre && xml_ctx->genre[0]) {
-        xml_add_text_element(album_node, "genre", xml_ctx->genre);
-    }
+    dsdpipe_keep_error(&result, xml_add_text_element(album_node, "genre", xml_ctx->genre));
 
     /* Date */
     if (xml_ctx->year > 0) {
@@ -475,18 +430,21 @@ static int xml_sink_finalize(void *ctx)
             snprintf(buf, sizeof(buf), "%04d", xml_ctx->year);
 #endif
         }
-        xml_add_text_element(album_node, "date", buf);
+        dsdpipe_keep_error(&result, xml_add_text_element(album_node, "date", buf));
     }
 
     /* Disc info */
     if (xml_ctx->disc_number > 0) {
-        xml_add_int_element(album_node, "disc_number", xml_ctx->disc_number);
+        dsdpipe_keep_error(&result,
+                           xml_add_int_element(album_node, "disc_number", xml_ctx->disc_number));
     }
     if (xml_ctx->disc_total > 0) {
-        xml_add_int_element(album_node, "disc_total", xml_ctx->disc_total);
+        dsdpipe_keep_error(&result,
+                           xml_add_int_element(album_node, "disc_total", xml_ctx->disc_total));
     }
     if (xml_ctx->track_total > 0) {
-        xml_add_int_element(album_node, "track_total", xml_ctx->track_total);
+        dsdpipe_keep_error(&result,
+                           xml_add_int_element(album_node, "track_total", xml_ctx->track_total));
     }
 
     /* Create tracks section */
@@ -523,31 +481,21 @@ static int xml_sink_finalize(void *ctx)
         XMLNode_add_child(tracks_node, track_node);
 
         /* Track fields */
-        if (track->title && track->title[0]) {
-            xml_add_text_element(track_node, "title", track->title);
-        }
-        if (track->performer && track->performer[0]) {
-            xml_add_text_element(track_node, "performer", track->performer);
-        }
-        if (track->composer && track->composer[0]) {
-            xml_add_text_element(track_node, "composer", track->composer);
-        }
-        if (track->arranger && track->arranger[0]) {
-            xml_add_text_element(track_node, "arranger", track->arranger);
-        }
-        if (track->songwriter && track->songwriter[0]) {
-            xml_add_text_element(track_node, "songwriter", track->songwriter);
-        }
-        if (track->message && track->message[0]) {
-            xml_add_text_element(track_node, "message", track->message);
-        }
-        if (track->isrc[0]) {
-            xml_add_text_element(track_node, "isrc", track->isrc);
-        }
+        dsdpipe_keep_error(&result, xml_add_text_element(track_node, "title", track->title));
+        dsdpipe_keep_error(&result,
+                           xml_add_text_element(track_node, "performer", track->performer));
+        dsdpipe_keep_error(&result, xml_add_text_element(track_node, "composer", track->composer));
+        dsdpipe_keep_error(&result, xml_add_text_element(track_node, "arranger", track->arranger));
+        dsdpipe_keep_error(&result,
+                           xml_add_text_element(track_node, "songwriter", track->songwriter));
+        dsdpipe_keep_error(&result, xml_add_text_element(track_node, "message", track->message));
+        dsdpipe_keep_error(&result, xml_add_text_element(track_node, "isrc", track->isrc));
 
         /* Timing info - frame-based from SACD TOC */
         XMLNode *timing_node = XMLNode_new(TAG_SELF, "timing", NULL);
-        if (timing_node) {
+        if (!timing_node) {
+            result = DSDPIPE_ERROR_OUT_OF_MEMORY;
+        } else {
             /* Start time in MM:SS:FF format (75 frames per second) */
 #ifdef _MSC_VER
             sprintf_s(buf, sizeof(buf), "%02d:%02d:%02d",
@@ -616,10 +564,15 @@ static int xml_sink_finalize(void *ctx)
     }
     XMLNode_add_child(root, format_node);
 
-    xml_add_text_element(format_node, "type", xml_format_type_string(xml_ctx->format.type));
-    xml_add_int_element(format_node, "sample_rate", xml_ctx->sample_rate);
-    xml_add_int_element(format_node, "channels", xml_ctx->format.channel_count);
-    xml_add_int_element(format_node, "bits_per_sample", xml_ctx->format.bits_per_sample);
+    dsdpipe_keep_error(&result,
+                       xml_add_text_element(format_node, "type",
+                                            xml_format_type_string(xml_ctx->format.type)));
+    dsdpipe_keep_error(&result,
+                       xml_add_int_element(format_node, "sample_rate", xml_ctx->sample_rate));
+    dsdpipe_keep_error(&result,
+                       xml_add_int_element(format_node, "channels", xml_ctx->format.channel_count));
+    dsdpipe_keep_error(&result,
+                       xml_add_int_element(format_node, "bits_per_sample", xml_ctx->format.bits_per_sample));
 
     /* Calculate total play time from track frames */
     {
@@ -639,10 +592,15 @@ static int xml_sink_finalize(void *ctx)
                      (int)((total_frames / XML_FRAMES_PER_SEC) % 60),
                      (int)(total_frames % XML_FRAMES_PER_SEC));
 #endif
-            xml_add_text_element(format_node, "total_play_time", buf);
-            xml_add_double_element(format_node, "total_duration_seconds",
-                                   (double)total_frames / XML_FRAMES_PER_SEC);
+            dsdpipe_keep_error(&result, xml_add_text_element(format_node, "total_play_time", buf));
+            dsdpipe_keep_error(&result,
+                               xml_add_double_element(format_node, "total_duration_seconds",
+                                                      (double)total_frames / XML_FRAMES_PER_SEC));
         }
+    }
+
+    if (result != DSDPIPE_OK) {
+        goto cleanup;
     }
 
     /* Open output file */

@@ -316,6 +316,16 @@ ps3drive_error_t ps3drive_close(ps3drive_t *handle)
     return PS3DRIVE_OK;
 }
 
+/** Drop everything that belongs to the disc in the drive. */
+static void forget_disc(ps3drive_t *handle)
+{
+    handle->total_sectors_valid = false;
+    handle->hybrid_checked = false;
+    handle->sac_exchanged = false;
+    ps3drive_secure_zero(handle->aes_key, sizeof(handle->aes_key));
+    ps3drive_secure_zero(handle->aes_iv, sizeof(handle->aes_iv));
+}
+
 ps3drive_error_t ps3drive_eject(ps3drive_t *handle)
 {
     int ret;
@@ -340,8 +350,7 @@ ps3drive_error_t ps3drive_eject(ps3drive_t *handle)
         return PS3DRIVE_ERR_SCSI_FAILED;
     }
 
-    handle->total_sectors_valid = false;
-    handle->hybrid_checked = false;
+    forget_disc(handle);
 
     return PS3DRIVE_OK;
 }
@@ -397,7 +406,7 @@ ps3drive_error_t ps3drive_get_total_sectors(ps3drive_t *handle,
                                              uint32_t *total_sectors)
 {
     int ret;
-    uint8_t resp[8];
+    uint8_t resp[8] = {0};
     uint32_t last_lba;
 
     if (handle == NULL || total_sectors == NULL) {
@@ -416,6 +425,13 @@ ps3drive_error_t ps3drive_get_total_sectors(ps3drive_t *handle,
     if (ret != 0) {
         ps3drive_set_error(handle, PS3DRIVE_ERR_SCSI_FAILED,
                            "READ CAPACITY failed: %d", ret);
+        return PS3DRIVE_ERR_SCSI_FAILED;
+    }
+
+    /* The block size is never 0 in a complete reply */
+    if (sg_get_unaligned_be32(resp + 4) == 0) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_SCSI_FAILED,
+                           "READ CAPACITY: incomplete reply");
         return PS3DRIVE_ERR_SCSI_FAILED;
     }
 
@@ -442,7 +458,7 @@ ps3drive_error_t ps3drive_get_disc_presence(ps3drive_t *handle,
                                              bool *disc_present)
 {
     int ret;
-    uint8_t buffer[8];
+    uint8_t buffer[8] = {0}; /* A reply without an event is shorter */
 
     if (handle == NULL || disc_present == NULL) {
         return PS3DRIVE_ERR_NULL_PTR;
@@ -605,95 +621,92 @@ ps3drive_error_t ps3drive_is_authenticated(ps3drive_t *handle,
  * Layer Selection
  * ============================================================================ */
 
+/** Read the list of format layers; a drive that has none for the disc leaves resp zeroed. */
+static ps3drive_error_t read_layer_list(ps3drive_t *handle, uint8_t *resp, int resp_len)
+{
+    int ret = SG_LIB_CAT_UNIT_ATTENTION;
+
+    /* The first command after a disc was inserted only reports that */
+    for (int attempt = 0; attempt < 2 && ret == SG_LIB_CAT_UNIT_ATTENTION; attempt++) {
+        memset(resp, 0, (size_t)resp_len);
+        ret = sg_ll_ps3_read_disc_structure(handle->sg_fd,
+                                             0,    /* media_type */
+                                             0,    /* address */
+                                             0,    /* layer_nr */
+                                             0x90, /* format (format-layers list) */
+                                             0,    /* agid */
+                                             0,    /* ctrl */
+                                             resp, resp_len,
+                                             1, handle->verbose);
+    }
+    if (ret == SG_LIB_CAT_ILLEGAL_REQ || ret == SG_LIB_CAT_INVALID_OP) {
+        memset(resp, 0, (size_t)resp_len);
+        return PS3DRIVE_OK;
+    }
+    if (ret != 0) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_SCSI_FAILED,
+                           "READ DISC STRUCTURE failed: %d", ret);
+        return PS3DRIVE_ERR_SCSI_FAILED;
+    }
+    return PS3DRIVE_OK;
+}
+
 ps3drive_error_t ps3drive_select_sacd_layer(ps3drive_t *handle)
 {
-    uint8_t resp[16] = {0};
-    int ret;
-    int i, layer_count, max_layers;
-    uint16_t layer_type;
-    bool found_sacd = false;
+    uint8_t resp[16];
+    ps3drive_error_t result;
+    int len, layer_count = 0;
 
     if (handle == NULL) {
         return PS3DRIVE_ERR_NULL_PTR;
     }
 
-    /* Read disc structure format 0x90 = Returns the list of recognized Format-layers
-     * This is the correct format for hybrid disc detection */
-    ret = sg_ll_ps3_read_disc_structure(handle->sg_fd,
-                                         0,    /* media_type */
-                                         0,    /* address */
-                                         0,    /* layer_nr */
-                                         0x90, /* format (format-layers list) */
-                                         0,    /* agid */
-                                         0,    /* ctrl */
-                                         resp, sizeof(resp),
-                                         1, handle->verbose);
-    if (ret == 0) {
-        int len = sg_get_unaligned_be16(resp);
-        if (len > 5) {
-            layer_count = resp[4];
-
-            ps3drive_debug(handle, 2, "Disc has %d layers\n", layer_count);
-
-            if (layer_count < 2) {
-                /* Not a hybrid disc */
-                ps3drive_debug(handle, 2, "Not a hybrid disc (single layer)\n");
-                handle->is_hybrid = false;
-                handle->hybrid_checked = true;
-                return PS3DRIVE_OK;
-            }
-
-            /* Data length excludes its own 2 bytes, the list starts at offset 6 */
-            max_layers = (SAMIN(len + 2, (int)sizeof(resp)) - 6) / 2;
-            layer_count = SAMIN(layer_count, max_layers);
-
-            /* Iterate through layers looking for SACD layer (0x10) */
-            for (i = 0; i < layer_count; i++) {
-                layer_type = sg_get_unaligned_be16(resp + 6 + i * sizeof(uint16_t));
-
-                ps3drive_debug(handle, 2, "Layer %d: type=0x%04x\n", i, layer_type);
-
-                if (layer_type == 0x10) {
-                    /* Found SACD layer - select it */
-                    found_sacd = true;
-
-                    /* START STOP UNIT to select this layer
-                     * Parameters from original: immed=0, fl_num=i, power_cond=0,
-                     * fl=1, loej=1, start=1 */
-                    ret = sg_ll_start_stop_unit(handle->sg_fd,
-                                                 0,    /* immed */
-                                                 i,    /* fl_num (layer number) */
-                                                 0,    /* power_cond */
-                                                 1,    /* fl (select layer) */
-                                                 1,    /* loej */
-                                                 1,    /* start */
-                                                 handle->noisy, handle->verbose);
-                    if (ret != 0) {
-                        ps3drive_set_error(handle, PS3DRIVE_ERR_LAYER_SELECT,
-                                           "Failed to select SACD layer %d", i);
-                        return PS3DRIVE_ERR_LAYER_SELECT;
-                    }
-
-                    /* Each layer has its own capacity */
-                    handle->total_sectors_valid = false;
-
-                    ps3drive_debug(handle, 1, "Selected SACD layer %d\n", i);
-                    break;
-                }
-            }
-
-            handle->is_hybrid = found_sacd;
-            handle->hybrid_checked = true;
-            return PS3DRIVE_OK;
-        }
+    result = read_layer_list(handle, resp, sizeof(resp));
+    if (result != PS3DRIVE_OK) {
+        return result;
     }
 
-    /* READ DISC STRUCTURE failed or returned unexpected data
-     * This may happen on non-hybrid discs - not an error */
-    ps3drive_debug(handle, 2, "No hybrid layers found (format 0x90 failed or empty)\n");
+    len = sg_get_unaligned_be16(resp);
+    if (len > 5) {
+        /* Data length excludes its own 2 bytes, the list starts at offset 6 */
+        const int max_layers = (SAMIN(len + 2, (int)sizeof(resp)) - 6) / 2;
+
+        ps3drive_debug(handle, 2, "Disc has %d layers\n", resp[4]);
+        layer_count = resp[4] < 2 ? 0 : SAMIN(resp[4], max_layers);
+    }
+
     handle->is_hybrid = false;
+    for (int i = 0; i < layer_count && !handle->is_hybrid; i++) {
+        const uint16_t layer_type = sg_get_unaligned_be16(resp + 6 + i * 2);
+
+        ps3drive_debug(handle, 2, "Layer %d: type=0x%04x\n", i, layer_type);
+        if (layer_type == PS3DRIVE_SACD_LAYER_TYPE) {
+            const int ret = sg_ll_start_stop_unit(handle->sg_fd,
+                                                   0,    /* immed */
+                                                   i,    /* fl_num (layer number) */
+                                                   0,    /* power_cond */
+                                                   1,    /* fl (select layer) */
+                                                   1,    /* loej */
+                                                   1,    /* start */
+                                                   handle->noisy, handle->verbose);
+            if (ret != 0) {
+                ps3drive_set_error(handle, PS3DRIVE_ERR_LAYER_SELECT,
+                                   "Failed to select SACD layer %d", i);
+                return PS3DRIVE_ERR_LAYER_SELECT;
+            }
+
+            /* Each layer has its own capacity */
+            handle->total_sectors_valid = false;
+            handle->is_hybrid = true;
+            ps3drive_debug(handle, 1, "Selected SACD layer %d\n", i);
+        }
+    }
     handle->hybrid_checked = true;
 
+    if (!handle->is_hybrid) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_NOT_HYBRID, "The disc has no separate SACD layer");
+        return PS3DRIVE_ERR_NOT_HYBRID;
+    }
     return PS3DRIVE_OK;
 }
 
@@ -777,14 +790,24 @@ uint32_t ps3drive_read_sectors(ps3drive_t *handle,
         if (chunk > 32) {
             chunk = 32;
         }
+        int missing = 0;
 
         ret = sg_ll_ps3_read12(handle->sg_fd, start_sector + sectors_read,
-                               chunk, buf_ptr, PS3DRIVE_SECTOR_SIZE,
+                               chunk, buf_ptr, PS3DRIVE_SECTOR_SIZE, &missing,
                                handle->noisy, handle->verbose);
         if (ret != 0) {
             ps3drive_set_error(handle, PS3DRIVE_ERR_READ_FAILED,
                                "Read failed at sector %u: %d",
                                start_sector + sectors_read, ret);
+            return sectors_read;
+        }
+        if (missing > 0) {
+            /* Only the sectors before the one that is cut off are complete */
+            sectors_read += chunk - SAMIN(chunk, ((uint32_t)missing + PS3DRIVE_SECTOR_SIZE - 1) /
+                                                     PS3DRIVE_SECTOR_SIZE);
+            ps3drive_set_error(handle, PS3DRIVE_ERR_READ_FAILED,
+                               "Incomplete read at sector %u",
+                               start_sector + sectors_read);
             return sectors_read;
         }
 
@@ -811,6 +834,8 @@ ps3drive_error_t ps3drive_decrypt(ps3drive_t *handle,
     }
 
     if (!handle->sac_exchanged) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_NOT_AUTHENTICATED,
+                           "SAC key exchange required before decryption");
         return PS3DRIVE_ERR_NOT_AUTHENTICATED;
     }
 

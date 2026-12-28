@@ -92,6 +92,8 @@ PS3DRIVE_API ps3drive_error_t ps3drive_close(ps3drive_t *handle);
 /**
  * @brief Eject the disc from the drive.
  *
+ * The keys of the disc are dropped, the next one needs ps3drive_sac_key_exchange() again.
+ *
  * @param[in] handle  Drive handle
  * @return PS3DRIVE_OK on success, error code on failure
  */
@@ -191,12 +193,12 @@ PS3DRIVE_API ps3drive_error_t ps3drive_sac_key_exchange(ps3drive_t *handle,
  * Performs BD drive authentication protocol. This must be called before
  * operations that require authentication:
  *   - ps3drive_sac_key_exchange() - for SACD reading
- *   - ps3drive_enable_sacd_mode() / ps3drive_get_sacd_mode() - D7 commands
- *   - ps3drive_update_firmware() - firmware flashing
+ *   - ps3drive_enable_sacd_mode() - D7 command
  *
  * Operations that do NOT require authentication:
  *   - ps3drive_eject()
  *   - ps3drive_pair()
+ *   - ps3drive_update_firmware()
  *   - ps3drive_get_disc_presence()
  *
  * @param[in] handle  Drive handle
@@ -226,7 +228,8 @@ PS3DRIVE_API ps3drive_error_t ps3drive_is_authenticated(ps3drive_t *handle,
  * START STOP UNIT command.
  *
  * @param[in] handle  Drive handle
- * @return PS3DRIVE_OK on success, PS3DRIVE_ERR_NOT_HYBRID if not hybrid
+ * @return PS3DRIVE_OK on success, PS3DRIVE_ERR_NOT_HYBRID if not hybrid,
+ *         other error codes if the layers of the disc could not be read
  */
 PS3DRIVE_API ps3drive_error_t ps3drive_select_sacd_layer(ps3drive_t *handle);
 
@@ -237,8 +240,8 @@ PS3DRIVE_API ps3drive_error_t ps3drive_select_sacd_layer(ps3drive_t *handle);
  * for SACD mode.
  *
  * The enable parameter controls the drive behavior:
- *   - false: Set flag to 0xFF (disable SACD)
- *   - true:  Set flag to 0x53 (enable SACD)
+ *   - true:  Set flag to 0xFF (enable SACD)
+ *   - false: Set flag to 0x53 (disable SACD)
  *
  * @param[in] handle  Drive handle
  * @param[in] enable  true to enable SACD, false to disable
@@ -271,7 +274,7 @@ PS3DRIVE_API ps3drive_error_t ps3drive_is_hybrid_disc(ps3drive_t *handle,
  * @param[in]  start_sector Starting sector number (0-based)
  * @param[in]  num_sectors  Number of sectors to read
  * @param[out] buffer       Buffer to receive data (must be num_sectors * 2048 bytes)
- * @return Number of sectors successfully read, or 0 on error
+ * @return Number of complete sectors that were read; fewer than num_sectors after an error
  */
 PS3DRIVE_API uint32_t ps3drive_read_sectors(ps3drive_t *handle,
                                              uint32_t start_sector,
@@ -350,10 +353,11 @@ PS3DRIVE_API void ps3drive_pairing_free(ps3drive_pairing_ctx_t *ctx);
  *
  * @param[in] handle       Drive handle
  * @param[in] firmware     Firmware data
- * @param[in] firmware_len Firmware length in bytes
+ * @param[in] firmware_len Firmware length in bytes, at most 16 MiB
  * @param[in] h_id         Hardware ID (use 0 for auto-detect from drive type)
  * @param[in] timeout_sec  Timeout in seconds (0 for default)
- * @return PS3DRIVE_OK on success, error code on failure
+ * @return PS3DRIVE_OK on success, PS3DRIVE_ERR_TIMEOUT if the drive took too long to install the
+ *         firmware, other error codes on failure
  *
  * @warning This operation can brick the drive if incorrect firmware is used.
  *          Only use if you know what you're doing.

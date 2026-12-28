@@ -504,7 +504,8 @@ DSDPCM_API dsdpcm_decimation_t dsdpcm_fir_get_decimation(const dsdpcm_fir_t *fir
  * @param fir      FIR structure to populate
  * @param filename File path (UTF-8 encoded)
  *
- * @return DSDPCM_OK on success, negative error code on failure
+ * @return DSDPCM_OK on success, DSDPCM_ERR_FILE_FORMAT if a line is not a number or
+ *         coefficients are missing, other negative error code on failure
  */
 DSDPCM_API int dsdpcm_fir_load(dsdpcm_fir_t *fir, const char *filename);
 

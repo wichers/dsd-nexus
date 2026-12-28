@@ -42,7 +42,6 @@
 #include <libsautil/mathops.h>
 #include <libsautil/intmath.h>
 #include <libsautil/macros.h>
-#include <libsautil/error.h>
 #include <libsautil/log.h>
 
 #include <stdint.h>
@@ -145,7 +144,7 @@ static int build_filter(int16_t table[DST_MAX_ELEMENTS][16][256], const dst_tabl
                 for (l = 0; l < total; l++)
                     v += (((k >> l) & 1) * 2 - 1) * fsets->coeff[i][j * 8 + l];
                 if ((int16_t)v != v)
-                    return AVERROR_INVALIDDATA;
+                    return DST_ERROR_INVALID_DATA;
 
                 table[i][j][k] = (int16_t) v;
             }
@@ -163,23 +162,23 @@ int dst_decoder_init(dst_decoder_t **decoder, int channel_count, int sample_rate
     dst_decoder_t *dec;
 
     if (!decoder) {
-        return AVERROR(EINVAL);
+        return DST_ERROR_INVALID_ARG;
     }
 
     *decoder = NULL;
 
     if (channel_count < 1 || channel_count > DST_MAX_CHANNELS) {
         sa_log(NULL, SA_LOG_ERROR, "dst: unsupported channel count %d\n", channel_count);
-        return AVERROR(EINVAL);
+        return DST_ERROR_INVALID_ARG;
     }
     if (sample_rate != 64 * 44100 && sample_rate != 128 * 44100 && sample_rate != 256 * 44100) {
         sa_log(NULL, SA_LOG_ERROR, "dst: unsupported sample rate %d\n", sample_rate);
-        return AVERROR(EINVAL);
+        return DST_ERROR_INVALID_ARG;
     }
 
     dec = (dst_decoder_t *)sa_calloc(1, sizeof(dst_decoder_t));
     if (!dec) {
-        return AVERROR(ENOMEM);
+        return DST_ERROR_OUT_OF_MEMORY;
     }
 
     dec->channels = channel_count;
@@ -189,7 +188,7 @@ int dst_decoder_init(dst_decoder_t **decoder, int channel_count, int sample_rate
     dec->input = (uint8_t *)sa_calloc(1, dec->input_capacity + DST_INPUT_PADDING);
     if (!dec->input) {
         sa_free(dec);
-        return AVERROR(ENOMEM);
+        return DST_ERROR_OUT_OF_MEMORY;
     }
 
     *decoder = dec;
@@ -216,7 +215,7 @@ int dst_decoder_decode(dst_decoder_t *decoder,
     dst_arith_coder_t *ac;
 
     if (!decoder || !dst_data || !dsd_output || !dsd_output_len) {
-        return AVERROR(EINVAL);
+        return DST_ERROR_INVALID_ARG;
     }
 
     *dsd_output_len = 0;
@@ -228,11 +227,11 @@ int dst_decoder_decode(dst_decoder_t *decoder,
     ac = &decoder->ac;
 
     if (frame_size <= 1 || frame_size > decoder->input_capacity)
-        return AVERROR_INVALIDDATA;
+        return DST_ERROR_INVALID_DATA;
 
     if (!(dst_data[0] & 0x80)) {
         if ((dst_data[0] & 0x3F) || frame_size != decoder->input_capacity)
-            return AVERROR_INVALIDDATA;
+            return DST_ERROR_INVALID_DATA;
         memcpy(dsd_output, dst_data + 1, dsd_size);
         *dsd_output_len = dsd_size;
         return 0;
@@ -248,8 +247,8 @@ int dst_decoder_decode(dst_decoder_t *decoder,
 
     /* Arithmetic Coded Data (10.11) */
 
-    if ((ret = init_get_bits8(gb, decoder->input, frame_size)) < 0)
-        return ret;
+    if (init_get_bits8(gb, decoder->input, frame_size) < 0)
+        return DST_ERROR_INVALID_DATA;
     skip_bits_long(gb, header->code_position);
     ac_init(ac, gb);
 

@@ -432,6 +432,10 @@ int DSDIFF_API dsdiff_modify(dsdiff_t *handle, const char *filename);
  * Everything behind the audio is rewritten, so for an existing file, chunks of
  * unknown type stored there are dropped. The audio itself is not touched.
  *
+ * After DSDIFF_ERROR_WRITE_FAILED, a file being created is not usable: some of its
+ * audio is lost, so all later writes and calls of this function fail as well. For an
+ * existing file, this function can be called again.
+ *
  * @param handle File handle in write or modify mode
  * @return 0 on success, negative error code on failure
  */
@@ -544,7 +548,8 @@ int DSDIFF_API dsdiff_get_format_version(dsdiff_t *handle,
 /**
  * @brief Read DSD sound data
  *
- * Reads raw DSD audio data from the file. Data is interleaved by channel.
+ * Reads raw DSD audio data from the file. Data is interleaved by channel. After
+ * an error, the next read starts at the same position.
  *
  * @param handle File handle
  * @param buffer Buffer to receive data
@@ -563,6 +568,8 @@ int DSDIFF_API dsdiff_read_dsd_data(dsdiff_t *handle,
  *
  * Writes raw DSD audio data to the file. Data must be interleaved by channel.
  * After seeking back, existing data is overwritten first.
+ *
+ * After DSDIFF_ERROR_WRITE_FAILED, all later writes fail, see dsdiff_finalize().
  *
  * @param handle File handle
  * @param buffer Buffer containing data to write

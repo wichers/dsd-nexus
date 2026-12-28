@@ -199,9 +199,9 @@ ps3drive_error_t ps3drive_pair(ps3drive_t *handle, ps3drive_pairing_ctx_t *ctx)
      * ======================================================================== */
     ps3drive_debug(handle, 1, "Authenticating drive...\n");
 
+    handle->authenticated = false; /* An earlier authentication used the old P-Block */
     ret = ps3drive_auth_bd_internal(handle, PS3DRIVE_AUTH_KEY1, PS3DRIVE_AUTH_KEY2);
     if (ret != PS3DRIVE_OK) {
-        ps3drive_set_error(handle, ret, "BD authentication failed during pairing");
         return ret;
     }
     handle->authenticated = true;

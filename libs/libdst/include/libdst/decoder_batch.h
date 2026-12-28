@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <libdst/dst_error.h>
 #include <libdst/dst_export.h>
 
 #ifdef __cplusplus
@@ -75,7 +76,7 @@ void DST_API dst_batch_decoder_destroy(dst_batch_decoder_t *decoder);
  * @param outputs       Array of pointers to output DSD buffers (pre-allocated)
  * @param output_sizes  Array to receive output sizes in bytes, 0 for a failed frame
  * @param count         Number of frames to decode
- * @return 0 on success, first error code on failure
+ * @return DST_SUCCESS, or the DST_ERROR_* code of the first frame that failed
  *
  * @note Output buffers must be pre-allocated with sufficient size.
  *       For stereo: 4704 bytes per channel = 9408 bytes

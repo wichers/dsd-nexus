@@ -26,7 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-#include <errno.h>
+#include <math.h>
 
 #include <libdsdpcm/dsdpcm.h>
 #include "dsdpcm_internal.h"
@@ -99,6 +99,16 @@ static dsdpcm_decimation_t parse_decimation(const char *str)
     }
 }
 
+/**
+ * @brief Close a written file; buffered data can still fail to reach the disk here
+ */
+static int close_written(FILE *fp)
+{
+    const int failed = ferror(fp);
+
+    return fclose(fp) == 0 && !failed ? DSDPCM_OK : DSDPCM_ERR_FILE_WRITE;
+}
+
 /* ==========================================================================
  * Binary Format Detection
  * ========================================================================== */
@@ -139,6 +149,7 @@ int dsdpcm_fir_load_text(dsdpcm_fir_t *fir, const char *filename)
     double *coefficients = NULL;
     size_t capacity = 256;
     size_t count = 0;
+    unsigned long long expected = 0;    /* From the "# Count:" header, 0 without one */
     char *name = NULL;
     dsdpcm_decimation_t decimation = DSDPCM_DECIMATION_AUTO;
     int result = DSDPCM_OK;
@@ -161,7 +172,13 @@ int dsdpcm_fir_load_text(dsdpcm_fir_t *fir, const char *filename)
 
     /* Read file line by line */
     while (fgets(line, sizeof(line), fp)) {
+        const int cut = strlen(line) == sizeof(line) - 1 && line[sizeof(line) - 2] != '\n';
         char *trimmed = trim_whitespace(line);
+
+        /* Some editors put a byte order mark at the start */
+        if (strncmp(trimmed, "\xEF\xBB\xBF", 3) == 0) {
+            trimmed = trim_whitespace(trimmed + 3);
+        }
 
         /* Skip empty lines */
         if (*trimmed == '\0') {
@@ -171,6 +188,14 @@ int dsdpcm_fir_load_text(dsdpcm_fir_t *fir, const char *filename)
         /* Parse comment lines for metadata */
         if (*trimmed == '#') {
             char *value = NULL;
+
+            /* The rest of a comment that is longer than the buffer */
+            if (cut) {
+                int c;
+                do {
+                    c = fgetc(fp);
+                } while (c != '\n' && c != EOF);
+            }
 
             /* Check for "# Name:" header */
             if (strncmp(trimmed, "# Name:", 7) == 0) {
@@ -192,6 +217,9 @@ int dsdpcm_fir_load_text(dsdpcm_fir_t *fir, const char *filename)
                 value = trim_whitespace(trimmed + 13);
                 decimation = parse_decimation(value);
             }
+            else if (strncmp(trimmed, "# Count:", 8) == 0) {
+                expected = strtoull(trimmed + 8, NULL, 10);
+            }
             /* Ignore other comments */
             continue;
         }
@@ -201,12 +229,11 @@ int dsdpcm_fir_load_text(dsdpcm_fir_t *fir, const char *filename)
             char *endptr = NULL;
             double coef;
 
-            errno = 0;
             coef = strtod(trimmed, &endptr);
 
-            if (endptr == trimmed || errno != 0) {
-                /* Skip invalid lines */
-                continue;
+            if (endptr == trimmed || !isfinite(coef) || *trim_whitespace(endptr) != '\0') {
+                result = DSDPCM_ERR_FILE_FORMAT;
+                goto cleanup;
             }
 
             /* Grow buffer if needed */
@@ -241,7 +268,7 @@ int dsdpcm_fir_load_text(dsdpcm_fir_t *fir, const char *filename)
         goto cleanup;
     }
 
-    if (count == 0) {
+    if (count == 0 || (expected != 0 && count != expected)) {
         result = DSDPCM_ERR_FILE_FORMAT;
         goto cleanup;
     }
@@ -308,13 +335,7 @@ int dsdpcm_fir_save_text(const dsdpcm_fir_t *fir, const char *filename)
         fprintf(fp, "%.17g\n", fir->coefficients[i]);
     }
 
-    if (ferror(fp)) {
-        fclose(fp);
-        return DSDPCM_ERR_FILE_WRITE;
-    }
-
-    fclose(fp);
-    return DSDPCM_OK;
+    return close_written(fp);
 }
 
 /* ==========================================================================
@@ -462,13 +483,9 @@ int dsdpcm_fir_save_binary(const dsdpcm_fir_t *fir, const char *filename)
     }
 
     /* Write coefficients */
-    if (fwrite(fir->coefficients, sizeof(double), fir->count, fp) != fir->count) {
-        fclose(fp);
-        return DSDPCM_ERR_FILE_WRITE;
-    }
+    fwrite(fir->coefficients, sizeof(double), fir->count, fp);
 
-    fclose(fp);
-    return DSDPCM_OK;
+    return close_written(fp);
 }
 
 /* ==========================================================================
