@@ -18,6 +18,8 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -37,6 +39,18 @@
 
 #include "sacd_pb_stream.h"
 
+/* Receives at least one byte, also if signals of the program interrupt the wait */
+static bool receive(TcsSocket socket, uint8_t *data, size_t wanted, size_t *received)
+{
+    TcsResult result;
+
+    do {
+        errno = 0;
+        result = tcs_receive(socket, data, wanted, 0, received);
+    } while (result != TCS_SUCCESS && errno == EINTR);
+    return result == TCS_SUCCESS && *received > 0;
+}
+
 static bool read_socket(pb_istream_t *stream, pb_byte_t *buf, size_t count)
 {
     const TcsSocket socket = (TcsSocket)(uintptr_t)stream->state;
@@ -50,8 +64,7 @@ static bool read_socket(pb_istream_t *stream, pb_byte_t *buf, size_t count)
         if (!buf && wanted > sizeof(skipped)) {
             wanted = sizeof(skipped);
         }
-        if (tcs_receive(socket, buf ? buf : skipped, wanted, 0, &received) != TCS_SUCCESS ||
-            received == 0) {
+        if (!receive(socket, buf ? buf : skipped, wanted, &received)) {
             stream->bytes_left = 0;
             return false;
         }

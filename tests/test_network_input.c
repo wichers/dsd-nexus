@@ -35,6 +35,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +56,7 @@ enum { DISC_OPEN = 1, DISC_CLOSE, DISC_READ, DISC_SIZE };
 
 typedef enum {
     BEHAVE,
+    INTERRUPT,              /* Sends the client a signal while it waits for a reply */
     SHORT_READS,            /* Returns fewer sectors than requested */
     READ_ERROR,
     TOO_MANY_SECTORS,       /* Claims and sends more than requested */
@@ -75,6 +77,7 @@ typedef struct {
     const iso_image_t *image;
     int listener;
     pthread_t thread;
+    pthread_t client;       /* The thread that starts the daemon */
     char address[32];
     /* What the client did */
     int connections;
@@ -182,6 +185,11 @@ static bool answer_read(fake_daemon_t *daemon, int fd, uint32_t lsn, uint32_t co
     }
 
     switch (daemon->behaviour) {
+    case INTERRUPT:
+        usleep(20 * 1000);
+        pthread_kill(daemon->client, SIGUSR1);
+        usleep(1000);
+        break;
     case SHORT_READS:
         count = count > 5 ? 5 : count;
         break;
@@ -277,6 +285,7 @@ static void start_daemon(fake_daemon_t *daemon, behaviour_t behaviour, const iso
     memset(daemon, 0, sizeof(*daemon));
     daemon->behaviour = behaviour;
     daemon->image = image;
+    daemon->client = pthread_self();
     daemon->listener = socket(AF_INET, SOCK_STREAM, 0);
     assert_true(daemon->listener >= 0);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -408,6 +417,36 @@ static void test_never_requests_more_than_the_daemon_can_hold(void **state)
     free(data);
 }
 
+static void ignore_signal(int number)
+{
+    (void)number;
+}
+
+/* A program may handle signals on the thread that reads */
+static void test_signals_do_not_end_the_connection(void **state)
+{
+    struct sigaction action = {.sa_handler = ignore_signal};
+    struct sigaction before;
+    fake_daemon_t daemon;
+    sacd_input_t *input = NULL;
+    uint8_t data[ISO_SECTOR];
+
+    (void)state;
+    assert_int_equal(sigaction(SIGUSR1, &action, &before), 0);
+    start_daemon(&daemon, INTERRUPT, &s_image);
+    assert_int_equal(sacd_input_open(daemon.address, &input), SACD_INPUT_OK);
+    for (uint32_t lsn = 510; lsn < 513; lsn++) {
+        uint32_t sectors_read = 0;
+
+        assert_int_equal(sacd_input_read_sectors(input, lsn, 1, data, &sectors_read),
+                         SACD_INPUT_OK);
+        assert_memory_equal(data, iso_sector(&s_image, lsn), ISO_SECTOR);
+    }
+    sacd_input_close(input);
+    stop_daemon(&daemon);
+    assert_int_equal(sigaction(SIGUSR1, &before, NULL), 0);
+}
+
 static void test_bad_replies_are_errors(void **state)
 {
     static const behaviour_t behaviours[] = {
@@ -475,6 +514,7 @@ int main(void)
         cmocka_unit_test(test_plays_disc_on_small_stack),
         cmocka_unit_test(test_continues_after_short_reads),
         cmocka_unit_test(test_never_requests_more_than_the_daemon_can_hold),
+        cmocka_unit_test(test_signals_do_not_end_the_connection),
         cmocka_unit_test(test_bad_replies_are_errors),
         cmocka_unit_test(test_failed_open),
         cmocka_unit_test(test_close_does_not_wait_forever),

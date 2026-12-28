@@ -611,6 +611,8 @@ static void test_raw_sectors(void **state)
     assert_memory_equal(data, image.data, (size_t)total * ISO_SECTOR);
     assert_int_equal(sacd_read_raw_sectors(ctx, total, 1, data, &sectors_read), SACD_IO_ERROR);
     assert_int_equal(sectors_read, 0);
+    assert_int_equal(sacd_read_raw_sectors(ctx, total - 1, 2, data, &sectors_read), SACD_IO_ERROR);
+    assert_int_equal(sectors_read, 0);
     free(data);
     sacd_destroy(ctx);
     iso_free(&image);
@@ -629,11 +631,15 @@ static void test_arguments_are_checked(void **state)
 
     (void)state;
     assert_int_equal(sacd_get_sound_data(ctx, data, 0, &count, &size), SACD_UNINITIALIZED);
+    assert_int_equal(count, 0);
 
     iso_default_disc(&disc, FRAME_FORMAT_DST);
     iso_build(&disc, &image);
     assert_int_equal(open_image(ctx, &image), SACD_OK);
+    count = 1;
     assert_int_equal(sacd_get_sound_data(ctx, data, 80, &count, &size), SACD_INVALID_ARGUMENT);
+    assert_int_equal(count, 0);
+    count = 1;
     assert_int_equal(sacd_get_sound_data(ctx, data, UINT32_MAX - 1, &count, &size),
                      SACD_INVALID_ARGUMENT);
     count = UINT32_MAX;
@@ -789,6 +795,47 @@ static void test_unreadable_spot_costs_only_its_frames(void **state)
     }
 }
 
+/* A hole of any size costs the frames in it, not those on one side of it */
+static void test_large_hole_costs_only_its_frames(void **state)
+{
+    static const iso_track_t track = {.frames = 1200, .title = "Long"};
+
+    (void)state;
+    for (uint32_t position = 1; position <= 5; position++) {
+        iso_disc_t disc;
+        iso_image_t image;
+        sacd_t *ctx = sacd_create();
+        uint32_t spot, bad, last_bad = 0, first_bad = 1200;
+
+        iso_default_disc(&disc, FRAME_FORMAT_DST);
+        disc.stereo.tracks = &track;
+        disc.stereo.track_count = 1;
+        iso_build(&disc, &image);
+        for (int copy = 0; copy < 2; copy++) {
+            memset(iso_sector(&image, image.stereo.toc[copy] + ISO_AREA_ACCESS_LIST), 0, ISO_SECTOR);
+        }
+        spot = image.stereo.audio_start +
+               (image.stereo.audio_end - image.stereo.audio_start) * position / 6;
+        memset(iso_sector(&image, spot), 0, 300 * ISO_SECTOR);
+
+        assert_int_equal(open_image(ctx, &image), SACD_OK);
+        bad = 0;
+        /* Backwards, so that every frame is searched for */
+        for (uint32_t frame = 1200; frame-- > 0;) {
+            if (!frame_matches(ctx, &disc.stereo, frame)) {
+                bad++;
+                first_bad = frame;
+                last_bad = last_bad ? last_bad : frame;
+            }
+        }
+        assert_true(bad > 0);
+        assert_int_equal(last_bad - first_bad + 1, bad);
+        assert_true(bad <= 302);
+        sacd_destroy(ctx);
+        iso_free(&image);
+    }
+}
+
 static void put_u16(uint8_t *out, unsigned int value)
 {
     out[0] = (uint8_t)(value >> 8);
@@ -927,6 +974,7 @@ int main(void)
         cmocka_unit_test(test_not_a_disc),
         cmocka_unit_test(test_truncated_image),
         cmocka_unit_test(test_unreadable_spot_costs_only_its_frames),
+        cmocka_unit_test(test_large_hole_costs_only_its_frames),
         cmocka_unit_test(test_damaged_optional_sections),
         cmocka_unit_test(test_damaged_track_texts),
         cmocka_unit_test(test_random_damage),

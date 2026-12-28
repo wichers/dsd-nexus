@@ -1248,7 +1248,7 @@ SACD_API int sacd_get_total_sectors(sacd_t* ctx, uint32_t* total_sectors);
  * @param[in]  sector_count Number of sectors to read
  * @param[out] buffer       Buffer to receive the data (must be at least
  *                          sector_count * 2048 bytes)
- * @param[out] sectors_read Pointer to receive number of sectors actually read
+ * @param[out] sectors_read Pointer to receive number of sectors actually read, 0 on error
  *
  * @return SACD_OK on success, or error code:
  *         - SACD_INVALID_ARGUMENT: NULL pointer argument

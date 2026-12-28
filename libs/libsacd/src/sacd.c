@@ -1289,11 +1289,11 @@ int sacd_read_raw_sectors(sacd_t *ctx, uint32_t sector_pos,
     if (!ctx || !buffer || !sectors_read)
         return (SACD_INVALID_ARGUMENT);
 
+    *sectors_read = 0;
     if (!ctx->initialized)
         return (SACD_UNINITIALIZED);
 
     if (sacd_input_is_encrypted(ctx->input) && is_in_damaged_area(ctx, sector_pos, sector_count)) {
-        *sectors_read = 0;
         sa_log(NULL, SA_LOG_ERROR,
                "sacd: cannot decrypt sector %" PRIu32 ", the TOC of its area is damaged\n",
                sector_pos);
@@ -1301,8 +1301,11 @@ int sacd_read_raw_sectors(sacd_t *ctx, uint32_t sector_pos,
     }
 
     if (sacd_input_read_sectors(ctx->input, sector_pos, sector_count, buffer,
-                                sectors_read) != SACD_INPUT_OK)
+                                sectors_read) != SACD_INPUT_OK) {
+        /* The sectors before the unreadable one are not decrypted */
+        *sectors_read = 0;
         return (SACD_IO_ERROR);
+    }
 
     /* A read can straddle the edge of an encrypted area */
     areas[0] = ctx->st_area_toc;
@@ -1322,8 +1325,10 @@ int sacd_read_raw_sectors(sacd_t *ctx, uint32_t sector_pos,
 
         res = sacd_input_decrypt(ctx->input, buffer + (first - sector_pos) * SACD_LSN_SIZE,
                                  (uint32_t)(end - first));
-        if (res != SACD_INPUT_OK && res != SACD_INPUT_ERR_NOT_SUPPORTED)
+        if (res != SACD_INPUT_OK && res != SACD_INPUT_ERR_NOT_SUPPORTED) {
+            *sectors_read = 0;
             return (SACD_IO_ERROR);
+        }
     }
 
     return SACD_OK;
@@ -1386,6 +1391,7 @@ static int read_frames(sacd_t *ctx, audio_packet_data_type_t data_type, uint32_t
     uint32_t requested = *frame_count;
     uint32_t total;
 
+    *frame_count = 0;
     if (!area_toc)
         return (SACD_NOT_AVAILABLE);
 
@@ -1397,7 +1403,6 @@ static int read_frames(sacd_t *ctx, audio_packet_data_type_t data_type, uint32_t
     if (frame_nr_start > total || requested > total - frame_nr_start)
         return (SACD_INVALID_ARGUMENT);
 
-    *frame_count = 0;
     for (uint32_t i = 0; i < requested; i++) {
         uint32_t length = max_frame_size;
 
@@ -1422,10 +1427,13 @@ int sacd_get_sound_data(sacd_t *ctx, uint8_t *data,
                                   uint16_t *frame_size)
 {
     area_toc_t *area_toc;
+    uint32_t requested;
 
     if (!ctx || !data || !frame_count)
         return (SACD_INVALID_ARGUMENT);
 
+    requested = *frame_count;
+    *frame_count = 0;
     if (!ctx->initialized)
         return (SACD_UNINITIALIZED);
 
@@ -1436,6 +1444,7 @@ int sacd_get_sound_data(sacd_t *ctx, uint8_t *data,
     if (area_toc->frame_format == FRAME_FORMAT_DST && !frame_size)
         return (SACD_INVALID_ARGUMENT);
 
+    *frame_count = requested;
     return read_frames(ctx, DATA_TYPE_AUDIO,
                        (uint32_t)SACD_FRAME_SIZE_64 * sacd_area_toc_get_channel_count(area_toc) + 1,
                        data, frame_nr_start, frame_count, frame_size);
@@ -1449,8 +1458,10 @@ int sacd_get_supplementary_data(sacd_t *ctx, uint8_t *data,
     if (!ctx || !data || !frame_count || !frame_size)
         return (SACD_INVALID_ARGUMENT);
 
-    if (!ctx->initialized)
+    if (!ctx->initialized) {
+        *frame_count = 0;
         return (SACD_UNINITIALIZED);
+    }
 
     return read_frames(ctx, DATA_TYPE_SUPPLEMENTARY, SACD_MAX_SUPPLEMENTARY_SIZE, data,
                        frame_nr_start, frame_count, frame_size);
