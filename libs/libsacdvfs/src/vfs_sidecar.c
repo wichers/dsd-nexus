@@ -128,10 +128,11 @@ static bool apply_edit(char *base64, vfs_track_t *track)
             return false;
         }
     }
-    sa_free(track->edited_tag.data);
-    track->edited_tag.data = data;
-    track->edited_tag.size = (size_t)size;
-    track->edited = true;
+    if (track->unsaved) {
+        sa_free(data);
+    } else {
+        vfs_track_set_edit(track, (vfs_tag_t){.data = data, .size = (size_t)size});
+    }
     return true;
 }
 

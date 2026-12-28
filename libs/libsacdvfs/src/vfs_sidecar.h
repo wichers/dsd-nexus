@@ -23,7 +23,7 @@
 #include "vfs_disc.h"
 
 /**
- * Apply the edits in a sidecar file to the tracks of a disc.
+ * Apply the edits in a sidecar file to the tracks of a disc that have no unsaved edit.
  *
  * @return SACD_VFS_OK, also if there is no file. SACD_VFS_ERROR_FORMAT if a part of it
  *         can't be understood; the edits that can are applied.

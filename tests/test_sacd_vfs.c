@@ -955,6 +955,111 @@ static void test_failed_save_is_reported(void **state)
     sa_free(original);
 }
 
+static void set_tag(sacd_vfs_ctx_t *ctx, int number, const char *tag)
+{
+    assert_int_equal(sacd_vfs_set_id3_overlay(ctx, SACD_VFS_AREA_STEREO, (uint8_t)number,
+                                              (const uint8_t *)tag, strlen(tag)), SACD_VFS_OK);
+}
+
+static void test_cut_off_sidecar_is_kept(void **state)
+{
+    fixture_t *f = *state;
+    char *cut = strdup(s_sidecar);
+
+    /* Ends after a complete track */
+    strstr(cut, "</Track>\n")[9] = '\0';
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    write_sidecar(cut);
+    set_tag(f->ctx, 1, "new");
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    assert_saved_tag(f, 1, "new", 3);
+    assert_true(sa_file_exists(SIDECAR_PATH ".bad1"));
+    free(cut);
+}
+
+static void test_failed_save_after_a_damaged_sidecar(void **state)
+{
+    fixture_t *f = *state;
+    char damaged[sizeof(s_sidecar) + 20];
+
+    /* Track 2 can be read, the second area is unknown */
+    strcpy(damaged, s_sidecar);
+    strcpy(strstr(damaged, "</SacdId3Overlay>"), "<Area type=\"x\"/></SacdId3Overlay>");
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    write_sidecar(damaged);
+    set_tag(f->ctx, 1, "new");
+    assert_int_equal(sa_mkdir_p(SIDECAR_PATH ".tmp", NULL, 0755), 0);
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_ERROR_IO);
+    assert_true(sacd_vfs_has_unsaved_id3_changes(f->ctx));
+    assert_int_equal(remove_directory(SIDECAR_PATH ".tmp"), 0);
+
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    assert_saved_tag(f, 1, "new", 3);
+    assert_saved_tag(f, 2, "ID3", 3);
+}
+
+static void test_unsaved_tags_survive_a_changed_image(void **state)
+{
+    static const iso_track_t other_tracks[] = {{.frames = 30}, {.frames = 17}};
+    fixture_t *f = *state;
+    uint8_t *original;
+    size_t size;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_get_id3_tag(f->ctx, SACD_VFS_AREA_STEREO, 2, &original, &size),
+                     SACD_VFS_OK);
+    set_tag(f->ctx, 2, "saved");
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    set_tag(f->ctx, 1, "unsaved");
+    assert_int_equal(sacd_vfs_clear_id3_overlay(f->ctx, SACD_VFS_AREA_STEREO, 2), SACD_VFS_OK);
+
+    /* Gone, as on a network that is down, and back */
+    remove(ISO_PATH);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_ERROR_NOT_FOUND);
+    assert_true(sacd_vfs_has_unsaved_id3_changes(f->ctx));
+    write_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    assert_tag(f->ctx, 1, "unsaved", 7);
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    assert_saved_tag(f, 1, "unsaved", 7);
+    assert_saved_tag(f, 2, original, size);
+    sa_free(original);
+
+    /* A tag is not given to a track of another disc */
+    set_tag(f->ctx, 1, "again");
+    f->disc.stereo.tracks = other_tracks;
+    f->disc.stereo.track_count = 2;
+    build_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    assert_false(sacd_vfs_has_unsaved_id3_changes(f->ctx));
+}
+
+static void test_two_programs_save_tags(void **state)
+{
+    fixture_t *f = *state;
+    sacd_vfs_ctx_t *other = sacd_vfs_create();
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_open(other, ISO_PATH), SACD_VFS_OK);
+    set_tag(f->ctx, 1, "one");
+    set_tag(other, 1, "theirs");
+    set_tag(other, 2, "two");
+    assert_int_equal(sacd_vfs_save_id3_overlay(other), SACD_VFS_OK);
+
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    assert_tag(f->ctx, 1, "one", 3);
+    assert_tag(f->ctx, 2, "two", 3);
+
+    /* Also without a refresh in between */
+    set_tag(other, 3, "three");
+    assert_int_equal(sacd_vfs_save_id3_overlay(other), SACD_VFS_OK);
+    assert_int_equal(sacd_vfs_save_id3_overlay(f->ctx), SACD_VFS_OK);
+    assert_saved_tag(f, 1, "one", 3);
+    assert_saved_tag(f, 2, "two", 3);
+    assert_saved_tag(f, 3, "three", 5);
+    sacd_vfs_destroy(other);
+}
+
 static void test_times_follow_the_files(void **state)
 {
     fixture_t *f = *state;
@@ -1034,6 +1139,10 @@ int main(void)
         TEST(test_sidecar_changed_by_others),
         TEST(test_damaged_sidecar_is_kept),
         TEST(test_failed_save_is_reported),
+        TEST(test_cut_off_sidecar_is_kept),
+        TEST(test_failed_save_after_a_damaged_sidecar),
+        TEST(test_unsaved_tags_survive_a_changed_image),
+        TEST(test_two_programs_save_tags),
         TEST(test_times_follow_the_files),
         TEST(test_wrong_arguments),
     };

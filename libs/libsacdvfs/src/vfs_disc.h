@@ -40,6 +40,7 @@ typedef struct {
     vfs_tag_t disc_tag;     /* Tag made from the texts on the disc */
     vfs_tag_t edited_tag;   /* Replaces disc_tag if edited is set; may be empty */
     bool edited;
+    bool unsaved;           /* The edit, or its removal, is not in the sidecar yet */
 } vfs_track_t;
 
 typedef struct {
@@ -69,8 +70,25 @@ static inline const vfs_tag_t *vfs_track_tag(const vfs_track_t *track)
     return track->edited ? &track->edited_tag : &track->disc_tag;
 }
 
-/** Forget the edits of all tracks. */
-void vfs_disc_clear_edits(vfs_disc_t *disc);
+/** Replace the edit of a track. Takes over the data of the tag. */
+void vfs_track_set_edit(vfs_track_t *track, vfs_tag_t tag);
+void vfs_track_clear_edit(vfs_track_t *track);
+
 bool vfs_disc_has_edits(const vfs_disc_t *disc);
+
+/** Forget the edits that came from the sidecar. */
+void vfs_disc_clear_saved_edits(vfs_disc_t *disc);
+bool vfs_disc_has_unsaved_edits(const vfs_disc_t *disc);
+
+/** Note whether the sidecar has the edits of all tracks, or none of them. */
+void vfs_disc_mark_saved(vfs_disc_t *disc);
+void vfs_disc_mark_unsaved(vfs_disc_t *disc);
+
+/**
+ * Move the unsaved edits to another reading of the disc.
+ *
+ * @return false if the other disc lacks one of the tracks; its edit stays behind
+ */
+bool vfs_disc_move_unsaved_edits(vfs_disc_t *from, vfs_disc_t *to);
 
 #endif /* LIBSACDVFS_VFS_DISC_H */
