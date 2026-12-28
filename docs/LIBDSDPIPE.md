@@ -156,7 +156,13 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 
 ## ID3 Tags
 
-`src/id3_parser.c` reads tags with id3dev, which trusts the sizes inside a tag. It is therefore given a copy with only the text and comment frames whose sizes were checked. Damaged frames are skipped and do not fail the source.
+`src/id3_parser.c` reads tags with id3v2lib. The library gets an ID3v2.3 copy of the tag with only the text and comment frames whose sizes were checked, because it does not know ID3v2.2, unsynchronisation, compression or data lengths.
+
+- ID3v2.2 frames are stored under their ID3v2.3 names.
+- All four text encodings are converted to UTF-8. Text marked ISO-8859-1 that is valid UTF-8 is read as UTF-8, and the other way around.
+- Damaged frames are skipped and do not fail the source.
+
+`src/id3_render.c` writes ID3v2.4 tags through `libs/libdsdid3`, which libsacdvfs shares.
 
 ## API Summary
 

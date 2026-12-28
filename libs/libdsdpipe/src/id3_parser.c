@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief ID3v2 tag parser implementation using id3dev library
+ * @brief ID3v2 tag parser implementation using id3v2lib
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -27,11 +27,7 @@
 #include <libsautil/mem.h>
 #include <libsautil/sastring.h>
 
-/* id3dev library headers */
-#include <id3v2/id3v2.h>
-#include <id3v2/id3v2Frame.h>
-#include <id3v2/id3v2Parser.h>
-#include <id3v2/id3v2Types.h>
+#include <id3v2lib.h>
 
 #include <string.h>
 #include <stdlib.h>
@@ -41,10 +37,10 @@
  * Constants
  *============================================================================*/
 
-/* ID3v2 header size is always 10 bytes */
+/* Size of a tag header, and of a frame header since ID3v2.3 */
 #define ID3V2_HEADER_SIZE 10
 
-/* Text beyond this is ignored: id3dev copies the rest of the tag for each frame */
+/* Text beyond this is ignored */
 #define ID3V2_MAX_TEXT_SIZE (64 * 1024)
 
 /*============================================================================
@@ -151,9 +147,9 @@ static bool id3_is_valid(const uint8_t *data, size_t size)
 /*============================================================================
  * Tag Sanitizing
  *
- * id3dev trusts the sizes inside a tag and does not read compressed frames or
- * frames with a data length. It gets a copy that holds only the plain text
- * frames this parser reads, with all sizes checked.
+ * id3v2lib reads plain ID3v2.3 and v2.4 frames only: no v2.2, unsynchronisation,
+ * compression or data length. It gets an ID3v2.3 copy that holds only the text
+ * frames this parser reads.
  *============================================================================*/
 
 /**
@@ -181,6 +177,30 @@ static bool is_frame_id(const uint8_t *id, size_t length)
         }
     }
     return true;
+}
+
+/**
+ * @brief ID3v2.3 name of an ID3v2.2 text or comment frame, NULL if it has none
+ */
+static const char *frame_id_from_v22(const uint8_t *id)
+{
+    static const char names[][2][5] = {
+        {"COM", "COMM"}, {"TAL", "TALB"}, {"TBP", "TBPM"}, {"TCM", "TCOM"}, {"TCO", "TCON"},
+        {"TCP", "TCMP"}, {"TCR", "TCOP"}, {"TDA", "TDAT"}, {"TDY", "TDLY"}, {"TEN", "TENC"},
+        {"TFT", "TFLT"}, {"TIM", "TIME"}, {"TKE", "TKEY"}, {"TLA", "TLAN"}, {"TLE", "TLEN"},
+        {"TMT", "TMED"}, {"TOA", "TOPE"}, {"TOF", "TOFN"}, {"TOL", "TOLY"}, {"TOR", "TORY"},
+        {"TOT", "TOAL"}, {"TP1", "TPE1"}, {"TP2", "TPE2"}, {"TP3", "TPE3"}, {"TP4", "TPE4"},
+        {"TPA", "TPOS"}, {"TPB", "TPUB"}, {"TRC", "TSRC"}, {"TRD", "TRDA"}, {"TRK", "TRCK"},
+        {"TSI", "TSIZ"}, {"TSS", "TSSE"}, {"TT1", "TIT1"}, {"TT2", "TIT2"}, {"TT3", "TIT3"},
+        {"TXT", "TEXT"}, {"TXX", "TXXX"}, {"TYE", "TYER"},
+    };
+
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (memcmp(names[i][0], id, 3) == 0) {
+            return names[i][1];
+        }
+    }
+    return NULL;
 }
 
 /**
@@ -235,7 +255,7 @@ static size_t plain_frame_content(uint8_t major, uint8_t *content, size_t size,
 }
 
 /**
- * @brief Copy the readable text frames of a tag into a new, well-formed tag
+ * @brief Copy the readable text frames of a tag into a new, well-formed ID3v2.3 tag
  *
  * @param data Valid tag header and what follows it
  * @param size Size of data
@@ -314,25 +334,18 @@ static int sanitize_tag(const uint8_t *data, size_t size, uint8_t **out, size_t 
         size_t offset = 0;
         content_size = plain_frame_content(major, content, content_size,
                                            (major == 2) ? 0 : header[9], &offset);
-        if (content_size < min_size ||
-            header_length + content_size > ID3V2_MAX_TEXT_SIZE - clean_size) {
+        const char *id = (major == 2) ? frame_id_from_v22(header) : (const char *)header;
+        if (!id || content_size < min_size ||
+            ID3V2_HEADER_SIZE + content_size > ID3V2_MAX_TEXT_SIZE - clean_size) {
             continue;
         }
 
         uint8_t *frame = clean + ID3V2_HEADER_SIZE + clean_size;
-        memset(frame, 0, header_length);
-        memcpy(frame, header, id_length);
-        if (major == 2) {
-            frame[3] = (uint8_t)(content_size >> 16);
-            frame[4] = (uint8_t)(content_size >> 8);
-            frame[5] = (uint8_t)content_size;
-        } else if (major == 3) {
-            encode_be32(frame + 4, (uint32_t)content_size);
-        } else {
-            encode_syncsafe(frame + 4, (uint32_t)content_size);
-        }
-        memcpy(frame + header_length, content + offset, content_size);
-        clean_size += header_length + content_size;
+        memset(frame, 0, ID3V2_HEADER_SIZE);
+        memcpy(frame, id, 4);
+        encode_be32(frame + 4, (uint32_t)content_size);
+        memcpy(frame + ID3V2_HEADER_SIZE, content + offset, content_size);
+        clean_size += ID3V2_HEADER_SIZE + content_size;
     }
 
     sa_free(body);
@@ -341,8 +354,7 @@ static int sanitize_tag(const uint8_t *data, size_t size, uint8_t **out, size_t 
         return ID3_PARSE_OK;
     }
 
-    memcpy(clean, data, 5);
-    clean[5] = 0;
+    memcpy(clean, "ID3\3\0\0", 6);
     encode_syncsafe(clean + 6, (uint32_t)clean_size);
     *out = clean;
     *out_size = ID3V2_HEADER_SIZE + clean_size;
@@ -350,14 +362,352 @@ static int sanitize_tag(const uint8_t *data, size_t size, uint8_t **out, size_t 
 }
 
 /*============================================================================
- * Parser Implementation using id3dev
+ * Text Decoding
  *============================================================================*/
+
+/** Strings of a frame, one after another with a terminator in between */
+typedef struct {
+    const uint8_t *data;
+    size_t size;
+    bool utf16;
+    bool big_endian;
+} strings_t;
+
+static bool has_byte_order_mark(const uint8_t *data, size_t size)
+{
+    return size >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) ||
+                         (data[0] == 0xFE && data[1] == 0xFF));
+}
+
+static strings_t strings_open(const char *text, int size, char encoding)
+{
+    strings_t strings = {.data = (const uint8_t *)text, .size = (size_t)size};
+
+    /* Some programs write UTF-16 without announcing it */
+    strings.utf16 = encoding == ID3v2_ENCODING_UNICODE || encoding == ID3v2_ENCODING_UTF16_BE ||
+                    has_byte_order_mark(strings.data, strings.size);
+    strings.big_endian = encoding == ID3v2_ENCODING_UTF16_BE;
+    return strings;
+}
+
+static char *put_utf8(char *out, uint32_t code)
+{
+    if (code < 0x80) {
+        *out++ = (char)code;
+    } else if (code < 0x800) {
+        *out++ = (char)(0xC0 | (code >> 6));
+        *out++ = (char)(0x80 | (code & 0x3F));
+    } else if (code < 0x10000) {
+        *out++ = (char)(0xE0 | (code >> 12));
+        *out++ = (char)(0x80 | ((code >> 6) & 0x3F));
+        *out++ = (char)(0x80 | (code & 0x3F));
+    } else {
+        *out++ = (char)(0xF0 | (code >> 18));
+        *out++ = (char)(0x80 | ((code >> 12) & 0x3F));
+        *out++ = (char)(0x80 | ((code >> 6) & 0x3F));
+        *out++ = (char)(0x80 | (code & 0x3F));
+    }
+    return out;
+}
+
+static uint32_t utf16_unit(const strings_t *strings, size_t index)
+{
+    const uint8_t *unit = strings->data + 2 * index;
+
+    return strings->big_endian ? ((uint32_t)unit[0] << 8) | unit[1]
+                               : ((uint32_t)unit[1] << 8) | unit[0];
+}
+
+static char *next_utf16_string(strings_t *strings)
+{
+    if (has_byte_order_mark(strings->data, strings->size)) {
+        strings->big_endian = strings->data[0] == 0xFE;
+        strings->data += 2;
+        strings->size -= 2;
+    }
+
+    const size_t available = strings->size / 2;
+    size_t count = 0;
+    while (count < available && utf16_unit(strings, count) != 0) {
+        count++;
+    }
+
+    char *result = (char *)sa_malloc(count * 3 + 1);
+    char *out = result;
+    for (size_t i = 0; result && i < count; i++) {
+        uint32_t code = utf16_unit(strings, i);
+
+        if (code >= 0xD800 && code < 0xE000) {
+            const uint32_t low = (i + 1 < count) ? utf16_unit(strings, i + 1) : 0;
+
+            if (code < 0xDC00 && low >= 0xDC00 && low < 0xE000) {
+                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                i++;
+            } else {
+                code = 0xFFFD;      /* half of a character */
+            }
+        }
+        out = put_utf8(out, code);
+    }
+    if (result) {
+        *out = '\0';
+    }
+
+    const size_t used = (count < available) ? 2 * (count + 1) : strings->size;
+    strings->data += used;
+    strings->size -= used;
+    return result;
+}
+
+static bool is_utf8(const uint8_t *data, size_t size)
+{
+    const uint8_t *end = data + size;
+
+    while (data < end) {
+        int32_t code;
+        if (sa_utf8_decode(&code, &data, end, 0) < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** UTF-8 and ISO-8859-1. Tags often name the wrong one of the two, so the text decides. */
+static char *next_byte_string(strings_t *strings)
+{
+    const uint8_t *data = strings->data;
+    const uint8_t *end = (const uint8_t *)memchr(data, 0, strings->size);
+    const size_t length = end ? (size_t)(end - data) : strings->size;
+    char *result = (char *)sa_malloc(length * 2 + 1);
+
+    if (result && is_utf8(data, length)) {
+        const size_t mark = (length >= 3 && memcmp(data, "\xEF\xBB\xBF", 3) == 0) ? 3 : 0;
+        memcpy(result, data + mark, length - mark);
+        result[length - mark] = '\0';
+    } else if (result) {
+        char *out = result;
+        for (size_t i = 0; i < length; i++) {
+            out = put_utf8(out, data[i]);
+        }
+        *out = '\0';
+    }
+
+    const size_t used = end ? length + 1 : length;
+    strings->data += used;
+    strings->size -= used;
+    return result;
+}
+
+/**
+ * @brief Next string of a frame as UTF-8
+ * @param string Free with sa_free(); NULL if there are no more strings
+ * @return ID3_PARSE_OK or ID3_PARSE_ERROR_MEMORY
+ */
+static int next_string(strings_t *strings, char **string)
+{
+    *string = NULL;
+    if (strings->size == 0) {
+        return ID3_PARSE_OK;
+    }
+    *string = strings->utf16 ? next_utf16_string(strings) : next_byte_string(strings);
+    return *string ? ID3_PARSE_OK : ID3_PARSE_ERROR_MEMORY;
+}
+
+static strings_t text_frame_strings(const ID3v2_Frame *frame)
+{
+    const ID3v2_TextFrameData *data = ((const ID3v2_TextFrame *)frame)->data;
+
+    return strings_open(data->text, data->size, data->encoding);
+}
+
+/**
+ * @brief Text of the first frame with this id
+ * @param text Free with sa_free(); NULL if there is no such frame
+ * @return ID3_PARSE_OK or ID3_PARSE_ERROR_MEMORY
+ */
+static int read_text(ID3v2_Tag *tag, const char *id, char **text)
+{
+    const ID3v2_Frame *frame = ID3v2_Tag_get_frame(tag, id);
+    strings_t strings = {0};
+
+    if (frame && strcmp(id, "COMM") == 0) {
+        const ID3v2_CommentFrameData *data = ((const ID3v2_CommentFrame *)frame)->data;
+        strings = strings_open(data->comment, data->size, data->encoding);
+    } else if (frame) {
+        strings = text_frame_strings(frame);
+    }
+    return next_string(&strings, text);
+}
+
+/*============================================================================
+ * Parser Implementation
+ *============================================================================*/
+
+static int store_tag(dsdpipe_metadata_t *metadata, const char *key, const char *value)
+{
+    return metadata_tags_set(metadata->tags, key, value) == 0 ? ID3_PARSE_OK
+                                                              : ID3_PARSE_ERROR_MEMORY;
+}
+
+static int store_field(char **field, const char *value)
+{
+    return dsdpipe_metadata_set_string(field, value) == DSDPIPE_OK ? ID3_PARSE_OK
+                                                                   : ID3_PARSE_ERROR_MEMORY;
+}
+
+/** Frames that belong to one text of the metadata */
+static int read_texts(ID3v2_Tag *tag, dsdpipe_metadata_t *metadata)
+{
+    const struct {
+        const char *id;
+        char **field;
+    } texts[] = {
+        {"TIT2", &metadata->track_title},
+        {"TPE1", &metadata->track_performer},
+        {"TPE2", &metadata->album_artist},
+        {"TALB", &metadata->album_title},
+        {"TCOM", &metadata->track_composer},
+        {"TCON", &metadata->genre},
+        {"TPUB", &metadata->album_publisher},
+        {"TCOP", &metadata->album_copyright},
+        {"TEXT", &metadata->track_songwriter},
+        {"COMM", &metadata->track_message},
+    };
+    int result = ID3_PARSE_OK;
+
+    for (size_t i = 0; result == ID3_PARSE_OK && i < sizeof(texts) / sizeof(texts[0]); i++) {
+        char *value;
+
+        result = read_text(tag, texts[i].id, &value);
+        if (value) {
+            result = store_field(texts[i].field, value);
+            if (result == ID3_PARSE_OK) {
+                result = store_tag(metadata, texts[i].id, value);
+            }
+            sa_free(value);
+        }
+    }
+    return result;
+}
+
+static void store_track(dsdpipe_metadata_t *metadata, const char *value)
+{
+    int number, total;
+
+    parse_track_disc(value, &number, &total);
+    metadata->track_number = (uint8_t)number;
+    metadata->track_total = (uint8_t)total;
+}
+
+static void store_disc(dsdpipe_metadata_t *metadata, const char *value)
+{
+    int number, total;
+
+    parse_track_disc(value, &number, &total);
+    metadata->disc_number = (uint8_t)number;
+    metadata->disc_total = (uint8_t)total;
+}
+
+static void store_date(dsdpipe_metadata_t *metadata, const char *value)
+{
+    parse_date(value, &metadata->year, &metadata->month, &metadata->day);
+}
+
+static void store_isrc(dsdpipe_metadata_t *metadata, const char *value)
+{
+    if (strlen(value) < sizeof(metadata->isrc)) {
+        sa_strlcpy(metadata->isrc, value, sizeof(metadata->isrc));
+    }
+}
+
+/** Frames whose text is converted */
+static int read_numbers(ID3v2_Tag *tag, dsdpipe_metadata_t *metadata)
+{
+    static const struct {
+        const char *id;
+        const char *key;
+        void (*store)(dsdpipe_metadata_t *metadata, const char *value);
+    } numbers[] = {
+        {"TRCK", "TRCK", store_track},
+        {"TPOS", "TPOS", store_disc},
+        {"TDRC", "TDRC", store_date},
+        {"TYER", "TDRC", store_date},       /* replaces TDRC if a tag has both */
+        {"TSRC", "TSRC", store_isrc},
+    };
+    int result = ID3_PARSE_OK;
+
+    for (size_t i = 0; result == ID3_PARSE_OK && i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+        char *value;
+
+        result = read_text(tag, numbers[i].id, &value);
+        if (value) {
+            numbers[i].store(metadata, value);
+            result = store_tag(metadata, numbers[i].key, value);
+            sa_free(value);
+        }
+    }
+    return result;
+}
+
+static int read_user_text(strings_t *strings, dsdpipe_metadata_t *metadata)
+{
+    char *description, *value = NULL;
+    int result = next_string(strings, &description);
+
+    if (description) {
+        result = next_string(strings, &value);
+    }
+    if (value) {
+        char key[256];
+        snprintf(key, sizeof(key), "TXXX:%s", description);
+
+        /* Map specific TXXX to metadata fields */
+        if (strcmp(description, "Arranger") == 0) {
+            result = store_field(&metadata->track_arranger, value);
+        }
+        if (result == ID3_PARSE_OK) {
+            result = store_tag(metadata, key, value);
+        }
+    }
+    sa_free(description);
+    sa_free(value);
+    return result;
+}
+
+/** Text frames that have no field of their own */
+static int read_other_frames(ID3v2_Tag *tag, dsdpipe_metadata_t *metadata)
+{
+    int result = ID3_PARSE_OK;
+
+    for (const ID3v2_FrameList *node = tag->frames;
+         result == ID3_PARSE_OK && node && node->frame; node = node->next) {
+        const ID3v2_Frame *frame = node->frame;
+        char id[ID3v2_FRAME_HEADER_ID_LENGTH + 1] = {0};
+
+        memcpy(id, frame->header->id, ID3v2_FRAME_HEADER_ID_LENGTH);
+        if (id[0] != 'T' || metadata_tags_has(metadata->tags, id)) {
+            continue;
+        }
+
+        strings_t strings = text_frame_strings(frame);
+        if (strcmp(id, "TXXX") == 0) {
+            result = read_user_text(&strings, metadata);
+        } else {
+            char *value;
+
+            result = next_string(&strings, &value);
+            if (value && value[0]) {
+                result = store_tag(metadata, id, value);
+            }
+            sa_free(value);
+        }
+    }
+    return result;
+}
 
 int id3_parse_to_metadata(const uint8_t *data, size_t size,
                            struct dsdpipe_metadata_s *metadata)
 {
-    Id3v2Tag *tag = NULL;
-    char *value = NULL;
     uint8_t *clean = NULL;
     size_t clean_size = 0;
 
@@ -374,204 +724,30 @@ int id3_parse_to_metadata(const uint8_t *data, size_t size,
         return result;
     }
 
-    tag = id3v2ParseTagFromBuffer(clean, clean_size, NULL);
+    ID3v2_Tag *tag = ID3v2_read_tag_from_buffer((const char *)clean, (int)clean_size);
     sa_free(clean);
     if (!tag) {
-        return ID3_PARSE_ERROR_INVALID;
+        return ID3_PARSE_ERROR_MEMORY;      /* the copy is a valid tag */
     }
 
     /* Create tags container if needed */
     if (!metadata->tags) {
         metadata->tags = metadata_tags_create();
         if (!metadata->tags) {
-            id3v2DestroyTag(&tag);
-            return ID3_PARSE_ERROR_MEMORY;
+            result = ID3_PARSE_ERROR_MEMORY;
         }
     }
 
-    /* TIT2: Track title */
-    value = id3v2ReadTitle(tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->track_title, value);
-        metadata_tags_set(metadata->tags, "TIT2", value);
-        free(value);
+    if (result == ID3_PARSE_OK) {
+        result = read_texts(tag, metadata);
+    }
+    if (result == ID3_PARSE_OK) {
+        result = read_numbers(tag, metadata);
+    }
+    if (result == ID3_PARSE_OK) {
+        result = read_other_frames(tag, metadata);
     }
 
-    /* TPE1: Track artist/performer */
-    value = id3v2ReadArtist(tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->track_performer, value);
-        metadata_tags_set(metadata->tags, "TPE1", value);
-        free(value);
-    }
-
-    /* TPE2: Album artist */
-    value = id3v2ReadAlbumArtist(tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->album_artist, value);
-        metadata_tags_set(metadata->tags, "TPE2", value);
-        free(value);
-    }
-
-    /* TALB: Album */
-    value = id3v2ReadAlbum(tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->album_title, value);
-        metadata_tags_set(metadata->tags, "TALB", value);
-        free(value);
-    }
-
-    /* TCOM: Composer */
-    value = id3v2ReadComposer(tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->track_composer, value);
-        metadata_tags_set(metadata->tags, "TCOM", value);
-        free(value);
-    }
-
-    /* TCON: Genre */
-    value = id3v2ReadGenre(tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->genre, value);
-        metadata_tags_set(metadata->tags, "TCON", value);
-        free(value);
-    }
-
-    /* TRCK: Track number/total */
-    value = id3v2ReadTrack(tag);
-    if (value) {
-        int track_num, track_total;
-        parse_track_disc(value, &track_num, &track_total);
-        metadata->track_number = (uint8_t)track_num;
-        metadata->track_total = (uint8_t)track_total;
-        metadata_tags_set(metadata->tags, "TRCK", value);
-        free(value);
-    }
-
-    /* TPOS: Disc number/total */
-    value = id3v2ReadDisc(tag);
-    if (value) {
-        int disc_num, disc_total;
-        parse_track_disc(value, &disc_num, &disc_total);
-        metadata->disc_number = (uint8_t)disc_num;
-        metadata->disc_total = (uint8_t)disc_total;
-        metadata_tags_set(metadata->tags, "TPOS", value);
-        free(value);
-    }
-
-    /* TDRC or TYER: Year/Date */
-    value = id3v2ReadYear(tag);
-    if (!value) {
-        value = id3v2ReadTextFrameContent("TDRC", tag);
-    }
-    if (value) {
-        parse_date(value, &metadata->year, &metadata->month, &metadata->day);
-        metadata_tags_set(metadata->tags, "TDRC", value);
-        free(value);
-    }
-
-    /* TSRC: ISRC */
-    value = id3v2ReadTextFrameContent("TSRC", tag);
-    if (value) {
-        size_t len = strlen(value);
-        if (len < sizeof(metadata->isrc)) {
-            sa_strlcpy(metadata->isrc, value, sizeof(metadata->isrc));
-        }
-        metadata_tags_set(metadata->tags, "TSRC", value);
-        free(value);
-    }
-
-    /* TPUB: Publisher */
-    value = id3v2ReadTextFrameContent("TPUB", tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->album_publisher, value);
-        metadata_tags_set(metadata->tags, "TPUB", value);
-        free(value);
-    }
-
-    /* TCOP: Copyright */
-    value = id3v2ReadTextFrameContent("TCOP", tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->album_copyright, value);
-        metadata_tags_set(metadata->tags, "TCOP", value);
-        free(value);
-    }
-
-    /* TEXT: Lyricist/Songwriter */
-    value = id3v2ReadTextFrameContent("TEXT", tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->track_songwriter, value);
-        metadata_tags_set(metadata->tags, "TEXT", value);
-        free(value);
-    }
-
-    /* COMM: Comment -> track_message */
-    value = id3v2ReadComment(tag);
-    if (value) {
-        dsdpipe_metadata_set_string(&metadata->track_message, value);
-        metadata_tags_set(metadata->tags, "COMM", value);
-        free(value);
-    }
-
-    /* Now iterate all frames to capture any we missed */
-    ListIter traverser = id3v2CreateFrameTraverser(tag);
-    Id3v2Frame *frame;
-    char frame_id[ID3V2_FRAME_ID_MAX_SIZE + 1];
-
-    while ((frame = id3v2FrameTraverse(&traverser)) != NULL) {
-        if (!frame->header) {
-            continue;
-        }
-
-        memset(frame_id, 0, sizeof(frame_id));
-        memcpy(frame_id, frame->header->id, ID3V2_FRAME_ID_MAX_SIZE);
-
-        /* Skip if already in tags */
-        if (metadata_tags_has(metadata->tags, frame_id)) {
-            continue;
-        }
-
-        /* Handle text frames we haven't processed */
-        if (frame_id[0] == 'T' && strcmp(frame_id, "TXXX") != 0) {
-            value = id3v2ReadTextFrameContent(frame_id, tag);
-            if (value && value[0]) {
-                metadata_tags_set(metadata->tags, frame_id, value);
-            }
-            free(value);
-        }
-        /* Handle TXXX frames */
-        else if (strcmp(frame_id, "TXXX") == 0) {
-            ListIter entryIter = id3v2CreateFrameEntryTraverser(frame);
-            size_t dataSize = 0;
-
-            /* Skip encoding byte */
-            free(id3v2ReadFrameEntry(&entryIter, &dataSize));
-
-            /* Get description */
-            char *description = id3v2ReadFrameEntryAsChar(&entryIter, &dataSize);
-
-            /* Get value */
-            char *txxx_value = id3v2ReadFrameEntryAsChar(&entryIter, &dataSize);
-
-            if (description && txxx_value) {
-                char key[256];
-                snprintf(key, sizeof(key), "TXXX:%s", description);
-
-                /* Map specific TXXX to metadata fields */
-                if (strcmp(description, "Arranger") == 0) {
-                    dsdpipe_metadata_set_string(&metadata->track_arranger, txxx_value);
-                }
-
-                metadata_tags_set(metadata->tags, key, txxx_value);
-            }
-
-            if (description) free(description);
-            if (txxx_value) free(txxx_value);
-        }
-    }
-
-    /* Clean up */
-    id3v2DestroyTag(&tag);
-
+    ID3v2_Tag_free(tag);
     return result;
 }

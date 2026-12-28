@@ -268,6 +268,7 @@ libs/               Library subprojects
   libsacd/          SACD ISO / network reader
   libsacdvfs/       SACD virtual filesystem
   libdsdpipe/       DSD audio pipeline
+  libdsdid3/        ID3v2 tag writer shared by libsacdvfs and libdsdpipe (internal)
   libsg3/           SCSI generic interface
   libps3drive/      PS3 drive communication
 extras/             Applications
@@ -278,7 +279,7 @@ extras/             Applications
 external/           Third-party vendored code
 ```
 
-All library subprojects are compiled as OBJECT libraries and combined into a single umbrella shared library (`libdsd` / `dsd.dll`).
+All library subprojects are compiled as OBJECT libraries, except the static libdsdid3, and combined into a single umbrella shared library (`libdsd` / `dsd.dll`).
 
 ## Libraries
 
@@ -290,5 +291,6 @@ All library subprojects are compiled as OBJECT libraries and combined into a sin
 - **libsacd** — SACD disc image and network stream parser (TOC, track layout, metadata).
 - **libsacdvfs** — Virtual filesystem layer that presents SACD ISOs as directories of DSF files with on-the-fly conversion.
 - **libdsdpipe** — High-level DSD audio pipeline coordinating format detection, decoding, and output.
+- **libdsdid3** — Internal writer for the ID3v2 tags of libsacdvfs and libdsdpipe. Not installed.
 - **libsg3** — Cross-platform SCSI generic command interface (Linux, FreeBSD, Windows).
 - **libps3drive** — PS3 Blu-ray drive communication with BD authentication and SAC key exchange for SACD decryption.
