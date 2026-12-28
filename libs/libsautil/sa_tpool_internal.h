@@ -58,6 +58,7 @@ typedef struct sa_tpool_job {
 
     struct sa_tpool *p;
     struct sa_tpool_process *q;
+    struct sa_tpool_result *result; /* filled after execution, NULL if not wanted */
     uint64_t serial;
 } sa_tpool_job;
 

@@ -27,11 +27,13 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <libdst/decoder.h>
 #include <libdst/decoder_batch.h>
+#include <libsautil/mem.h>
 
 #include "dst_encoder.h"
 
@@ -237,15 +239,14 @@ static void test_unsupported_formats_rejected(void **state)
     assert_null(dst_batch_decoder_create(7, 2));
 }
 
-/* A damaged frame must not disturb its neighbours or outlive the call */
-static void test_batch_with_damaged_frames(void **state)
+/* Decodes with at most max_alloc bytes for each allocation of the library */
+static void check_batch(size_t max_alloc)
 {
     const size_t dsd_size = 5 * DST_TEST_CHANNEL_BYTES;
     dst_test_params_t params;
     dst_batch_decoder_t *batch = dst_batch_decoder_create(5, 4);
     uint8_t *signals = malloc(BATCH * dsd_size);
     int round, i;
-    (void)state;
 
     assert_non_null(batch);
     assert_non_null(signals);
@@ -273,7 +274,10 @@ static void test_batch_with_damaged_frames(void **state)
             inputs[i] = frame;
         }
 
-        assert_true(dst_batch_decode(batch, inputs, input_sizes, outputs, output_sizes, BATCH) < 0);
+        sa_max_alloc(max_alloc);
+        int error = dst_batch_decode(batch, inputs, input_sizes, outputs, output_sizes, BATCH);
+        sa_max_alloc(INT_MAX);
+        assert_true(error < 0);
 
         for (i = 0; i < BATCH; i++) {
             if (i % 7 == 3) {
@@ -291,6 +295,21 @@ static void test_batch_with_damaged_frames(void **state)
     dst_batch_decoder_destroy(batch);
 }
 
+/* A damaged frame must not disturb its neighbours or outlive the call */
+static void test_batch_with_damaged_frames(void **state)
+{
+    (void)state;
+    check_batch(INT_MAX);
+}
+
+/* Low memory makes decoding slower, it does not cost frames */
+static void test_batch_without_memory(void **state)
+{
+    (void)state;
+    check_batch(1024); /* too little for the decoder of another thread */
+    check_batch(1);    /* too little for a job in the queue */
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -304,6 +323,7 @@ int main(void)
         cmocka_unit_test(test_damaged_frames_fail_cleanly),
         cmocka_unit_test(test_unsupported_formats_rejected),
         cmocka_unit_test(test_batch_with_damaged_frames),
+        cmocka_unit_test(test_batch_without_memory),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
