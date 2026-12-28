@@ -163,7 +163,7 @@ static void test_uncompressed_frame(void **state)
         assert_int_equal(out_len, dsd_size);
         assert_memory_equal(s_out, s_dsd, dsd_size);
 
-        assert_true(decode(channels, s_frame, size - 1, &out_len) < 0);
+        assert_int_equal(decode(channels, s_frame, size - 1, &out_len), DST_ERROR_INVALID_DATA);
         assert_int_equal(out_len, 0);
     }
 }
@@ -224,7 +224,11 @@ static void test_damaged_frames_fail_cleanly(void **state)
     }
 
     memset(damaged, 0xFF, sizeof(damaged));
-    assert_true(decode(2, damaged, sizeof(damaged), &out_len) < 0);
+    assert_int_equal(decode(2, damaged, sizeof(damaged), &out_len), DST_ERROR_INVALID_DATA);
+
+    /* The start of a frame with several segments */
+    damaged[0] = 0x80;
+    assert_int_equal(decode(2, damaged, 1000, &out_len), DST_ERROR_UNSUPPORTED);
 }
 
 static void test_unsupported_formats_rejected(void **state)
@@ -232,9 +236,13 @@ static void test_unsupported_formats_rejected(void **state)
     dst_decoder_t *decoder = NULL;
     (void)state;
 
-    assert_true(dst_decoder_init(&decoder, 0, SAMPLE_RATE) < 0);
-    assert_true(dst_decoder_init(&decoder, 7, SAMPLE_RATE) < 0);
-    assert_true(dst_decoder_init(&decoder, 2, 0) < 0);
+    assert_int_equal(dst_decoder_init(&decoder, 0, SAMPLE_RATE), DST_ERROR_INVALID_ARG);
+    assert_int_equal(dst_decoder_init(&decoder, 7, SAMPLE_RATE), DST_ERROR_INVALID_ARG);
+    assert_int_equal(dst_decoder_init(&decoder, 2, 0), DST_ERROR_INVALID_ARG);
+    sa_max_alloc(100);
+    int error = dst_decoder_init(&decoder, 2, SAMPLE_RATE);
+    sa_max_alloc(INT_MAX);
+    assert_int_equal(error, DST_ERROR_OUT_OF_MEMORY);
     assert_null(decoder);
     assert_null(dst_batch_decoder_create(7, 2));
 }
@@ -277,7 +285,7 @@ static void check_batch(size_t max_alloc)
         sa_max_alloc(max_alloc);
         int error = dst_batch_decode(batch, inputs, input_sizes, outputs, output_sizes, BATCH);
         sa_max_alloc(INT_MAX);
-        assert_true(error < 0);
+        assert_int_equal(error, DST_ERROR_INVALID_DATA);
 
         for (i = 0; i < BATCH; i++) {
             if (i % 7 == 3) {

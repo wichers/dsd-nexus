@@ -298,7 +298,7 @@ static int decode_slice(dst_batch_decoder_t *decoder,
     for (i = 0; i < dispatched; i++) {
         sa_tpool_result *result = sa_tpool_next_result_wait(decoder->queue);
         if (!result) {
-            return -1;
+            return DST_ERROR_THREAD_POOL;
         }
         sa_tpool_delete_result(result, 0);
     }
@@ -318,7 +318,7 @@ int dst_batch_decode(dst_batch_decoder_t *decoder,
     size_t slice, start;
 
     if (!decoder || !inputs || !input_sizes || !outputs || !output_sizes) {
-        return -1;
+        return DST_ERROR_INVALID_ARG;
     }
 
     memset(output_sizes, 0, count * sizeof(*output_sizes));

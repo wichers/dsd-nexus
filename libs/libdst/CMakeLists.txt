@@ -6,6 +6,7 @@
 set(LIBDST_SOURCES
     src/decoder.c
     src/decoder_batch.c
+    src/dst_error.c
     src/dst_group.c
     src/dst_lanes.c
     src/dst_lanes_avx.c
@@ -51,6 +52,7 @@ endif()
 set(LIBDST_PUBLIC_HEADERS
     include/libdst/decoder.h
     include/libdst/decoder_batch.h
+    include/libdst/dst_error.h
     include/libdst/dst_export.h
 )
 

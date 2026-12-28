@@ -29,6 +29,8 @@
 #ifndef DST_FRAME_HEADER_H
 #define DST_FRAME_HEADER_H
 
+#include <libdst/dst_error.h>
+
 #include <stdint.h>
 
 #define DST_MAX_CHANNELS 6
@@ -61,7 +63,7 @@ typedef struct dst_frame_header_s {
  * Parse the header of a compressed frame.
  *
  * @param frame  Frame data, followed by DST_INPUT_PADDING zero bytes
- * @return 0, or a negative error code if the frame is damaged or unsupported
+ * @return 0, or a DST_ERROR_* code if the frame is damaged or unsupported
  */
 int dst_frame_header_read(dst_frame_header_t *header, const uint8_t *frame, int size,
                           int channels);

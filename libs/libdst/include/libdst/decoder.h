@@ -29,6 +29,7 @@
 #define LIBDST_DECODER_H
 
 #include <stdint.h>
+#include <libdst/dst_error.h>
 #include <libdst/dst_export.h>
 
 typedef struct dst_decoder_s dst_decoder_t;
@@ -42,7 +43,7 @@ extern "C" {
  *
  * A decoder may move between threads but must not be used by two at once.
  *
- * @return 0 on success, negative on error
+ * @return DST_SUCCESS, DST_ERROR_INVALID_ARG or DST_ERROR_OUT_OF_MEMORY
  */
 int DST_API dst_decoder_init(dst_decoder_t **decoder, int channel_count, int sample_rate);
 int DST_API dst_decoder_close(dst_decoder_t *decoder);
@@ -52,7 +53,8 @@ int DST_API dst_decoder_close(dst_decoder_t *decoder);
  *
  * @param dsd_output      Receives sample_rate / 75 / 8 bytes per channel, byte interleaved
  * @param dsd_output_len  Bytes written; 0 on error
- * @return 0 on success, negative if the frame is damaged or not supported
+ * @return DST_SUCCESS, DST_ERROR_INVALID_DATA if the frame is damaged, DST_ERROR_UNSUPPORTED
+ *         or DST_ERROR_INVALID_ARG
  */
 int DST_API dst_decoder_decode(dst_decoder_t *decoder,
                        const uint8_t *dst_data, int frame_size,
