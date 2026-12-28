@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed for programs that use the libraries
+
+- libps3drive: the messages of `ps3drive_set_verbose()` go to the log of libsautil, so
+  `sa_log_set_callback()` receives them. By default they still go to stderr.
+
 ## 0.3.2
 
 ### Added

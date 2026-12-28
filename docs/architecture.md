@@ -134,6 +134,7 @@ To add an architecture: write a header with the operations listed in
 | `appimage` | Starts the AppImage on distributions without a package, old and new |
 | `linux-x86` | Builds and tests for 32-bit x86, without making packages |
 | `linux-arm32` | Compiles for 32-bit ARM on x64, without making packages; tests in QEMU, on a processor with NEON and one without |
+| `sanitizers` | Tests with AddressSanitizer, which also finds memory leaks, and UndefinedBehaviorSanitizer. Nexus Forge is not part of it. |
 | `windows` | Builds and tests natively on x64 and Arm64, makes the installers and tests them |
 | `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
 | `passed` | Succeeds when all of these did. A pull request to `main` requires it. |

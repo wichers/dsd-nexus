@@ -46,38 +46,6 @@
 #include <sg_cmds_ps3.h>
 #include <mbedtls/sha1.h>
 
-/* ============================================================================
- * Comprehensive Logging (for comparison with emulator)
- * ============================================================================ */
-#define SAC_VERBOSE_LOGGING 0
-
-#if SAC_VERBOSE_LOGGING
-static void sac_hexdump(const char *label, const uint8_t *data, size_t len)
-{
-    size_t i;
-    fprintf(stdout, "[SAC] %s (%zu bytes):\n", label, len);
-    for (i = 0; i < len; i++) {
-        if (i % 16 == 0) fprintf(stdout, "  %04zx: ", i);
-        fprintf(stdout, "%02x ", data[i]);
-        if ((i + 1) % 16 == 0) fprintf(stdout, "\n");
-    }
-    if (len % 16 != 0) fprintf(stdout, "\n");
-}
-
-static void sac_hexline(const char *label, const uint8_t *data, size_t len)
-{
-    size_t i;
-    fprintf(stdout, "[SAC] %s: ", label);
-    for (i = 0; i < len; i++) {
-        fprintf(stdout, "%02x", data[i]);
-    }
-    fprintf(stdout, "\n");
-}
-#else
-#define sac_hexdump(label, data, len) ((void)0)
-#define sac_hexline(label, data, len) ((void)0)
-#endif
-
 /*
  * Calculate SCSI buffer send size with 4-byte alignment.
  * The drive expects: length_field(4) + payload + padding_to_4byte_boundary
@@ -168,7 +136,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
         if (ps3drive_random_bytes(work_buf.host_random, 16) != 0) {
             goto random_failed;
         }
-        sac_hexline("host_random", work_buf.host_random, 16);
 
         /* Build packet - payload size is 201 (0xC9) bytes */
         payload_size = 201;  /* 0xC9 = 16 + 4 + 4 + 2 + 175 */
@@ -185,8 +152,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
         /* Calculate send size with 4-byte alignment padding */
         send_size = SAC_SEND_SIZE(payload_size);
         /* For payload_size=201: 201+4=205, +3 padding = 208 */
-
-        sac_hexdump("CMD 2 packet (to drive)", challenge, send_size);
 
         ret = sg_ll_ps3_sac_send_key(handle->sg_fd, challenge, send_size,
                                       2, 16, 0, key_fmt, 0,
@@ -228,7 +193,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
     }
 
     ioctl_buffer_size = sg_get_unaligned_be32(ioctl_buffer);
-    sac_hexdump("CMD 3 raw response", ioctl_buffer, SAMIN(ioctl_buffer_size + 4, 208));
 
     {
         uint8_t *response = ioctl_buffer + 4;
@@ -242,11 +206,9 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
 
         /* Store challenge response */
         memcpy(work_buf.drive_response, response, 16);
-        sac_hexline("drive_response", work_buf.drive_response, 16);
 
         /* Store drive certificate ID */
         memcpy(work_buf.cert_id_2, response + 16, 8);
-        sac_hexline("cert_id_2", work_buf.cert_id_2, 8);
 
         /* ================================================================
          * Derive drive_pubkey from certificate using CA root key
@@ -265,8 +227,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
             const uint8_t *cert_modulus = response + 26;      /* 128 bytes */
             const uint8_t *cert_padding = response + 26 + 128; /* 39 bytes */
 
-            sac_hexdump("cert_modulus (input)", cert_modulus, 128);
-
             /* RSA decrypt: decrypted = cert_modulus^65537 mod CA_ROOT_N */
             ret = ps3drive_rsa1024_public_op(PS3DRIVE_CA_ROOT_N, cert_modulus, rsa_decrypted);
             if (ret != 0) {
@@ -274,8 +234,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
                                    "Certificate RSA verification failed: %d", ret);
                 goto stop;
             }
-
-            sac_hexdump("RSA decrypted result", rsa_decrypted, 128);
 
             /* Verify ISO 9796-2 signature format marker */
             if (rsa_decrypted[0] != 0x6a) {
@@ -291,8 +249,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
              */
             memcpy(work_buf.drive_pubkey, rsa_decrypted + 18, 89);
             memcpy(work_buf.drive_pubkey + 89, cert_padding, 39);
-
-            sac_hexdump("Derived drive_pubkey", work_buf.drive_pubkey, 128);
         }
 
         /* Set flags */
@@ -342,7 +298,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
         if (ps3drive_random_bytes(work_buf.host_session_random, 16) != 0) {
             goto random_failed;
         }
-        sac_hexline("host_session_random", work_buf.host_session_random, 16);
         ps3drive_debug_hex(handle, "Host session random", work_buf.host_session_random, 16);
 
         /* Step 2: RSA encrypt (host_cert_id + session_random) with drive's public key
@@ -389,7 +344,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
             p += 8;
             memcpy(p, work_buf.host_session_random, 16);
 
-            sac_hexdump("PKCS#1 type 2 padded input", padded_session, 128);
             ps3drive_debug_hex(handle, "PKCS#1 type 2 padded input", padded_session, 128);
 
             ret = ps3drive_rsa1024_public_op(work_buf.drive_pubkey, padded_session, encrypted_session);
@@ -400,7 +354,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
             }
             ps3drive_secure_zero(padded_session, sizeof(padded_session));
         }
-        sac_hexdump("encrypted_session", encrypted_session, 128);
         ps3drive_debug_hex(handle, "Encrypted session", encrypted_session, 128);
 
         /* Step 3: Build message to sign with 0x6a format (ISO 9796-2 style)
@@ -432,7 +385,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
 
             /* Compute SHA1 hash of full 152-byte data */
             mbedtls_sha1(data_to_hash, 152, sha1_hash);
-            sac_hexline("SHA1(152-byte data)", sha1_hash, 20);
 
             /* Build 128-byte sign input in 0x6a format */
             *p++ = 0x6a;                              /* Byte 0: header */
@@ -446,7 +398,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
             p += 20;
             *p = 0xBC;                                /* Byte 127: trailer */
         }
-        sac_hexdump("sign_input (0x6a format)", sign_input, 128);
         ps3drive_debug_hex(handle, "Sign input (0x6a format)", sign_input, 128);
 
         /* Step 4: RSA sign with host's private key */
@@ -456,7 +407,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
                                "RSA-1024 sign failed: %d", ret);
             goto stop;
         }
-        sac_hexdump("rsa_signature", rsa_signature, 128);
         ps3drive_debug_hex(handle, "RSA signature", rsa_signature, 128);
 
         /* Step 5: Build output packet
@@ -470,8 +420,6 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
         /* Calculate send size with 4-byte alignment padding */
         send_size = SAC_SEND_SIZE(payload_size);
         /* For payload_size=174: 174+4=178, +2 padding = 180 */
-
-        sac_hexdump("CMD 4 packet (to drive)", session_msg, send_size);
 
         ret = sg_ll_ps3_sac_send_key(handle->sg_fd, session_msg, send_size,
                                       3, 16, 0, key_fmt, 0,
