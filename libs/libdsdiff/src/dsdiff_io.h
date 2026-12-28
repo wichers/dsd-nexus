@@ -159,6 +159,17 @@ int dsdiff_io_set_position(dsdiff_io_t *io, uint64_t position);
 int dsdiff_io_get_file_size(dsdiff_io_t *io, uint64_t *size);
 
 /**
+ * @brief Check that nothing written to a new file was lost
+ *
+ * A failed write also loses data that earlier writes left in the buffer, so
+ * this error stays until the file is closed.
+ *
+ * @param io I/O handle
+ * @return 0 on success, DSDIFF_ERROR_WRITE_FAILED if a write has failed
+ */
+int dsdiff_io_check_written(const dsdiff_io_t *io);
+
+/**
  * @brief Write buffered data to the file
  *
  * @param io I/O handle

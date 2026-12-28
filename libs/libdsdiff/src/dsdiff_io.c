@@ -88,6 +88,8 @@ int dsdiff_io_close(dsdiff_io_t *io) {
     }
 
     if (io->file) {
+        ret = dsdiff_io_check_written(io);
+
         /* Buffered data can still fail to reach the disk here */
         if (fclose(io->file) != 0 && io->mode != DSDIFF_FILE_MODE_READ) {
             ret = DSDIFF_ERROR_WRITE_FAILED;
@@ -173,6 +175,15 @@ int dsdiff_io_set_position(dsdiff_io_t *io, uint64_t position) {
         return seek_error(io);
     }
     return DSDIFF_SUCCESS;
+}
+
+int dsdiff_io_check_written(const dsdiff_io_t *io) {
+    if (!io || !io->file) {
+        return DSDIFF_ERROR_INVALID_ARG;
+    }
+
+    return io->mode == DSDIFF_FILE_MODE_WRITE && ferror(io->file) ? DSDIFF_ERROR_WRITE_FAILED
+                                                                  : DSDIFF_SUCCESS;
 }
 
 int dsdiff_io_flush(dsdiff_io_t *io) {
