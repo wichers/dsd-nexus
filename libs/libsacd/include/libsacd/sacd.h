@@ -351,7 +351,8 @@ SACD_API void sacd_destroy(sacd_t* ctx);
  *         - SACD_INVALID_FORMAT: No usable SACD structures were found
  *
  * @note An area whose TOC copies are all damaged is left out, as long as the other area is usable.
- *       Use sacd_get_available_channel_types() to determine which areas are present.
+ *       Use sacd_get_available_channel_types() to determine which areas are present. If a copy
+ *       could not be read and there is no good one, this is an SACD_IO_ERROR.
  * @note The multi-channel area is selected when the disc has one.
  *
  * @see sacd_close
@@ -1252,7 +1253,8 @@ SACD_API int sacd_get_total_sectors(sacd_t* ctx, uint32_t* total_sectors);
  * @return SACD_OK on success, or error code:
  *         - SACD_INVALID_ARGUMENT: NULL pointer argument
  *         - SACD_UNINITIALIZED: Reader not initialized
- *         - SACD_IO_ERROR: Read operation failed
+ *         - SACD_IO_ERROR: Read operation failed, or the sectors are encrypted and belong to an
+ *           area that was left out because its TOC is damaged
  */
 SACD_API int sacd_read_raw_sectors(sacd_t* ctx,
                                           uint32_t sector_pos,

@@ -128,7 +128,17 @@ static int read_master_toc(sacd_t *ctx, unsigned int copy_nr)
     return first_error;
 }
 
-/* Leaves *out NULL and returns SACD_OK when the disc does not have the area. */
+static bool is_past_the_end(const sacd_t *ctx, uint32_t lsn, uint32_t count)
+{
+    const uint32_t total_sectors = sacd_input_total_sectors(ctx->input);
+
+    return total_sectors > 0 && (uint64_t)lsn + count > total_sectors;
+}
+
+/*
+ * Leaves *out NULL and returns SACD_OK when the disc does not have the area. An I/O error means
+ * that a copy is there but could not be read, so the area may well be fine.
+ */
 static int read_area_toc(sacd_t *ctx, channel_t area_type, unsigned int copy_nr, area_toc_t **out)
 {
     const master_toc_t *toc = ctx->master_toc;
@@ -151,9 +161,13 @@ static int read_area_toc(sacd_t *ctx, channel_t area_type, unsigned int copy_nr,
         if (res == SACD_OK || res == SACD_MEMORY_ALLOCATION_ERROR) {
             return res;
         }
-        sa_log(NULL, SA_LOG_WARNING, "sacd: the %s area TOC at sector %" PRIu32 " is damaged\n",
-               mc ? "multi-channel" : "stereo", lsn);
-        if (first_error == SACD_OK) {
+        if (res == SACD_IO_ERROR && is_past_the_end(ctx, lsn, length)) {
+            res = SACD_INVALID_FORMAT;
+        }
+        sa_log(NULL, SA_LOG_WARNING, "sacd: the %s area TOC at sector %" PRIu32 " %s\n",
+               mc ? "multi-channel" : "stereo", lsn,
+               res == SACD_IO_ERROR ? "cannot be read" : "is damaged");
+        if (first_error == SACD_OK || res == SACD_IO_ERROR) {
             first_error = res;
         }
     }
@@ -180,11 +194,17 @@ static int open_disc(sacd_t *ctx, const char *filename, unsigned int master_toc_
         return res;
     }
 
-    /* A disc with one damaged area is still useful, so only fail without any area. */
+    /*
+     * A disc with one damaged area is still useful. After an I/O error the caller has to know:
+     * it would take the disc for one without that area.
+     */
     st_res = read_area_toc(ctx, TWO_CHANNEL, area_toc_nr, &ctx->st_area_toc);
     mc_res = read_area_toc(ctx, MULTI_CHANNEL, area_toc_nr, &ctx->mc_area_toc);
     if (st_res == SACD_MEMORY_ALLOCATION_ERROR || mc_res == SACD_MEMORY_ALLOCATION_ERROR) {
         return SACD_MEMORY_ALLOCATION_ERROR;
+    }
+    if (st_res == SACD_IO_ERROR || mc_res == SACD_IO_ERROR) {
+        return SACD_IO_ERROR;
     }
     if (!ctx->st_area_toc && !ctx->mc_area_toc) {
         if (st_res != SACD_OK) {
@@ -1247,6 +1267,18 @@ int sacd_get_total_sectors(sacd_t *ctx, uint32_t *total_sectors)
     return (SACD_OK);
 }
 
+/* Between the TOC copies of an area that could not be used, whether to decrypt is not known */
+static bool is_in_damaged_area(const sacd_t *ctx, uint32_t sector_pos, uint32_t sector_count)
+{
+    const master_toc_t *toc = ctx->master_toc;
+    const uint64_t end = (uint64_t)sector_pos + sector_count;
+
+    return (!ctx->st_area_toc && end > (uint64_t)toc->st_toc_area1_start + toc->st_toc_area_length &&
+            sector_pos < toc->st_toc_area2_start) ||
+           (!ctx->mc_area_toc && end > (uint64_t)toc->mc_toc_area1_start + toc->mc_toc_area_length &&
+            sector_pos < toc->mc_toc_area2_start);
+}
+
 /* Read raw sectors from disc */
 int sacd_read_raw_sectors(sacd_t *ctx, uint32_t sector_pos,
                                  uint32_t sector_count, uint8_t *buffer,
@@ -1259,6 +1291,14 @@ int sacd_read_raw_sectors(sacd_t *ctx, uint32_t sector_pos,
 
     if (!ctx->initialized)
         return (SACD_UNINITIALIZED);
+
+    if (sacd_input_is_encrypted(ctx->input) && is_in_damaged_area(ctx, sector_pos, sector_count)) {
+        *sectors_read = 0;
+        sa_log(NULL, SA_LOG_ERROR,
+               "sacd: cannot decrypt sector %" PRIu32 ", the TOC of its area is damaged\n",
+               sector_pos);
+        return (SACD_IO_ERROR);
+    }
 
     if (sacd_input_read_sectors(ctx->input, sector_pos, sector_count, buffer,
                                 sectors_read) != SACD_INPUT_OK)
