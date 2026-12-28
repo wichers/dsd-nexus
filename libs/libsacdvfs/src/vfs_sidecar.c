@@ -108,7 +108,7 @@ static size_t remove_white_space(char *text)
     return length;
 }
 
-static bool apply_edit(char *base64, vfs_track_t *track)
+static int apply_edit(char *base64, vfs_track_t *track)
 {
     const size_t length = base64 ? remove_white_space(base64) : 0;
     uint8_t *data = NULL;
@@ -120,12 +120,12 @@ static bool apply_edit(char *base64, vfs_track_t *track)
 
         data = (uint8_t *)sa_malloc(capacity);
         if (!data) {
-            return false;
+            return SACD_VFS_ERROR_MEMORY;
         }
         size = sa_base64_decode(data, base64, (int)capacity);
         if (size <= 0) {
             sa_free(data);
-            return false;
+            return SACD_VFS_ERROR_FORMAT;
         }
     }
     if (track->unsaved) {
@@ -133,41 +133,50 @@ static bool apply_edit(char *base64, vfs_track_t *track)
     } else {
         vfs_track_set_edit(track, (vfs_tag_t){.data = data, .size = (size_t)size});
     }
-    return true;
+    return SACD_VFS_OK;
 }
 
-static bool apply_track(const XMLNode *node, vfs_area_info_t *area)
+static int apply_track(const XMLNode *node, vfs_area_info_t *area)
 {
     const char *number_text = get_attribute(node, "number");
     const int number = number_text ? atoi(number_text) : 0;
 
     if (number < 1 || number > area->track_count) {
-        return false;
+        return SACD_VFS_ERROR_FORMAT;
     }
     for (int i = 0; i < node->n_children; i++) {
         if (is_element(node->children[i], "Id3")) {
             return apply_edit(node->children[i]->text, &area->tracks[number - 1]);
         }
     }
-    return false;
+    return SACD_VFS_ERROR_FORMAT;
 }
 
-static bool apply_area(const XMLNode *node, vfs_disc_t *disc)
+/** Combine the results of two parts. Lack of memory says nothing about the file, so it goes first. */
+static int worst_of(int a, int b)
+{
+    if (a == SACD_VFS_ERROR_MEMORY || b == SACD_VFS_ERROR_MEMORY) {
+        return SACD_VFS_ERROR_MEMORY;
+    }
+    return a != SACD_VFS_OK ? a : b;
+}
+
+static int apply_area(const XMLNode *node, vfs_disc_t *disc)
 {
     const char *type = get_attribute(node, "type");
-    bool complete = true;
+    int result = SACD_VFS_OK;
 
     for (int i = 0; type && i < VFS_AREA_COUNT; i++) {
         if (strcmp(type, area_types[i]) == 0) {
             for (int t = 0; t < node->n_children; t++) {
                 if (is_element(node->children[t], "Track")) {
-                    complete &= apply_track(node->children[t], &disc->areas[i]);
+                    result = worst_of(result, apply_track(node->children[t], &disc->areas[i]));
                 }
             }
-            return complete;
+            return result;
         }
     }
-    return false;
+    return SACD_VFS_ERROR_FORMAT;
 }
 
 int vfs_sidecar_load(const char *path, vfs_disc_t *disc)
@@ -189,8 +198,8 @@ int vfs_sidecar_load(const char *path, vfs_disc_t *disc)
     if (is_element(root, "SacdId3Overlay")) {
         result = SACD_VFS_OK;
         for (int i = 0; i < root->n_children; i++) {
-            if (is_element(root->children[i], "Area") && !apply_area(root->children[i], disc)) {
-                result = SACD_VFS_ERROR_FORMAT;
+            if (is_element(root->children[i], "Area")) {
+                result = worst_of(result, apply_area(root->children[i], disc));
             }
         }
     }

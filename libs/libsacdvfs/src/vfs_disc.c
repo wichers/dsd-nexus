@@ -133,6 +133,16 @@ static int load_disc(sacd_t *reader, vfs_disc_t *disc)
     return SACD_VFS_OK;
 }
 
+int vfs_error_from_sacd(int error)
+{
+    switch (error) {
+    case SACD_OK: return SACD_VFS_OK;
+    case SACD_IO_ERROR: return SACD_VFS_ERROR_IO;
+    case SACD_MEMORY_ALLOCATION_ERROR: return SACD_VFS_ERROR_MEMORY;
+    default: return SACD_VFS_ERROR_FORMAT;
+    }
+}
+
 int vfs_disc_load(const char *iso_path, vfs_disc_t **disc)
 {
     sacd_t *reader = sacd_create();
@@ -141,14 +151,9 @@ int vfs_disc_load(const char *iso_path, vfs_disc_t **disc)
 
     *disc = NULL;
     if (reader && loaded) {
-        const int opened = sacd_init(reader, iso_path, 1, 1);
-
-        if (opened == SACD_OK) {
+        result = vfs_error_from_sacd(sacd_init(reader, iso_path, 1, 1));
+        if (result == SACD_VFS_OK) {
             result = load_disc(reader, loaded);
-        } else if (opened == SACD_MEMORY_ALLOCATION_ERROR) {
-            result = SACD_VFS_ERROR_MEMORY;
-        } else {
-            result = opened == SACD_IO_ERROR ? SACD_VFS_ERROR_IO : SACD_VFS_ERROR_FORMAT;
         }
     }
     sacd_destroy(reader);

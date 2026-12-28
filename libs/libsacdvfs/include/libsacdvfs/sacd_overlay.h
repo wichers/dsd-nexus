@@ -194,6 +194,7 @@ bool SACDVFS_API sacd_overlay_is_virtual_path(sacd_overlay_ctx_t *ctx, const cha
  *
  * Special handling:
  * - ISO files are hidden; those of SACDs are replaced with virtual folders
+ * - An ISO file that can't be read now has a folder too, which gives SACD_OVERLAY_ERROR_IO
  * - XML sidecar files (.iso.xml) are hidden
  * - Name collisions are resolved with (1), (2), etc., in the order of the file names
  *

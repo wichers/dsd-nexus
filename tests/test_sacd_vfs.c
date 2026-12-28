@@ -39,6 +39,7 @@
 
 #include "dsf_expected.h"
 #include "iso_builder.h"
+#include "sacd_specification.h"
 #include "vfs_audio.h"
 
 #ifdef _WIN32
@@ -604,6 +605,27 @@ static void test_truncated_image_ends_in_silence(void **state)
     check_track(f, TAG_PATH, SACD_VFS_AREA_STEREO, 1, 2, PAUSE, FRAMES, is_silent, f->pool);
 }
 
+static void test_track_longer_than_its_area(void **state)
+{
+    enum { AREA_FRAMES = PAUSE + FRAMES + 7 };
+    fixture_t *f = *state;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    for (int i = 0; i < 2; i++) {
+        area_data_t *toc = (area_data_t *)iso_sector(&f->image, f->image.stereo.toc[i]);
+
+        toc->total_area_play_time.minutes = 0;
+        toc->total_area_play_time.seconds = AREA_FRAMES / SACD_FRAMES_PER_SEC;
+        toc->total_area_play_time.frames = AREA_FRAMES % SACD_FRAMES_PER_SEC;
+    }
+    write_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_OK);
+    s_silent_first = AREA_FRAMES;
+    s_silent_last = UINT32_MAX;
+    check_track(f, "/Test album/Stereo/02. Second_part_ two.dsf", SACD_VFS_AREA_STEREO, 2, 2,
+                PAUSE + FRAMES, 17, is_silent, f->pool);
+}
+
 static void test_seek(void **state)
 {
     fixture_t *f = *state;
@@ -1108,6 +1130,27 @@ static void test_wrong_arguments(void **state)
     assert_int_equal(sacd_vfs_stat(f->ctx, NULL, &entry), SACD_VFS_ERROR_INVALID_PARAMETER);
 }
 
+static void test_file_without_room_for_a_disc(void **state)
+{
+    fixture_t *f = *state;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    f->image.sectors = 519;
+    write_image(f);
+    assert_int_equal(sacd_vfs_refresh(f->ctx), SACD_VFS_ERROR_FORMAT);
+}
+
+static void test_tag_that_no_header_can_describe(void **state)
+{
+    fixture_t *f = *state;
+    const uint8_t byte = 0;
+
+    make_disc(f, FRAME_FORMAT_DSD_3_IN_14, 0);
+    assert_int_equal(sacd_vfs_set_id3_overlay(f->ctx, SACD_VFS_AREA_STEREO, 1, &byte,
+                                              ((size_t)1 << 28) + 1), SACD_VFS_ERROR_ACCESS);
+    assert_false(sacd_vfs_has_unsaved_id3_changes(f->ctx));
+}
+
 #define TEST(name) cmocka_unit_test_setup_teardown(name, setup, teardown)
 
 int main(void)
@@ -1126,6 +1169,7 @@ int main(void)
         TEST(test_damage_silences_only_its_frames),
         TEST(test_undecodable_frame_is_silent),
         TEST(test_truncated_image_ends_in_silence),
+        TEST(test_track_longer_than_its_area),
         TEST(test_seek),
 #ifndef _WIN32
         TEST(test_image_replaced_while_open),
@@ -1145,6 +1189,8 @@ int main(void)
         TEST(test_two_programs_save_tags),
         TEST(test_times_follow_the_files),
         TEST(test_wrong_arguments),
+        TEST(test_file_without_room_for_a_disc),
+        TEST(test_tag_that_no_header_can_describe),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -24,12 +24,14 @@
 
 #include <cmocka.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <libsacdvfs/sacd_overlay.h>
 #include <libsautil/compat.h>
+#include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
 #include <libsautil/sa_threads.h>
 
@@ -40,6 +42,7 @@
 #include <direct.h>
 #define remove_directory _rmdir
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #define remove_directory rmdir
 #endif
@@ -603,6 +606,74 @@ static void test_threads(void **state)
     sacd_overlay_close(workers[0].shared);
 }
 
+/* =============================================================================
+ * Errors
+ * ===========================================================================*/
+
+#ifndef _WIN32
+static void test_unreadable_image_stays_listed(void **state)
+{
+    sacd_overlay_ctx_t *ctx = *state;
+    listing_t listing = {.count = 0};
+    sacd_overlay_entry_t entry;
+    sacd_overlay_file_t *file;
+
+    if (geteuid() == 0) {
+        skip(); /* May read every file */
+    }
+    write_disc(ROOT "/Album.iso", "Title");
+    assert_int_equal(chmod(ROOT "/Album.iso", 0), 0);
+    write_text(ROOT "/other.iso", "not an SACD");
+    assert_int_equal(sacd_overlay_readdir(ctx, "/", collect, &listing), 1);
+    assert_string_equal(listing.entries[0].name, "Album");
+    assert_int_equal(listing.entries[0].type, SACD_OVERLAY_ENTRY_ISO_FOLDER);
+    assert_int_equal(sacd_overlay_stat(ctx, "/Album", &entry), SACD_OVERLAY_ERROR_IO);
+    assert_int_equal(sacd_overlay_open(ctx, "/Album/Title/Stereo/01. One.dsf",
+                                       SACD_OVERLAY_OPEN_READ, &file), SACD_OVERLAY_ERROR_IO);
+    assert_int_equal(sacd_overlay_readdir(ctx, "/Album", collect, &listing),
+                     SACD_OVERLAY_ERROR_IO);
+
+    assert_int_equal(chmod(ROOT "/Album.iso", 0644), 0);
+    assert_names(ctx, "/", "Album");
+    assert_names(ctx, "/Album", "Title");
+}
+#endif
+
+static void test_lack_of_memory_is_no_missing_file(void **state)
+{
+    sacd_overlay_ctx_t *ctx = *state;
+    listing_t listing = {.count = 0};
+    sacd_overlay_entry_t entry;
+    int listed, found;
+
+    write_disc(ROOT "/Album.iso", "Title");
+    sa_max_alloc(8192);
+    listed = sacd_overlay_readdir(ctx, "/", collect, &listing);
+    found = sacd_overlay_stat(ctx, "/Album", &entry);
+    sa_max_alloc(INT_MAX);
+    assert_int_equal(listed, SACD_OVERLAY_ERROR_MEMORY);
+    assert_int_equal(found, SACD_OVERLAY_ERROR_MEMORY);
+    assert_names(ctx, "/", "Album");
+}
+
+#ifndef _WIN32
+static void test_open_file_outlives_its_name(void **state)
+{
+    sacd_overlay_ctx_t *ctx = *state;
+    sacd_overlay_file_t *file;
+    sacd_overlay_entry_t entry;
+
+    write_text(ROOT "/list.txt", "0123456789");
+    file = open_path(ctx, "/list.txt", SACD_OVERLAY_OPEN_READ);
+    assert_int_equal(sa_unlink(ROOT "/list.txt"), 0);
+    assert_missing(ctx, "/list.txt");
+    assert_int_equal(sacd_overlay_fstat(file, &entry), SACD_OVERLAY_OK);
+    assert_string_equal(entry.name, "list.txt");
+    assert_int_equal(entry.size, 10);
+    sacd_overlay_close(file);
+}
+#endif
+
 static void test_arguments_are_checked(void **state)
 {
     sacd_overlay_ctx_t *ctx = *state;
@@ -641,6 +712,11 @@ int main(void)
         TEST(test_tag_edit),
         TEST(test_real_files),
         TEST(test_threads),
+        TEST(test_lack_of_memory_is_no_missing_file),
+#ifndef _WIN32
+        TEST(test_unreadable_image_stays_listed),
+        TEST(test_open_file_outlives_its_name),
+#endif
         TEST(test_arguments_are_checked),
     };
 

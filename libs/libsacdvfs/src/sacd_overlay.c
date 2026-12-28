@@ -518,25 +518,44 @@ static bool leaves_directory(const char *clean)
     return false;
 }
 
+/**
+ * Bring a mount up to date. A file that is no usable image does not exist in the overlay; one that
+ * cannot be read now does.
+ */
+static int refresh_mount(mount_t *mount)
+{
+    const int result = sacd_vfs_refresh(mount->vfs);
+
+    return result == SACD_VFS_ERROR_FORMAT ? SACD_OVERLAY_ERROR_NOT_FOUND : from_vfs(result);
+}
+
 /** Find the image whose folder is folder; its parent directory is known to exist. */
-static mount_t *find_image(sacd_overlay_ctx_t *ctx, const char *folder)
+static int find_image(sacd_overlay_ctx_t *ctx, const char *folder, mount_t **mount)
 {
     const char *name = strrchr(folder, '/') + 1;
-    mount_t *mount = find_folder(ctx, folder);
     char *directory;
     listing_t listing;
+    int result;
 
-    if (mount && sacd_vfs_refresh(mount->vfs) == SACD_VFS_OK) {
-        return mount;
+    *mount = find_folder(ctx, folder);
+    if (*mount && refresh_mount(*mount) == SACD_OVERLAY_OK) {
+        return SACD_OVERLAY_OK;
     }
-    mount = NULL;
+    *mount = NULL;
     directory = sa_asprintf("%s%.*s/", ctx->source_dir, (int)(name - folder - 1), folder);
-    if (directory && list_directory(directory, &listing) == SACD_OVERLAY_OK) {
+    if (!directory) {
+        return SACD_OVERLAY_ERROR_MEMORY;
+    }
+    result = list_directory(directory, &listing);
+    if (result == SACD_OVERLAY_OK) {
+        result = SACD_OVERLAY_ERROR_NOT_FOUND;
         for (size_t i = 0; i < listing.count; i++) {
             if (listing.names[i].is_iso && strcmp(listing.names[i].shown, name) == 0) {
                 char *iso_path = sa_asprintf("%s%s", directory, listing.names[i].source);
+                mount_t *found = iso_path ? assign_folder(ctx, iso_path, folder) : NULL;
 
-                mount = iso_path ? assign_folder(ctx, iso_path, folder) : NULL;
+                result = found ? refresh_mount(found) : SACD_OVERLAY_ERROR_MEMORY;
+                *mount = result == SACD_OVERLAY_OK ? found : NULL;
                 sa_free(iso_path);
                 break;
             }
@@ -544,7 +563,7 @@ static mount_t *find_image(sacd_overlay_ctx_t *ctx, const char *folder)
         free_listing(&listing);
     }
     sa_free(directory);
-    return mount && sacd_vfs_refresh(mount->vfs) == SACD_VFS_OK ? mount : NULL;
+    return result;
 }
 
 /** Find the image that contains a path which doesn't exist in the source directory. */
@@ -555,16 +574,18 @@ static int locate_in_image(sacd_overlay_ctx_t *ctx, location_t *location)
 
     while (*end) {
         vfs_source_info_t info;
+        int result, found = SACD_OVERLAY_ERROR_NOT_FOUND;
         const char saved = *(end = end + 1 + strcspn(end + 1, "/"));
         const size_t length = (size_t)(end - location->path);
         const char saved_source = location->source[root_length + length];
-        int result;
 
         /* Cut both paths after this part */
         *end = '\0';
         location->source[root_length + length] = '\0';
-        result = vfs_source_stat(location->source, &info);
-        location->mount = result != 0 ? find_image(ctx, location->path) : NULL;
+        result = from_errno(vfs_source_stat(location->source, &info));
+        if (result == SACD_OVERLAY_ERROR_NOT_FOUND) {
+            found = find_image(ctx, location->path, &location->mount);
+        }
         location->source[root_length + length] = saved_source;
         *end = saved;
 
@@ -572,7 +593,10 @@ static int locate_in_image(sacd_overlay_ctx_t *ctx, location_t *location)
             location->inner = end;
             return SACD_OVERLAY_OK;
         }
-        if (result != 0 || !info.is_dir) {
+        if (result != SACD_OVERLAY_OK) {
+            return result == SACD_OVERLAY_ERROR_NOT_FOUND ? found : result;
+        }
+        if (!info.is_dir) {
             break;
         }
     }
@@ -755,6 +779,39 @@ static int forward_entry(const sacd_vfs_entry_t *found, void *userdata)
     return forward->callback(&entry, forward->userdata);
 }
 
+/**
+ * Describe the folder of an image in a directory. One that can't be read now is listed too: a
+ * folder that disappears looks deleted.
+ */
+static int describe_listed_image(sacd_overlay_ctx_t *ctx, const char *iso_path, const char *folder,
+                                 const char *name, sacd_overlay_entry_t *entry)
+{
+    mount_t *mount = assign_folder(ctx, iso_path, folder);
+    vfs_source_info_t info;
+    int result;
+
+    if (!mount) {
+        return SACD_OVERLAY_ERROR_MEMORY;
+    }
+    result = refresh_mount(mount);
+    if (result == SACD_OVERLAY_OK) {
+        result = describe_image(mount->vfs, name, entry);
+    }
+    if (result != SACD_OVERLAY_ERROR_IO) {
+        return result;
+    }
+    result = from_errno(vfs_source_stat(iso_path, &info));
+    if (result == SACD_OVERLAY_OK) {
+        describe_source(name, &info, entry);
+        entry->type = SACD_OVERLAY_ENTRY_ISO_FOLDER;
+        entry->source = SACD_OVERLAY_SOURCE_VIRTUAL;
+        entry->size = 0;
+        entry->mode = 0755;
+        entry->writable = false;
+    }
+    return result;
+}
+
 static int read_source_directory(sacd_overlay_ctx_t *ctx, const location_t *location,
                                  sacd_overlay_readdir_cb callback, void *userdata)
 {
@@ -770,25 +827,29 @@ static int read_source_directory(sacd_overlay_ctx_t *ctx, const location_t *loca
         const name_t *name = &listing.names[i];
         char *source = sa_asprintf("%s/%s", location->source, name->source);
         sacd_overlay_entry_t entry;
-        bool found = false;
 
+        result = SACD_OVERLAY_ERROR_MEMORY;
         if (source && name->is_iso) {
             char *iso_path = sa_asprintf("%s%s/%s", ctx->source_dir, location->path, name->source);
             char *folder = sa_asprintf("%s/%s", location->path, name->shown);
-            mount_t *mount = iso_path && folder ? assign_folder(ctx, iso_path, folder) : NULL;
 
-            found = mount && sacd_vfs_refresh(mount->vfs) == SACD_VFS_OK &&
-                    describe_image(mount->vfs, name->shown, &entry) == SACD_OVERLAY_OK;
+            if (iso_path && folder) {
+                result = describe_listed_image(ctx, iso_path, folder, name->shown, &entry);
+            }
             sa_free(iso_path);
             sa_free(folder);
         } else if (source) {
             vfs_source_info_t info;
 
-            found = vfs_source_stat(source, &info) == 0;
+            result = from_errno(vfs_source_stat(source, &info));
             describe_source(name->shown, &info, &entry);
         }
         sa_free(source);
-        if (found) {
+        if (result == SACD_OVERLAY_ERROR_MEMORY) {
+            free_listing(&listing);
+            return result;
+        }
+        if (result == SACD_OVERLAY_OK) {
             stopped = callback(&entry, userdata) != 0;
             count += !stopped;
         }
@@ -1007,8 +1068,17 @@ int sacd_overlay_fstat(sacd_overlay_file_t *file, sacd_overlay_entry_t *entry)
     if (!file || !entry) {
         return SACD_OVERLAY_ERROR_INVALID_PARAMETER;
     }
+    if (file->fp) {
+        vfs_source_info_t source;
+
+        result = from_errno(vfs_source_stat_open(file->fp, &source));
+        if (result == SACD_OVERLAY_OK) {
+            describe_source(strrchr(file->path, '/') + 1, &source, entry);
+        }
+        return result;
+    }
     result = sacd_overlay_stat(file->ctx, file->path, entry);
-    if (result == SACD_OVERLAY_OK && file->vfs_file) {
+    if (result == SACD_OVERLAY_OK) {
         sacd_vfs_file_info_t info;
 
         /* A tag that is being changed has its new size only in this handle */
