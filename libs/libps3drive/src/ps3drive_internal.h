@@ -51,6 +51,9 @@ extern "C" {
 /** SACD feature code */
 #define PS3DRIVE_SACD_FEATURE    0xFF41
 
+/** Type of the SACD layer in the list of format layers */
+#define PS3DRIVE_SACD_LAYER_TYPE 0x10
+
 /* ============================================================================
  * Internal Handle Structure
  * ============================================================================ */

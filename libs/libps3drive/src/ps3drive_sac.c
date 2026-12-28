@@ -79,6 +79,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
 {
     ps3drive_error_t result = PS3DRIVE_ERR_SAC_FAILED;
     int ret;
+    int missing = 0;
     uint8_t key_fmt;
     uint8_t ioctl_buffer[256];
     uint32_t ioctl_buffer_size;
@@ -99,7 +100,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== SAC CMD 0: Get Key Format ===\n");
 
-    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 0, ioctl_buffer, 8,
+    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 0, ioctl_buffer, 8, NULL,
                                     16, 0, 0, 0,
                                     handle->noisy, handle->verbose);
     if (ret != 0) {
@@ -183,7 +184,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
     ps3drive_debug(handle, 2, "=== SAC CMD 3: Validate Key 1 ===\n");
 
     memset(ioctl_buffer, 0, sizeof(ioctl_buffer));
-    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 2, ioctl_buffer, 208,
+    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 2, ioctl_buffer, 208, NULL,
                                     16, 0, key_fmt, 0,
                                     handle->noisy, handle->verbose);
     if (ret != 0) {
@@ -454,7 +455,7 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
     ps3drive_debug(handle, 2, "=== SAC CMD 5: Validate Key 2 ===\n");
 
     memset(ioctl_buffer, 0, sizeof(ioctl_buffer));
-    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 3, ioctl_buffer, 180,
+    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 3, ioctl_buffer, 180, NULL,
                                     16, 0, key_fmt, 0,
                                     handle->noisy, handle->verbose);
     if (ret != 0) {
@@ -575,12 +576,18 @@ ps3drive_error_t ps3drive_sac_exchange_internal(ps3drive_t *handle,
     ps3drive_debug(handle, 2, "=== SAC CMD 6: Derive Disc Key ===\n");
 
     memset(ioctl_buffer, 0, sizeof(ioctl_buffer));
-    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 4, ioctl_buffer, 52,
+    ret = sg_ll_ps3_sac_report_key(handle->sg_fd, 4, ioctl_buffer, 52, &missing,
                                     16, 0, key_fmt, 0,
                                     handle->noisy, handle->verbose);
     if (ret != 0) {
         ps3drive_set_error(handle, PS3DRIVE_ERR_SAC_FAILED,
                            "SAC CMD 6 failed: %d", ret);
+        goto stop;
+    }
+    /* Nothing else tells a key from the zeros of an incomplete reply */
+    if (missing != 0) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_SAC_FAILED,
+                           "SAC CMD 6: %d bytes are missing in the reply", missing);
         goto stop;
     }
 
@@ -635,7 +642,7 @@ stop:
     /* Cleanup: notify drive that we're done */
     {
         uint8_t cleanup_fmt = 1;
-        sg_ll_ps3_sac_report_key(handle->sg_fd, 255, NULL, 0,
+        sg_ll_ps3_sac_report_key(handle->sg_fd, 255, NULL, 0, NULL,
                                   16, 0, cleanup_fmt, 0, 0, 0);
     }
 

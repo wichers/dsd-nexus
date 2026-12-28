@@ -136,10 +136,10 @@ ps3drive_error_t ps3drive_check_sacd_feature_internal(ps3drive_t *handle)
                             PS3DRIVE_SACD_FEATURE,  /* starting feature 0xFF41 */
                             resp, sizeof(resp),
                             handle->noisy, handle->verbose);
-    if (ret != 0) {
-        ps3drive_set_error(handle, PS3DRIVE_ERR_NO_SACD_FEATURE,
+    if (ret != 0 && ret != SG_LIB_CAT_ILLEGAL_REQ && ret != SG_LIB_CAT_INVALID_OP) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_SCSI_FAILED,
                            "SACD feature check failed: %d", ret);
-        return PS3DRIVE_ERR_NO_SACD_FEATURE;
+        return PS3DRIVE_ERR_SCSI_FAILED;
     }
 
     /* Check response format from original:
@@ -148,7 +148,7 @@ ps3drive_error_t ps3drive_check_sacd_feature_internal(ps3drive_t *handle)
      *
      * If SACD feature is recognized and current, we need to configure
      * the drive with MODE SENSE/SELECT sequence */
-    if ((resp[0] & 1) == 0 && (resp[10] & 1) != 0) {
+    if (ret == 0 && (resp[0] & 1) == 0 && (resp[10] & 1) != 0) {
         /* SACD feature is recognized, now configure it */
         ps3drive_debug(handle, 1, "SACD feature detected, configuring mode...\n");
 
@@ -164,9 +164,9 @@ ps3drive_error_t ps3drive_check_sacd_feature_internal(ps3drive_t *handle)
                                   handle->noisy, handle->verbose);
         if (ret != 0) {
             ps3drive_debug(handle, 1, "MODE SENSE failed: %d\n", ret);
-            ps3drive_set_error(handle, PS3DRIVE_ERR_NO_SACD_FEATURE,
+            ps3drive_set_error(handle, PS3DRIVE_ERR_SCSI_FAILED,
                                "MODE SENSE for SACD failed: %d", ret);
-            return PS3DRIVE_ERR_NO_SACD_FEATURE;
+            return PS3DRIVE_ERR_SCSI_FAILED;
         }
 
         /* Debug: show mode sense response */
@@ -190,9 +190,9 @@ ps3drive_error_t ps3drive_check_sacd_feature_internal(ps3drive_t *handle)
                                            handle->noisy, handle->verbose);
             if (ret != 0) {
                 ps3drive_debug(handle, 1, "MODE SELECT failed: %d\n", ret);
-                ps3drive_set_error(handle, PS3DRIVE_ERR_NO_SACD_FEATURE,
+                ps3drive_set_error(handle, PS3DRIVE_ERR_SCSI_FAILED,
                                    "MODE SELECT for SACD failed: %d", ret);
-                return PS3DRIVE_ERR_NO_SACD_FEATURE;
+                return PS3DRIVE_ERR_SCSI_FAILED;
             }
 
             ps3drive_debug(handle, 1, "SACD mode configured successfully\n");

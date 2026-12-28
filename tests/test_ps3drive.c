@@ -46,13 +46,22 @@
  * ===========================================================================*/
 
 enum {
+    OP_TEST_UNIT_READY = 0x00,
     OP_INQUIRY = 0x12,
     OP_START_STOP = 0x1b,
     OP_READ_CAPACITY = 0x25,
     OP_WRITE_BUFFER = 0x3b,
+    OP_GET_CONFIGURATION = 0x46,
     OP_REPORT_KEY = 0xa4,
+    OP_READ_12 = 0xa8,
     OP_READ_DISC_STRUCTURE = 0xad,
 };
+
+/* Sense key, additional code and qualifier */
+#define SENSE_BECOMING_READY 0x020401
+#define SENSE_NO_DISC 0x023a00
+#define SENSE_UNKNOWN_FIELD 0x052400
+#define SENSE_NEW_DISC 0x062800
 
 #define PS3_PRODUCT "PS-SYSTEM   302R"
 #define OTHER_PRODUCT "BD-RE  BH16NS40 "
@@ -60,6 +69,13 @@ enum {
 static struct {
     const char *product;  /* 16 characters, padded with spaces */
     int inquiry_fails;
+    int inquiry_fails_after_flash;
+    int failing_command;  /* The next failures commands with this code fail */
+    int failures;
+    int failure_sense;    /* 0 for a transport error */
+    int unit_sense;       /* What TEST UNIT READY says, 0 for ready */
+    int reply_missing;    /* Bytes cut off from the reply to REPORT KEY and READ CAPACITY */
+    int readable;         /* Bytes on the disc */
     int open_devices;
     int firmware_writes;
     uint8_t layer_list[16];
@@ -75,12 +91,31 @@ struct sg_pt_base {
     const unsigned char *cdb;
     unsigned char *data_in;
     int data_in_len;
-    int failed;
+    unsigned char *sense;
+    int sense_len;
+    int resid;
+    int category;
 };
 
 static void reply(struct sg_pt_base *pt, const void *data, int len)
 {
-    memcpy(pt->data_in, data, (size_t)(len < pt->data_in_len ? len : pt->data_in_len));
+    len = len < pt->data_in_len ? len : pt->data_in_len;
+    memcpy(pt->data_in, data, (size_t)len);
+    pt->resid = pt->data_in_len - len;
+}
+
+static void fail_command(struct sg_pt_base *pt, int sense)
+{
+    pt->category = SCSI_PT_RESULT_TRANSPORT_ERR;
+    if (sense != 0) {
+        memset(pt->sense, 0, (size_t)pt->sense_len);
+        pt->sense[0] = 0x70;
+        pt->sense[2] = (unsigned char)(sense >> 16);
+        pt->sense[7] = 10;
+        pt->sense[12] = (unsigned char)(sense >> 8);
+        pt->sense[13] = (unsigned char)sense;
+        pt->category = SCSI_PT_RESULT_SENSE;
+    }
 }
 
 int do_scsi_pt(struct sg_pt_base *pt, int fd, int timeout_secs, int verbose)
@@ -89,11 +124,29 @@ int do_scsi_pt(struct sg_pt_base *pt, int fd, int timeout_secs, int verbose)
     (void)timeout_secs;
     (void)verbose;
 
+    if (g_drive.failures > 0 && pt->cdb[0] == g_drive.failing_command) {
+        g_drive.failures--;
+        fail_command(pt, g_drive.failure_sense);
+        return SCSI_PT_DO_START_OK;
+    }
+
     switch (pt->cdb[0]) {
+    case OP_TEST_UNIT_READY:
+        if (g_drive.unit_sense != 0)
+            fail_command(pt, g_drive.unit_sense);
+        break;
+    case OP_READ_12: {
+        const int start = (int)sg_get_unaligned_be32(pt->cdb + 2) * PS3DRIVE_SECTOR_SIZE;
+        const int left = g_drive.readable > start ? g_drive.readable - start : 0;
+        if (left < pt->data_in_len)
+            pt->resid = pt->data_in_len - left;
+        break;
+    }
     case OP_INQUIRY: {
         uint8_t identity[36] = { 0x05 };
-        if (g_drive.inquiry_fails) {
-            pt->failed = 1;
+        if (g_drive.inquiry_fails ||
+            (g_drive.inquiry_fails_after_flash && g_drive.firmware_writes > 0)) {
+            fail_command(pt, 0);
             break;
         }
         memcpy(identity + 8, "SONY    ", 8);
@@ -113,7 +166,7 @@ int do_scsi_pt(struct sg_pt_base *pt, int fd, int timeout_secs, int verbose)
         uint8_t capacity[8];
         sg_put_unaligned_be32(g_drive.layer_sectors[g_drive.layer] - 1, capacity);
         sg_put_unaligned_be32(2048, capacity + 4);
-        reply(pt, capacity, sizeof(capacity));
+        reply(pt, capacity, (int)sizeof(capacity) - g_drive.reply_missing);
         break;
     }
     case OP_READ_DISC_STRUCTURE:
@@ -127,7 +180,7 @@ int do_scsi_pt(struct sg_pt_base *pt, int fd, int timeout_secs, int verbose)
         if (pt->cdb[6] == 2)
             reply(pt, g_drive.certificate, sizeof(g_drive.certificate));
         else if (pt->cdb[6] == 3)
-            reply(pt, g_drive.key2, sizeof(g_drive.key2));
+            reply(pt, g_drive.key2, (int)sizeof(g_drive.key2) - g_drive.reply_missing);
         break;
     default:
         break;
@@ -168,19 +221,19 @@ int scsi_pt_open_flags(const char *name, int flags, int verbose)
     return scsi_pt_open_device(name, flags, verbose);
 }
 
-/* The library does not depend on anything these report for a good command */
 int scsi_pt_close_device(int fd) { (void)fd; g_drive.open_devices--; return 0; }
 void destruct_scsi_pt_obj(struct sg_pt_base *pt) { (void)pt; }
 void set_scsi_pt_data_out(struct sg_pt_base *pt, const unsigned char *data, int len)
 { (void)pt; (void)data; (void)len; }
 void set_scsi_pt_sense(struct sg_pt_base *pt, unsigned char *sense, int len)
-{ (void)pt; (void)sense; (void)len; }
+{ pt->sense = sense; pt->sense_len = len; }
 void set_scsi_pt_packet_id(struct sg_pt_base *pt, int id) { (void)pt; (void)id; }
 int get_scsi_pt_result_category(const struct sg_pt_base *pt)
-{ return pt->failed ? SCSI_PT_RESULT_TRANSPORT_ERR : SCSI_PT_RESULT_GOOD; }
-int get_scsi_pt_resid(const struct sg_pt_base *pt) { (void)pt; return 0; }
+{ return pt->category; }
+int get_scsi_pt_resid(const struct sg_pt_base *pt) { return pt->resid; }
 int get_scsi_pt_status_response(const struct sg_pt_base *pt) { (void)pt; return 0; }
-int get_scsi_pt_sense_len(const struct sg_pt_base *pt) { (void)pt; return 0; }
+int get_scsi_pt_sense_len(const struct sg_pt_base *pt)
+{ return pt->category == SCSI_PT_RESULT_SENSE ? 18 : 0; }
 int get_scsi_pt_duration_ms(const struct sg_pt_base *pt) { (void)pt; return -1; }
 char *get_scsi_pt_os_err_str(const struct sg_pt_base *pt, int len, char *b)
 { (void)pt; (void)len; b[0] = '\0'; return b; }
@@ -197,6 +250,7 @@ static int setup(void **state)
 
     memset(&g_drive, 0, sizeof(g_drive));
     g_drive.product = PS3_PRODUCT;
+    g_drive.unit_sense = SENSE_NO_DISC;
     g_drive.layer_sectors[0] = 1000;
     g_drive.layer_sectors[1] = 2000;
     if (ps3drive_open("simulated", &handle) != PS3DRIVE_OK)
@@ -208,6 +262,13 @@ static int setup(void **state)
 static int teardown(void **state)
 {
     return ps3drive_close(*state) == PS3DRIVE_OK ? 0 : -1;
+}
+
+static void fail_commands(int command, int count, int sense)
+{
+    g_drive.failing_command = command;
+    g_drive.failures = count;
+    g_drive.failure_sense = sense;
 }
 
 /* Fills the layer list; claimed is the number of layers the header announces */
@@ -279,8 +340,123 @@ static void test_firmware_is_not_sent_to_another_drive(void **state)
 }
 
 /* =============================================================================
+ * Firmware
+ * ===========================================================================*/
+
+static const uint8_t g_firmware[PS3DRIVE_MAX_WRITE_LEN + 1];
+
+static void test_firmware_update(void **state)
+{
+    assert_int_equal(ps3drive_update_firmware(*state, g_firmware, sizeof(g_firmware), 0, 1),
+                     PS3DRIVE_OK);
+    assert_int_equal(g_drive.firmware_writes, 2);
+}
+
+/* The offset in the command would start again at 0 */
+static void test_too_large_firmware_is_refused(void **state)
+{
+    assert_int_equal(ps3drive_update_firmware(*state, g_firmware, ((size_t)1 << 24) + 1, 0, 1),
+                     PS3DRIVE_ERR_INVALID_ARG);
+    assert_int_equal(g_drive.firmware_writes, 0);
+}
+
+static void test_silent_drive_after_the_update_is_an_error(void **state)
+{
+    g_drive.inquiry_fails_after_flash = 1;
+    assert_int_equal(ps3drive_update_firmware(*state, g_firmware, sizeof(g_firmware), 0, 1),
+                     PS3DRIVE_ERR_FW_UPDATE);
+    assert_string_not_equal(ps3drive_get_error(*state), "");
+}
+
+static void test_update_that_does_not_end_times_out(void **state)
+{
+    g_drive.unit_sense = SENSE_BECOMING_READY;
+    fail_commands(OP_TEST_UNIT_READY, 1, SENSE_NO_DISC); /* Ready to start */
+    assert_int_equal(ps3drive_update_firmware(*state, g_firmware, sizeof(g_firmware), 0, 1),
+                     PS3DRIVE_ERR_TIMEOUT);
+}
+
+/* =============================================================================
+ * Disc
+ * ===========================================================================*/
+
+static void test_only_complete_sectors_count(void **state)
+{
+    static uint8_t data[40 * PS3DRIVE_SECTOR_SIZE];
+
+    g_drive.readable = 40 * PS3DRIVE_SECTOR_SIZE;
+    assert_int_equal(ps3drive_read_sectors(*state, 0, 40, data), 40);
+    g_drive.readable--;
+    assert_int_equal(ps3drive_read_sectors(*state, 0, 40, data), 39);
+    assert_string_not_equal(ps3drive_get_error(*state), "");
+    g_drive.readable = 32 * PS3DRIVE_SECTOR_SIZE;
+    assert_int_equal(ps3drive_read_sectors(*state, 0, 40, data), 32);
+    assert_int_equal(ps3drive_read_sectors(*state, 32, 8, data), 0);
+}
+
+static void test_eject_drops_the_key(void **state)
+{
+    ps3drive_t *handle = *state;
+    static const uint8_t zeros[16];
+    uint8_t sector[PS3DRIVE_SECTOR_SIZE] = { 0 };
+
+    /* As after a key exchange */
+    memset(handle->aes_key, 0x5a, sizeof(handle->aes_key));
+    handle->sac_exchanged = true;
+    assert_int_equal(ps3drive_decrypt(handle, sector, 1), PS3DRIVE_OK);
+
+    assert_int_equal(ps3drive_eject(handle), PS3DRIVE_OK);
+    assert_int_equal(ps3drive_decrypt(handle, sector, 1), PS3DRIVE_ERR_NOT_AUTHENTICATED);
+    assert_memory_equal(handle->aes_key, zeros, sizeof(zeros));
+}
+
+static void test_cut_off_capacity_is_an_error(void **state)
+{
+    uint32_t sectors = 0;
+
+    g_drive.reply_missing = 4;
+    assert_int_equal(ps3drive_get_total_sectors(*state, &sectors), PS3DRIVE_ERR_SCSI_FAILED);
+    g_drive.reply_missing = 0;
+    assert_int_equal(ps3drive_get_total_sectors(*state, &sectors), PS3DRIVE_OK);
+    assert_int_equal(sectors, 1000);
+}
+
+/* =============================================================================
  * Layer selection
  * ===========================================================================*/
+
+static void test_new_disc_report_does_not_hide_the_layers(void **state)
+{
+    static const uint16_t types[] = { 0x01, 0x10 };
+
+    set_layers(2, types, 2);
+    fail_commands(OP_READ_DISC_STRUCTURE, 1, SENSE_NEW_DISC);
+    assert_int_equal(ps3drive_select_sacd_layer(*state), PS3DRIVE_OK);
+    assert_int_equal(g_drive.layer, 1);
+}
+
+static void test_unknown_layers_differ_from_a_single_layer(void **state)
+{
+    static const uint16_t types[] = { 0x01, 0x10 };
+    bool hybrid = false;
+
+    set_layers(2, types, 2);
+    fail_commands(OP_READ_DISC_STRUCTURE, 2, 0);
+    assert_int_equal(ps3drive_select_sacd_layer(*state), PS3DRIVE_ERR_SCSI_FAILED);
+    assert_int_equal(ps3drive_is_hybrid_disc(*state, &hybrid), PS3DRIVE_ERR_SCSI_FAILED);
+    assert_int_equal(ps3drive_is_hybrid_disc(*state, &hybrid), PS3DRIVE_OK);
+    assert_true(hybrid);
+}
+
+static void test_disc_without_a_layer_list(void **state)
+{
+    bool hybrid = true;
+
+    fail_commands(OP_READ_DISC_STRUCTURE, 1, SENSE_UNKNOWN_FIELD);
+    assert_int_equal(ps3drive_select_sacd_layer(*state), PS3DRIVE_ERR_NOT_HYBRID);
+    assert_int_equal(ps3drive_is_hybrid_disc(*state, &hybrid), PS3DRIVE_OK);
+    assert_false(hybrid);
+}
 
 static void test_capacity_follows_layer_selection(void **state)
 {
@@ -308,7 +484,7 @@ static void test_layer_list_longer_than_response(void **state)
     bool hybrid = true;
 
     set_layers(120, types, 5);
-    assert_int_equal(ps3drive_select_sacd_layer(*state), PS3DRIVE_OK);
+    assert_int_equal(ps3drive_select_sacd_layer(*state), PS3DRIVE_ERR_NOT_HYBRID);
     assert_int_equal(ps3drive_is_hybrid_disc(*state, &hybrid), PS3DRIVE_OK);
     assert_false(hybrid);
     assert_int_equal(g_drive.layer_selections, 0);
@@ -363,6 +539,43 @@ static void test_exchange_rejects_key_confirmation(void **state)
     memset(modulus + 128, 0xff, 39); /* rest of the public key, must be odd */
     g_drive.key2[4 + 127] = 1;
     assert_exchange_fails(*state, 3);
+}
+
+static void test_missing_bytes_of_a_key_are_reported(void **state)
+{
+    uint8_t key[180];
+    int missing = -1;
+
+    (void)state;
+    assert_int_equal(sg_ll_ps3_sac_report_key(3, 3, key, sizeof(key), &missing, 16, 0, 0, 0, 0, 0),
+                     0);
+    assert_int_equal(missing, 0);
+    g_drive.reply_missing = 100;
+    assert_int_equal(sg_ll_ps3_sac_report_key(3, 3, key, sizeof(key), &missing, 16, 0, 0, 0, 0, 0),
+                     0);
+    assert_int_equal(missing, 100);
+}
+
+static void test_failed_question_is_not_a_missing_feature(void **state)
+{
+    fail_commands(OP_GET_CONFIGURATION, 1, 0);
+    assert_int_equal(ps3drive_check_sacd_feature_internal(*state), PS3DRIVE_ERR_SCSI_FAILED);
+    fail_commands(OP_GET_CONFIGURATION, 1, SENSE_UNKNOWN_FIELD);
+    assert_int_equal(ps3drive_check_sacd_feature_internal(*state), PS3DRIVE_ERR_NO_SACD_FEATURE);
+}
+
+static void test_failed_pairing_ends_the_authentication(void **state)
+{
+    ps3drive_t *handle = *state;
+    ps3drive_pairing_ctx_t *pairing = NULL;
+    bool authenticated = true;
+
+    handle->authenticated = true;
+    assert_int_equal(ps3drive_pairing_create_default(&pairing), PS3DRIVE_OK);
+    assert_int_not_equal(ps3drive_pair(handle, pairing), PS3DRIVE_OK);
+    ps3drive_pairing_free(pairing);
+    assert_int_equal(ps3drive_is_authenticated(handle, &authenticated), PS3DRIVE_OK);
+    assert_false(authenticated);
 }
 
 /* =============================================================================
@@ -431,6 +644,19 @@ int main(void)
         cmocka_unit_test_setup_teardown(test_open_refuses_another_drive, setup, teardown),
         cmocka_unit_test_setup_teardown(test_failed_identification_is_an_error, setup, teardown),
         cmocka_unit_test_setup_teardown(test_firmware_is_not_sent_to_another_drive, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_firmware_update, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_too_large_firmware_is_refused, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_silent_drive_after_the_update_is_an_error, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_update_that_does_not_end_times_out, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_only_complete_sectors_count, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_eject_drops_the_key, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_cut_off_capacity_is_an_error, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_new_disc_report_does_not_hide_the_layers, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_unknown_layers_differ_from_a_single_layer, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_disc_without_a_layer_list, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_missing_bytes_of_a_key_are_reported, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_failed_question_is_not_a_missing_feature, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_failed_pairing_ends_the_authentication, setup, teardown),
         cmocka_unit_test_setup_teardown(test_capacity_follows_layer_selection, setup, teardown),
         cmocka_unit_test_setup_teardown(test_layer_list_longer_than_response, setup, teardown),
         cmocka_unit_test_setup_teardown(test_exchange_rejects_certificate_type, setup, teardown),

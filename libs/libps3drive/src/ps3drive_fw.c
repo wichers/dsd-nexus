@@ -63,6 +63,9 @@ const char *ps3drive_sense_message(unsigned int req_sense)
 /** Pause between two readiness checks while the drive installs the firmware */
 #define FW_POLL_INTERVAL_MS 100
 
+/** WRITE BUFFER has 24 bits for the offset */
+#define FW_MAX_SIZE ((size_t)1 << 24)
+
 ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
                                            const uint8_t *firmware,
                                            size_t firmware_len,
@@ -71,7 +74,7 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
 {
     unsigned int offset;
     unsigned int req_sense;
-    uint64_t polls_left;
+    int64_t deadline;
     int ret;
     size_t chunk_size;
 
@@ -79,7 +82,7 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
         return PS3DRIVE_ERR_NULL_PTR;
     }
 
-    if (firmware == NULL || firmware_len == 0) {
+    if (firmware == NULL || firmware_len == 0 || firmware_len > FW_MAX_SIZE) {
         ps3drive_set_error(handle, PS3DRIVE_ERR_INVALID_ARG,
                            "Invalid firmware specified");
         return PS3DRIVE_ERR_INVALID_ARG;
@@ -119,20 +122,9 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== START STOP UNIT (0x1B) - Eject ===\n");
 
-    /* START STOP UNIT: immed=0, fl_num=0, power_cond=0, noflush=0, loej=1, start=0 */
-    ret = sg_ll_start_stop_unit(handle->sg_fd,
-                                 0,    /* immed */
-                                 0,    /* fl_num (power condition modifier) */
-                                 0,    /* power_cond */
-                                 0,    /* noflush__fl */
-                                 1,    /* loej (load/eject) */
-                                 0,    /* start (0=eject) */
-                                 handle->noisy,
-                                 handle->verbose);
-    if (ret != 0) {
-        ps3drive_set_error(handle, PS3DRIVE_ERR_FW_UPDATE,
-                           "START STOP UNIT (eject) failed: %d", ret);
-        return PS3DRIVE_ERR_FW_UPDATE;
+    ret = ps3drive_eject(handle);
+    if (ret != PS3DRIVE_OK) {
+        return ret;
     }
 
     /* ========================================================================
@@ -195,9 +187,9 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== TEST UNIT READY (0x00) - Polling ===\n");
 
-    polls_left = (uint64_t)timeout_sec * 1000 / FW_POLL_INTERVAL_MS;
+    deadline = sa_gettime_relative() + (int64_t)timeout_sec * 1000000;
 
-    while (polls_left > 0) {
+    for (;;) {
         ps3drive_debug(handle, 2, "=== TEST UNIT READY (0x00) ===\n");
 
         req_sense = 0;
@@ -221,15 +213,13 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
             return PS3DRIVE_ERR_FW_UPDATE;
         }
 
+        if (sa_gettime_relative() >= deadline) {
+            ps3drive_set_error(handle, PS3DRIVE_ERR_TIMEOUT,
+                               "Firmware update timed out after %d seconds",
+                               timeout_sec);
+            return PS3DRIVE_ERR_TIMEOUT;
+        }
         sa_usleep(FW_POLL_INTERVAL_MS * 1000);
-        polls_left--;
-    }
-
-    if (polls_left == 0) {
-        ps3drive_set_error(handle, PS3DRIVE_ERR_FW_UPDATE,
-                           "Firmware update timed out after %d seconds",
-                           timeout_sec);
-        return PS3DRIVE_ERR_FW_UPDATE;
     }
 
     /* ========================================================================
@@ -239,13 +229,14 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
 
     ret = ps3drive_inquiry_internal(handle);
     if (ret != PS3DRIVE_OK) {
-        ps3drive_debug(handle, 1, "Post-update INQUIRY failed\n");
-    } else {
-        ps3drive_debug(handle, 1, "\nFirmware update complete:\n");
-        ps3drive_debug(handle, 1, "  Vendor:  %s\n", handle->info.vendor_id);
-        ps3drive_debug(handle, 1, "  Product: %s\n", handle->info.product_id);
-        ps3drive_debug(handle, 1, "  Rev:     %s\n", handle->info.revision);
+        ps3drive_set_error(handle, PS3DRIVE_ERR_FW_UPDATE,
+                           "The firmware was written, but the drive does not answer");
+        return PS3DRIVE_ERR_FW_UPDATE;
     }
+    ps3drive_debug(handle, 1, "\nFirmware update complete:\n");
+    ps3drive_debug(handle, 1, "  Vendor:  %s\n", handle->info.vendor_id);
+    ps3drive_debug(handle, 1, "  Product: %s\n", handle->info.product_id);
+    ps3drive_debug(handle, 1, "  Rev:     %s\n", handle->info.revision);
 
     ps3drive_debug(handle, 1, "Firmware update completed successfully\n");
     return PS3DRIVE_OK;

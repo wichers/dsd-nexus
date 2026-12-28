@@ -59,9 +59,11 @@ int sg_ll_ps3_sac_send_key(int sg_fd, void * paramp, int param_list_len,
  * SAC variant places allocation length in CDB bytes [2-5] instead of [8-9].
  * Returns 0 when successful, SG_LIB_CAT_INVALID_OP if command not
  * supported, SG_LIB_CAT_ILLEGAL_REQ if field in cdb not supported,
- * SG_LIB_CAT_UNIT_ATTENTION, SG_LIB_CAT_ABORTED_COMMAND, else -1 */
+ * SG_LIB_CAT_UNIT_ATTENTION, SG_LIB_CAT_ABORTED_COMMAND, else -1.
+ * On success *residp, if not NULL, is the number of bytes of resp that the
+ * drive did not fill. */
 int sg_ll_ps3_sac_report_key(int sg_fd, unsigned char block_cnt,
-                             void * resp, int resp_len,
+                             void * resp, int resp_len, int * residp,
                              unsigned char key_class, unsigned char agid,
                              unsigned char key_fmt, unsigned char ctrl,
                              int noisy, int verbose);
@@ -145,9 +147,12 @@ int sg_ll_ps3_test_unit_ready(int sg_fd, unsigned int *req_sense,
  * Typically sector_size is 2048 bytes for SACD/BD.
  * Returns 0 when successful, SG_LIB_CAT_INVALID_OP if command not
  * supported, SG_LIB_CAT_ILLEGAL_REQ if field in cdb not supported,
- * SG_LIB_CAT_UNIT_ATTENTION, SG_LIB_CAT_ABORTED_COMMAND, else -1 */
+ * SG_LIB_CAT_UNIT_ATTENTION, SG_LIB_CAT_ABORTED_COMMAND, else -1.
+ * On success *residp, if not NULL, is the number of bytes of buffer that the
+ * drive did not fill. */
 int sg_ll_ps3_read12(int sg_fd, uint32_t lba, uint32_t num_sectors,
-                     void *buffer, int sector_size, int noisy, int verbose);
+                     void *buffer, int sector_size, int *residp,
+                     int noisy, int verbose);
 
 /* Invokes a GET EVENT STATUS NOTIFICATION command (opcode 0x4A).
  * This MMC command retrieves asynchronous event status from the drive.
