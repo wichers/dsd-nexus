@@ -37,7 +37,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 
+#include <libsautil/log.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
@@ -264,25 +266,31 @@ static int ensure_conv_buffer(dsdpipe_sink_flac_ctx_t *ctx, size_t samples)
  * Helper: Add Vorbis comment entry
  *============================================================================*/
 
-static int add_vorbis_comment(FLAC__StreamMetadata *vc, const char *name,
+static bool add_vorbis_comment(FLAC__StreamMetadata *vc, const char *name,
                                const char *value)
 {
     if (!value || value[0] == '\0') {
-        return DSDPIPE_OK;  /* Skip empty values */
+        return true;  /* Skip empty values */
+    }
+
+    if (!FLAC__format_vorbiscomment_entry_value_is_legal((const FLAC__byte *)value,
+                                                         (uint32_t)(-1))) {
+        sa_log(NULL, SA_LOG_WARNING, "The %s tag is not valid text and is left out\n", name);
+        return true;
     }
 
     FLAC__StreamMetadata_VorbisComment_Entry entry;
     if (!FLAC__metadata_object_vorbiscomment_entry_from_name_value_pair(
             &entry, name, value)) {
-        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        return false;
     }
 
     if (!FLAC__metadata_object_vorbiscomment_append_comment(vc, entry, false)) {
-        /* entry was not copied, so we don't need to free it on failure */
-        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        free(entry.entry);
+        return false;
     }
 
-    return DSDPIPE_OK;
+    return true;
 }
 
 /*============================================================================
@@ -303,31 +311,33 @@ static FLAC__StreamMetadata *build_vorbis_comments(
         return vc;
     }
 
+    bool complete = true;
+
     /* Album-level tags */
-    add_vorbis_comment(vc, "ALBUM", metadata->album_title);
-    add_vorbis_comment(vc, "ALBUMARTIST", metadata->album_artist);
-    add_vorbis_comment(vc, "GENRE", metadata->genre);
-    add_vorbis_comment(vc, "PUBLISHER", metadata->album_publisher);
-    add_vorbis_comment(vc, "COPYRIGHT", metadata->album_copyright);
+    complete &= add_vorbis_comment(vc, "ALBUM", metadata->album_title);
+    complete &= add_vorbis_comment(vc, "ALBUMARTIST", metadata->album_artist);
+    complete &= add_vorbis_comment(vc, "GENRE", metadata->genre);
+    complete &= add_vorbis_comment(vc, "PUBLISHER", metadata->album_publisher);
+    complete &= add_vorbis_comment(vc, "COPYRIGHT", metadata->album_copyright);
 
     /* Year */
     if (metadata->year > 0) {
         char year_str[8];
         snprintf(year_str, sizeof(year_str), "%u", metadata->year);
-        add_vorbis_comment(vc, "DATE", year_str);
+        complete &= add_vorbis_comment(vc, "DATE", year_str);
     }
 
     /* Track-level tags */
-    add_vorbis_comment(vc, "TITLE", metadata->track_title);
-    add_vorbis_comment(vc, "ARTIST", metadata->track_performer);
-    add_vorbis_comment(vc, "COMPOSER", metadata->track_composer);
-    add_vorbis_comment(vc, "ARRANGER", metadata->track_arranger);
-    add_vorbis_comment(vc, "LYRICIST", metadata->track_songwriter);
-    add_vorbis_comment(vc, "COMMENT", metadata->track_message);
+    complete &= add_vorbis_comment(vc, "TITLE", metadata->track_title);
+    complete &= add_vorbis_comment(vc, "ARTIST", metadata->track_performer);
+    complete &= add_vorbis_comment(vc, "COMPOSER", metadata->track_composer);
+    complete &= add_vorbis_comment(vc, "ARRANGER", metadata->track_arranger);
+    complete &= add_vorbis_comment(vc, "LYRICIST", metadata->track_songwriter);
+    complete &= add_vorbis_comment(vc, "COMMENT", metadata->track_message);
 
     /* ISRC */
     if (metadata->isrc[0] != '\0') {
-        add_vorbis_comment(vc, "ISRC", metadata->isrc);
+        complete &= add_vorbis_comment(vc, "ISRC", metadata->isrc);
     }
 
     /* Track number */
@@ -339,7 +349,7 @@ static FLAC__StreamMetadata *build_vorbis_comments(
         } else {
             snprintf(track_str, sizeof(track_str), "%u", tn);
         }
-        add_vorbis_comment(vc, "TRACKNUMBER", track_str);
+        complete &= add_vorbis_comment(vc, "TRACKNUMBER", track_str);
     }
 
     /* Disc number */
@@ -351,9 +361,13 @@ static FLAC__StreamMetadata *build_vorbis_comments(
         } else {
             snprintf(disc_str, sizeof(disc_str), "%u", metadata->disc_number);
         }
-        add_vorbis_comment(vc, "DISCNUMBER", disc_str);
+        complete &= add_vorbis_comment(vc, "DISCNUMBER", disc_str);
     }
 
+    if (!complete) {
+        FLAC__metadata_object_delete(vc);
+        return NULL;
+    }
     return vc;
 }
 
@@ -485,6 +499,7 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
     /* Create FLAC encoder */
     flac_ctx->encoder = FLAC__stream_encoder_new();
     if (!flac_ctx->encoder) {
+        sa_free(output_path);
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
@@ -509,9 +524,12 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
 
     /* Build and set Vorbis comment metadata */
     flac_ctx->vorbis_comment = build_vorbis_comments(metadata, track_number);
-    if (flac_ctx->vorbis_comment) {
-        FLAC__StreamMetadata *metadata_array[1] = { flac_ctx->vorbis_comment };
-        FLAC__stream_encoder_set_metadata(flac_ctx->encoder, metadata_array, 1);
+    FLAC__StreamMetadata *metadata_array[1] = { flac_ctx->vorbis_comment };
+    if (!flac_ctx->vorbis_comment ||
+        !FLAC__stream_encoder_set_metadata(flac_ctx->encoder, metadata_array, 1)) {
+        sa_free(output_path);
+        close_encoder(flac_ctx);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
     /* Initialize encoder with file output */

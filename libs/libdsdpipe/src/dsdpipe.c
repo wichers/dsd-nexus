@@ -1216,6 +1216,7 @@ static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
         }
     }
 
+    pipe->damaged_frames += damaged;
     if (damaged > 0) {
         sa_log(NULL, SA_LOG_WARNING,
                "Track %u: %zu damaged DST frames replaced with silence, the first is frame %llu\n",
@@ -1397,6 +1398,12 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
         result = DSDPIPE_ERROR_CANCELLED;
         dsdpipe_set_error(pipe, result, NULL);
     }
+    /* Not a damaged spot but audio that is no DST */
+    if (result == DSDPIPE_OK && pipe->damaged_frames > 0 &&
+        pipe->damaged_frames == pipe->progress.frames_done) {
+        result = DSDPIPE_ERROR_DST_DECODE;
+        dsdpipe_set_error(pipe, result, "No frame of track %u can be decoded", track_number);
+    }
     if (result == DSDPIPE_OK && pipe->dsd2pcm) {
         result = dsdpipe_flush_pcm(pipe);
     }
@@ -1426,6 +1433,7 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, uint8_t track_number)
     pipe->progress.track_percent = 0.0f;
     pipe->progress.frames_done = 0;
     pipe->progress.frames_total = 0;
+    pipe->damaged_frames = 0;
     pipe->source.ops->get_track_frames(pipe->source.ctx, track_number,
                                        &pipe->progress.frames_total);
 

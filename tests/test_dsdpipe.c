@@ -19,9 +19,11 @@
  */
 
 #include "dsdpipe_fixtures.h"
+#include "dsdpipe_internal.h"
 #include "dsf_expected.h"
 #include "iso_builder.h"
 
+#include <libdsdiff/dsdiff.h>
 #include <libdsdpipe/dsdpipe.h>
 #include <libdsdpcm/dsdpcm.h>
 
@@ -549,6 +551,178 @@ static void test_unusable_dst_frames_become_silence(void **state)
     free(dsd);
 }
 
+/** Undecodable audio is not reported as a silent track */
+static void test_track_without_decodable_frames_is_an_error(void **state)
+{
+    (void)state;
+    static const uint8_t damaged[] = {0xFF, 0xFF, 0xFF, 0xFF};
+    static const uint8_t *const frames[] = {damaged, damaged, damaged};
+    static const uint32_t sizes[] = {sizeof(damaged), sizeof(damaged), sizeof(damaged)};
+    const dff_spec_t spec = {
+        .sample_rate = DSD64_RATE, .channels = 2, .dst = true,
+        .frames = frames, .frame_sizes = sizes, .frame_count = 3
+    };
+    write_dff("in.dff", &spec);
+
+    for (int pass_through = 0; pass_through < 2; pass_through++) {
+        dsdpipe_t *pipe = create_pipe();
+        assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "out", pass_through, false, false),
+                         DSDPIPE_OK);
+        assert_int_equal(dsdpipe_run(pipe), pass_through ? DSDPIPE_OK : DSDPIPE_ERROR_DST_DECODE);
+        dsdpipe_destroy(pipe);
+    }
+}
+
+/* =============================================================================
+ * Metadata of the source
+ * ===========================================================================*/
+
+/** Edit master with two tracks of a frame, whose tags all have the same track number */
+static void write_edit_master(const char *title)
+{
+    const uint32_t frame_bytes = (uint32_t)dsd_frame_bytes(DSD64_RATE, 2);
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    uint8_t *dsd = make_noise(2 * (size_t)frame_bytes, 3);
+    dsdpipe_metadata_t metadata;
+    dsdiff_t *file = NULL;
+    uint32_t written;
+    uint8_t *tag;
+    size_t size;
+
+    dsdpipe_metadata_init(&metadata);
+    assert_int_equal(dsdpipe_id3_render(&metadata, 1, &tag, &size), DSDPIPE_OK);
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_create(file, "in.dff", DSDIFF_AUDIO_DSD, 2, 1, DSD64_RATE),
+                     DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_write_dsd_data(file, dsd, 2 * frame_bytes, &written), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_set_id3_tag(file, tag, (uint32_t)size), DSDIFF_SUCCESS);
+    for (uint32_t i = 0; i < 2; i++) {
+        const dsdiff_marker_t marker = {
+            .time.samples = i * frame_samples,
+            .mark_type = DSDIFF_MARK_TRACK_START,
+            .text_length = (uint32_t)strlen(title),
+            .marker_text = (char *)title
+        };
+        assert_int_equal(dsdiff_add_dsd_marker(file, &marker), DSDIFF_SUCCESS);
+        assert_int_equal(dsdiff_set_track_id3_tag(file, i, tag, (uint32_t)size), DSDIFF_SUCCESS);
+    }
+    assert_int_equal(dsdiff_finalize(file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_close(file), DSDIFF_SUCCESS);
+    free(tag);
+    free(dsd);
+}
+
+/** The second track would replace the file of the first */
+static void test_equal_track_numbers_in_tags(void **state)
+{
+    (void)state;
+    write_edit_master("Title");
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+    assert_true(file_exists("out/01.dsf"));
+    assert_true(file_exists("out/02.dsf"));
+}
+
+static bool contains(const uint8_t *data, size_t size, const char *text)
+{
+    const size_t length = strlen(text);
+
+    for (size_t i = 0; i + length <= size; i++) {
+        if (memcmp(data + i, text, length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_title_that_is_not_utf8(void **state)
+{
+    (void)state;
+    static const char *const titles[][2] = {
+        {"Caf\xE9", "TITLE=Caf\xC3\xA9"},                      /* Latin-1 */
+        {"Caf\xC3\xA9 \xE2\x99\xAB", "TITLE=Caf\xC3\xA9 \xE2\x99\xAB"}   /* UTF-8 */
+    };
+    if (!dsdpipe_has_flac_support()) {
+        skip();
+    }
+
+    for (size_t i = 0; i < 2; i++) {
+        size_t size;
+        write_edit_master(titles[i][0]);
+
+        dsdpipe_t *pipe = create_pipe();
+        assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_flac(pipe, "out", 24, 0), DSDPIPE_OK);
+        run_and_destroy(pipe);
+
+        uint8_t *flac = read_file("out/01.flac", &size);
+        assert_true(contains(flac, size, titles[i][1]));
+        free(flac);
+    }
+}
+
+/* =============================================================================
+ * WAV files with more than 4 GiB
+ * ===========================================================================*/
+
+/** The container is chosen before the audio is written, from the length of the track */
+static void test_wav_container_for_the_length(void **state)
+{
+    (void)state;
+    /* 88200 Hz, 6 channels and 4 bytes: 4 GiB are 2029 seconds */
+    static const struct {
+        double seconds;
+        const char *id;
+    } tracks[] = {{1800, "RIFF"}, {2040, "RF64"}, {20000, "RF64"}};
+    const dsdpipe_sink_config_t config = {
+        .type = DSDPIPE_SINK_WAV, .path = (char *)"out",
+        .track_filename_format = DSDPIPE_TRACK_NUM_ONLY,
+        .opts.wav = {.bit_depth = 32}
+    };
+    const dsdpipe_format_t format = {
+        .type = DSDPIPE_FORMAT_PCM_FLOAT32, .sample_rate = 88200, .channel_count = 6,
+        .bits_per_sample = 32, .frame_rate = FRAME_RATE
+    };
+    static float samples[6 * 4] = {0.5f};
+    dsdpipe_buffer_t buffer = {
+        .data = (uint8_t *)samples, .size = sizeof(samples), .capacity = sizeof(samples),
+        .format = format
+    };
+    dsdpipe_sink_t *sink = NULL;
+
+    assert_int_equal(dsdpipe_sink_wav_create(&sink, &config), DSDPIPE_OK);
+    assert_int_equal(sink->ops->open(sink->ctx, "out", &format, NULL), DSDPIPE_OK);
+    for (uint8_t i = 0; i < 3; i++) {
+        dsdpipe_metadata_t metadata;
+        char path[32];
+        size_t size;
+
+        dsdpipe_metadata_init(&metadata);
+        metadata.track_number = i + 1;
+        metadata.duration_seconds = tracks[i].seconds;
+        assert_int_equal(sink->ops->track_start(sink->ctx, i + 1, &metadata), DSDPIPE_OK);
+        assert_int_equal(sink->ops->write_frame(sink->ctx, &buffer), DSDPIPE_OK);
+        assert_int_equal(sink->ops->track_end(sink->ctx, i + 1), DSDPIPE_OK);
+
+        snprintf(path, sizeof(path), "out/%02d.wav", i + 1);
+        uint8_t *file = read_file(path, &size);
+        assert_memory_equal(file, tracks[i].id, 4);
+        assert_memory_equal(file + size - sizeof(samples), samples, sizeof(samples));
+        if (strcmp(tracks[i].id, "RF64") == 0) {
+            /* 64-bit sizes of the file and of the audio */
+            assert_memory_equal(file + 12, "ds64", 4);
+            assert_int_equal(file[20] | file[21] << 8, size - 8);
+            assert_int_equal(file[28] | file[29] << 8, sizeof(samples));
+        }
+        free(file);
+    }
+    dsdpipe_sink_destroy(sink);
+}
+
 /* =============================================================================
  * SACD images
  * ===========================================================================*/
@@ -846,6 +1020,10 @@ int main(void)
         pipe_test(test_dst_track_longer_than_a_batch),
         pipe_test(test_dst_and_pcm_outputs),
         pipe_test(test_unusable_dst_frames_become_silence),
+        pipe_test(test_track_without_decodable_frames_is_an_error),
+        pipe_test(test_equal_track_numbers_in_tags),
+        pipe_test(test_title_that_is_not_utf8),
+        pipe_test(test_wav_container_for_the_length),
         pipe_test(test_sacd_areas),
         pipe_test(test_unreadable_sacd_frames_become_silence),
         pipe_test(test_sacd_track_that_is_gone_is_an_error),

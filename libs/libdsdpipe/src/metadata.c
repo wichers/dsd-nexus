@@ -52,6 +52,40 @@ char *dsdpipe_strdup(const char *src)
     return dup;
 }
 
+static bool is_utf8(const char *text)
+{
+    const uint8_t *p = (const uint8_t *)text;
+    const uint8_t *end = p + strlen(text);
+    int32_t code;
+
+    while (p < end) {
+        if (sa_utf8_decode(&code, &p, end, 0) < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static char *latin1_to_utf8(const char *text)
+{
+    char *utf8 = (char *)sa_malloc(2 * strlen(text) + 1);
+    char *out = utf8;
+
+    if (!utf8) {
+        return NULL;
+    }
+    for (const uint8_t *p = (const uint8_t *)text; *p; p++) {
+        if (*p < 0x80) {
+            *out++ = (char)*p;
+        } else {
+            *out++ = (char)(0xC0 | *p >> 6);
+            *out++ = (char)(0x80 | (*p & 0x3F));
+        }
+    }
+    *out = '\0';
+    return utf8;
+}
+
 int dsdpipe_metadata_set_string(char **field, const char *value)
 {
     if (!field) {
@@ -66,7 +100,7 @@ int dsdpipe_metadata_set_string(char **field, const char *value)
 
     /* Set new value */
     if (value) {
-        *field = dsdpipe_strdup(value);
+        *field = is_utf8(value) ? dsdpipe_strdup(value) : latin1_to_utf8(value);
         if (!*field) {
             return DSDPIPE_ERROR_OUT_OF_MEMORY;
         }

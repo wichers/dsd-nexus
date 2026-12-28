@@ -201,6 +201,21 @@ static size_t get_output_bytes_per_sample(int bit_depth)
 }
 
 /*============================================================================
+ * Helper: Check whether the audio exceeds the 32-bit sizes of a RIFF file
+ *============================================================================*/
+
+/** Leaves room for the tags, which count too */
+#define WAV_SINK_MAX_RIFF_AUDIO 0xF0000000u
+
+static bool needs_rf64(const dsdpipe_sink_wav_ctx_t *ctx, const dsdpipe_metadata_t *metadata)
+{
+    const double bytes_per_second = (double)ctx->format.sample_rate * ctx->format.channel_count *
+                                    (double)get_output_bytes_per_sample(ctx->bit_depth);
+
+    return metadata && metadata->duration_seconds * bytes_per_second > WAV_SINK_MAX_RIFF_AUDIO;
+}
+
+/*============================================================================
  * Helper: Generate unique track filename
  *============================================================================*/
 
@@ -374,6 +389,28 @@ static drwav_uint32 build_metadata(dsdpipe_sink_wav_ctx_t *ctx,
 }
 
 /*============================================================================
+ * Helper: Write the size of an RF64 file, which dr_wav limits to 32 bits
+ *============================================================================*/
+
+/** Behind the headers of the RF64 and ds64 chunks */
+#define WAV_SINK_RF64_SIZE_OFFSET 20
+
+static bool write_rf64_size(FILE *file)
+{
+    uint8_t bytes[8];
+    int64_t size;
+
+    if (sa_fseek64(file, 0, SEEK_END) != 0 || (size = sa_ftell64(file)) < 8) {
+        return false;
+    }
+    for (int i = 0; i < 8; i++) {
+        bytes[i] = (uint8_t)((uint64_t)(size - 8) >> (8 * i));
+    }
+    return sa_fseek64(file, WAV_SINK_RF64_SIZE_OFFSET, SEEK_SET) == 0 &&
+           fwrite(bytes, 1, sizeof(bytes), file) == sizeof(bytes);
+}
+
+/*============================================================================
  * Helper: Close current track safely
  *============================================================================*/
 
@@ -383,13 +420,16 @@ static int close_current_track(dsdpipe_sink_wav_ctx_t *ctx)
         return DSDPIPE_OK;
     }
 
-    drwav_result uninit_result = drwav_uninit(&ctx->wav);
+    bool complete = drwav_uninit(&ctx->wav) == DRWAV_SUCCESS;
+    if (ctx->wav.container == drwav_container_rf64) {
+        complete &= write_rf64_size(ctx->wav_file);
+    }
     int result = dsdpipe_close_written_file(ctx->wav_file);
 
     ctx->wav_file = NULL;
     ctx->track_file_open = false;
 
-    return (uninit_result == DRWAV_SUCCESS) ? result : DSDPIPE_ERROR_FILE_WRITE;
+    return complete ? result : DSDPIPE_ERROR_FILE_WRITE;
 }
 
 /*============================================================================
@@ -517,7 +557,8 @@ static int wav_sink_track_start(void *ctx, uint8_t track_number,
 
     /* Configure WAV format */
     drwav_data_format wav_format;
-    wav_format.container = drwav_container_riff;
+    wav_format.container = needs_rf64(wav_ctx, metadata) ? drwav_container_rf64
+                                                         : drwav_container_riff;
     wav_format.channels = wav_ctx->format.channel_count;
     wav_format.sampleRate = wav_ctx->format.sample_rate;
 
