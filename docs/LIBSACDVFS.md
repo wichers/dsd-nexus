@@ -54,6 +54,7 @@ The overlay puts the paths of an image below a folder in its place:
 | `Disc.iso` next to a folder `Disc` | `Disc (1)/…`; the folder keeps its name |
 | `Disc.iso.xml` | Hidden, see [Sidecar files](#sidecar-files) |
 | `.iso` file that is not an SACD | Hidden |
+| `.iso` file that cannot be read | `Disc`; everything in it gives `SACD_OVERLAY_ERROR_IO` until it can be read |
 | Everything else | Unchanged, read-only |
 
 `.iso` is recognized in upper and lower case.

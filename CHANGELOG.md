@@ -15,6 +15,23 @@
 - libsacdvfs: while there are unsaved tags, a context keeps the contents of an image that
   `sacd_vfs_refresh()` cannot read.
 - libdsdpipe: a run fails with `DSDPIPE_ERROR_DST_DECODE` if no frame of a track can be decoded.
+- libdst: the functions return the `DST_ERROR_*` codes of the new `libdst/dst_error.h` instead of the codes
+  of FFmpeg. 0 is still success and errors are still negative.
+- libsacd: after an error, `sacd_get_sound_data()` and `sacd_get_supplementary_data()` set the number of
+  frames to 0, and `sacd_read_raw_sectors()` the number of sectors.
+- libdsdiff: after `DSDIFF_ERROR_WRITE_FAILED`, a file being created cannot be completed any more. Trying
+  again reported success for a file with a gap in its audio.
+- libdsdiff: the functions for DSD data return an error for a DST file.
+- libdsf: `dsf_read_metadata()` tells why a tag could not be loaded, instead of `DSF_ERROR_NO_METADATA`.
+- libdsdpcm: unknown conversion types and damaged filter files are refused.
+- libsacdvfs: the overlay lists an image that cannot be read, and returns `SACD_OVERLAY_ERROR_IO` for the
+  paths in it. They did not exist before.
+- libsacdvfs: `sacd_vfs_set_id3_overlay()` returns `SACD_VFS_ERROR_ACCESS` for a tag that is too large.
+- libps3drive: `ps3drive_select_sacd_layer()` returns `PS3DRIVE_ERR_NOT_HYBRID` for a disc without a
+  separate SACD layer, as documented, and an error if the layers cannot be read.
+- libps3drive: `ps3drive_eject()` drops the key of the disc, so the next disc needs a new key exchange.
+- libps3drive: `ps3drive_update_firmware()` refuses more than 16 MiB, returns `PS3DRIVE_ERR_TIMEOUT` after
+  the time limit, and fails if the drive does not answer after the update.
 
 ### Fixed
 
@@ -33,6 +50,14 @@
 - **sacd-vfs:** a tag file that was cut off was overwritten with the tags before the cut. It is now set
   aside like other damaged tag files.
 - **sacd-vfs:** tags that two programs saved for the same disc replaced each other.
+- **sacd-vfs:** a disc image that could not be read for a moment disappeared from its folder.
+- **SACD:** readable audio behind a large damaged part of a disc was lost.
+- **Network player:** a signal to the program could end the connection.
+- **DSF:** long titles and comments were left out of the tag.
+- **DST:** if memory ran out for a moment, the rest of the audio became silence.
+- **FLAC:** an error at the very end of writing a file, such as a full disk, was not reported.
+- Titles and names that were lost because memory ran out were not reported.
+- **PS3 drive:** when the drive returned less than was asked for, the missing part was filled with old data.
 
 ## 0.3.2
 
