@@ -4,6 +4,8 @@
 
 ### Changed for programs that use the libraries
 
+- libps3drive: the messages of `ps3drive_set_verbose()` go to the log of libsautil, so
+  `sa_log_set_callback()` receives them. By default they still go to stderr.
 - libsacd: `sacd_init()` returns `SACD_IO_ERROR` if the contents of an area cannot be read. The disc was
   opened as if it did not have that area.
 - libsacd: `sacd_read_raw_sectors()` fails for an area with damaged contents on a PS3 drive, instead of

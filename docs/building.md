@@ -81,6 +81,11 @@ cmake --build build --config Release
 | `BUILD_TESTS` | `ON` | Build test suite |
 | `ENABLE_COVERAGE` | `OFF` | Enable code coverage (GCC only) |
 | `ENABLE_ASAN` | `OFF` | Enable Address Sanitizer |
+| `ENABLE_UBSAN` | `OFF` | Enable Undefined Behavior Sanitizer (GCC and Clang) |
+| `ENABLE_TSAN` | `OFF` | Enable Thread Sanitizer (GCC and Clang, not together with `ENABLE_ASAN`) |
+
+Use the sanitizers with `-DCMAKE_BUILD_TYPE=RelWithDebInfo`. A release build turns on link-time
+optimization, and the two together can use up the memory of the computer.
 
 ### Installing Without a Package
 

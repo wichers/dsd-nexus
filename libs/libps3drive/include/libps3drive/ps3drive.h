@@ -387,6 +387,9 @@ PS3DRIVE_API const char *ps3drive_get_error(ps3drive_t *handle);
 /**
  * @brief Set verbosity level for debug output.
  *
+ * The output goes to the log of libsautil at SA_LOG_INFO, by default stderr. Use
+ * sa_log_set_callback() to receive it. Level 3 includes the keys of the session with the drive.
+ *
  * @param[in] handle  Drive handle
  * @param[in] level   Verbosity (0=silent, 1=errors, 2=verbose, 3=debug)
  */

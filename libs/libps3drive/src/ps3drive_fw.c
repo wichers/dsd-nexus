@@ -184,16 +184,11 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
         offset += (unsigned int)chunk_size;
 
         /* Progress indication */
-        if (handle->verbose >= 1) {
-            fprintf(stderr, "\rProgress: %3u%%",
-                    (unsigned int)(100 * offset / firmware_len));
-            fflush(stderr);
-        }
+        ps3drive_debug(handle, 1, "\rProgress: %3u%%",
+                       (unsigned int)(100 * offset / firmware_len));
     }
 
-    if (handle->verbose >= 1) {
-        fprintf(stderr, "\rProgress: 100%%\n");
-    }
+    ps3drive_debug(handle, 1, "\rProgress: 100%%\n");
 
     /* ========================================================================
      * Step 5: Poll with TEST UNIT READY until complete or timeout
