@@ -105,7 +105,7 @@ ps3drive_error_t ps3drive_update_firmware(ps3drive_t *handle,
      * ======================================================================== */
     ps3drive_debug(handle, 2, "=== INQUIRY (0x12) ===\n");
 
-    ret = ps3drive_inquiry_internal(handle);
+    ret = ps3drive_identify_internal(handle);
     if (ret != PS3DRIVE_OK) {
         return ret;
     }

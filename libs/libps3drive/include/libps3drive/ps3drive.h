@@ -69,7 +69,8 @@ PS3DRIVE_API const char *ps3drive_version(void);
  *
  * @param[in]  device_path  Device path (e.g., "/dev/sr0" on Linux, "D:" on Windows)
  * @param[out] handle       Receives drive handle on success
- * @return PS3DRIVE_OK on success, error code on failure
+ * @return PS3DRIVE_OK on success, PS3DRIVE_ERR_NOT_PS3_DRIVE if the device is
+ *         another kind of drive, another error code on failure
  *
  * @note On Windows, paths like "D:", "D:\\", "\\\\.\\D:", or "\\\\.\\CdRom0" are accepted.
  * @note On Linux/Unix, paths like "/dev/sr0" or "/dev/sg0" are accepted.
@@ -343,7 +344,9 @@ PS3DRIVE_API void ps3drive_pairing_free(ps3drive_pairing_ctx_t *ctx);
 /**
  * @brief Update drive firmware.
  *
- * Writes new firmware to the drive using WRITE BUFFER command.
+ * Writes new firmware to the drive using WRITE BUFFER command. Nothing is sent
+ * to a drive that does not identify itself as a PS3 drive
+ * (PS3DRIVE_ERR_NOT_PS3_DRIVE).
  *
  * @param[in] handle       Drive handle
  * @param[in] firmware     Firmware data

@@ -94,6 +94,27 @@ ps3drive_error_t ps3drive_inquiry_internal(ps3drive_t *handle)
     return PS3DRIVE_OK;
 }
 
+ps3drive_error_t ps3drive_identify_internal(ps3drive_t *handle)
+{
+    ps3drive_error_t ret;
+
+    ret = ps3drive_inquiry_internal(handle);
+    if (ret != PS3DRIVE_OK) {
+        return ret;
+    }
+
+    handle->drive_type = ps3drive_lookup_type(handle->info.product_id);
+    handle->info.drive_type = handle->drive_type;
+    if (handle->drive_type == 0) {
+        ps3drive_set_error(handle, PS3DRIVE_ERR_NOT_PS3_DRIVE,
+                           "'%s' is not a recognized PS3 drive",
+                           handle->info.product_id);
+        return PS3DRIVE_ERR_NOT_PS3_DRIVE;
+    }
+
+    return PS3DRIVE_OK;
+}
+
 /* ============================================================================
  * Feature Detection
  * ============================================================================ */
