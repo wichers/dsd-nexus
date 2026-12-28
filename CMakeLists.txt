@@ -80,17 +80,26 @@ if(APPLE)
     set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
 endif()
 
-# Fetch ID3dev (third-party: keep as static)
+# Fetch id3v2lib (third-party: keep as static). The fork adds ID3v2_write_tag_to_buffer().
 FetchContent_Declare(
-    id3dev
-    GIT_REPOSITORY https://github.com/definitelyewan/id3dev
-    GIT_TAG 75309394e7c4e5f665aa2675abfa881216f3a3f8
+    id3v2lib
+    GIT_REPOSITORY https://github.com/wichers/id3v2lib
+    GIT_TAG e49e1ed9add293bc6b20364a630c332370b12c58
     EXCLUDE_FROM_ALL
 )
 set(_saved_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 set(BUILD_SHARED_LIBS OFF)
-FetchContent_MakeAvailable(id3dev)
+FetchContent_MakeAvailable(id3v2lib)
 set(BUILD_SHARED_LIBS ${_saved_BUILD_SHARED_LIBS})
+# Its internal names have no prefix, so keep them out of the symbols of libdsd
+set_target_properties(id3v2lib PROPERTIES C_VISIBILITY_PRESET hidden)
+get_target_property(_id3v2lib_include id3v2lib INTERFACE_INCLUDE_DIRECTORIES)
+target_include_directories(id3v2lib SYSTEM INTERFACE ${_id3v2lib_include})
+if(MSVC)
+    target_compile_options(id3v2lib PRIVATE /W0)
+else()
+    target_compile_options(id3v2lib PRIVATE -w)
+endif()
 
 # tinycsocket (cross-platform sockets) - header-only library (vendored)
 add_library(tinycsocket INTERFACE)
@@ -269,6 +278,7 @@ endif()
 # =============================================================================
 # Order matters: dependencies must be added before dependents
 add_subdirectory(libs/libsautil)
+add_subdirectory(libs/libdsdid3)
 if(BUILD_PS3DRIVE)
     add_subdirectory(libs/libsg3)
     add_subdirectory(libs/libps3drive)
@@ -315,7 +325,7 @@ endif()
 target_link_libraries(libdsd PUBLIC ${_libdsd_public_libs})
 
 # External dependencies (PRIVATE to individual OBJECT libs, must be linked here)
-target_link_libraries(libdsd PRIVATE dsdpcm_core nanopb id3dev tinycsocket)
+target_link_libraries(libdsd PRIVATE dsdpcm_core nanopb dsdid3 tinycsocket)
 if(TARGET mbedcrypto)
     target_link_libraries(libdsd PRIVATE mbedcrypto)
 endif()
@@ -469,7 +479,7 @@ if(BUILD_PS3DRIVE)
 endif()
 target_link_libraries(libdsd_static PUBLIC ${_libdsd_static_public_libs})
 
-target_link_libraries(libdsd_static PRIVATE dsdpcm_core nanopb id3dev tinycsocket)
+target_link_libraries(libdsd_static PRIVATE dsdpcm_core nanopb dsdid3 tinycsocket)
 if(TARGET mbedcrypto)
     target_link_libraries(libdsd_static PRIVATE mbedcrypto)
 endif()

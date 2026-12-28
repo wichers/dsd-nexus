@@ -22,6 +22,8 @@
 #include "dsdpipe_fixtures.h"
 #include "id3_parser.h"
 
+#include <libsautil/mem.h>
+
 #include <libdsdpipe/dsdpipe.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
@@ -620,6 +622,130 @@ static void test_any_damage_is_survived(void **state)
     }
 }
 
+/** UTF-16 text may end anywhere, also in the middle of a character */
+static void test_utf16_without_terminator(void **state)
+{
+    (void)state;
+    static const char text[] = "\1eng\xFF\xFE\0\0\xFF\xFE" "a\0b\0c";
+
+    for (uint8_t version = 3; version <= 4; version++) {
+        for (size_t size = 5; size < sizeof(text); size++) {
+            tag_t tag;
+            dsdpipe_metadata_t metadata;
+            tag_begin(&tag, version);
+            tag_add(&tag, "TIT2", TEXT("\3Title"));
+            tag_add(&tag, "COMM", text, size);
+            tag_end(&tag);
+            parse(tag.data, tag.size, &metadata);
+            assert_string_equal(metadata.track_title, "Title");
+            dsdpipe_metadata_free(&metadata);
+        }
+    }
+
+    tag_t tag;
+    dsdpipe_metadata_t metadata;
+    tag_begin(&tag, 3);
+    tag_add(&tag, "TIT2", TEXT("\1\xFF\xFE" "a\0b\0"));
+    tag_add(&tag, "COMM", TEXT("\1eng\xFF\xFE\0\0\xFF\xFE" "c\0d\0"));
+    tag_end(&tag);
+    parse(tag.data, tag.size, &metadata);
+    assert_string_equal(metadata.track_title, "ab");
+    assert_string_equal(metadata.track_message, "cd");
+    dsdpipe_metadata_free(&metadata);
+}
+
+static void test_text_encodings(void **state)
+{
+    (void)state;
+    static const struct {
+        const char *body;
+        size_t size;
+        const char *expected;
+    } cases[] = {
+        {TEXT("\0Caf\xE9"), "Caf\xC3\xA9"},
+        {TEXT("\3Caf\xC3\xA9"), "Caf\xC3\xA9"},
+        /* UTF-8 in a frame that claims ISO-8859-1, and the other way around */
+        {TEXT("\0Caf\xC3\xA9"), "Caf\xC3\xA9"},
+        {TEXT("\3Caf\xE9"), "Caf\xC3\xA9"},
+        {TEXT("\3\xEF\xBB\xBF" "A"), "A"},
+        {TEXT("\1\xFF\xFE\xE9\0\0\0"), "\xC3\xA9"},
+        {TEXT("\1\xFE\xFF\0\xE9\0\0"), "\xC3\xA9"},
+        {TEXT("\2\x4E\x2D\0\0"), "\xE4\xB8\xAD"},
+        /* A character outside the 16-bit range, and one half of it */
+        {TEXT("\1\xFF\xFE\x34\xD8\x1E\xDD\0\0"), "\xF0\x9D\x84\x9E"},
+        {TEXT("\1\xFF\xFE\x34\xD8" "A\0\0\0"), "\xEF\xBF\xBD" "A"},
+        /* Only the first of several values */
+        {TEXT("\3one\0two\0"), "one"},
+        {TEXT("\1\xFF\xFE" "1\0\0\0\xFF\xFE" "2\0\0\0"), "1"},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        tag_t tag;
+        dsdpipe_metadata_t metadata;
+        tag_begin(&tag, 4);
+        tag_add(&tag, "TIT2", cases[i].body, cases[i].size);
+        tag_end(&tag);
+        parse(tag.data, tag.size, &metadata);
+        assert_string_equal(metadata.track_title, cases[i].expected);
+        dsdpipe_metadata_free(&metadata);
+    }
+}
+
+static void test_v22_tag(void **state)
+{
+    (void)state;
+    static const char frames[] = "TT2\0\0\6\0Title" "TRK\0\0\4\0" "2/9" "TYE\0\0\5\0" "1999"
+                                 "TPB\0\0\6\0Label" "COM\0\0\11\0eng\0text"
+                                 "TXX\0\0\15\0Arranger\0Bob" "TZZ\0\0\2\0x";
+    tag_t tag;
+    dsdpipe_metadata_t metadata;
+    tag_begin(&tag, 2);
+    memcpy(tag.data + tag.size, frames, sizeof(frames) - 1);
+    tag.size += sizeof(frames) - 1;
+    tag_end(&tag);
+
+    parse(tag.data, tag.size, &metadata);
+    assert_string_equal(metadata.track_title, "Title");
+    assert_int_equal(metadata.track_number, 2);
+    assert_int_equal(metadata.track_total, 9);
+    assert_int_equal(metadata.year, 1999);
+    assert_string_equal(metadata.album_publisher, "Label");
+    assert_string_equal(metadata.track_message, "text");
+    assert_string_equal(metadata.track_arranger, "Bob");
+    assert_string_equal(dsdpipe_metadata_get_tag(&metadata, "TXXX:Arranger"), "Bob");
+    dsdpipe_metadata_free(&metadata);
+}
+
+/** What the renderer writes is what the parser reads */
+static void test_rendered_tag_is_read_back(void **state)
+{
+    (void)state;
+    dsdpipe_metadata_t written, metadata;
+    uint8_t *data;
+    size_t size;
+
+    dsdpipe_metadata_init(&written);
+    written.track_title = sa_strdup("Caf\xC3\xA9 \xE4\xB8\xAD");
+    written.album_title = sa_strdup("");
+    written.track_arranger = sa_strdup("Arr");
+    written.track_message = sa_strdup("Message");
+    written.track_total = 12;
+    assert_int_equal(dsdpipe_id3_render(&written, 3, &data, &size), DSDPIPE_OK);
+    dsdpipe_metadata_free(&written);
+
+    assert_true(size > 10);
+    assert_memory_equal(data, "ID3\4\0\0", 6);
+    parse(data, size, &metadata);
+    free(data);
+    assert_string_equal(metadata.track_title, "Caf\xC3\xA9 \xE4\xB8\xAD");
+    assert_null(metadata.album_title);
+    assert_int_equal(metadata.track_number, 3);
+    assert_int_equal(metadata.track_total, 12);
+    assert_string_equal(metadata.track_arranger, "Arr");
+    assert_string_equal(dsdpipe_metadata_get_tag(&metadata, "TXXX:Comment"), "Message");
+    dsdpipe_metadata_free(&metadata);
+}
+
 /** A title longer than any text buffer passes through every sink */
 static void test_long_title(void **state)
 {
@@ -751,6 +877,10 @@ int main(void)
         cmocka_unit_test(test_damaged_tag_keeps_the_readable_frames),
         cmocka_unit_test(test_tag_size_beyond_the_data),
         cmocka_unit_test(test_any_damage_is_survived),
+        cmocka_unit_test(test_utf16_without_terminator),
+        cmocka_unit_test(test_text_encodings),
+        cmocka_unit_test(test_v22_tag),
+        cmocka_unit_test(test_rendered_tag_is_read_back),
         pipe_test(test_long_title),
         pipe_test(test_cut_off_tag_is_logged),
     };

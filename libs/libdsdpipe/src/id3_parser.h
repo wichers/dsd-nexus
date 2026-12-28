@@ -3,8 +3,7 @@
  * Copyright (c) 2026 Alexander Wichers
  *
  * @brief ID3v2 tag parser for extracting metadata from DSF/DSDIFF files
- * Uses id3dev library to parse ID3v2.2/2.3/2.4 tags and extract frames
- * into metadata_tags_t for storage.
+ * Reads the text frames of ID3v2.2/2.3/2.4 tags into metadata_tags_t.
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -63,7 +62,8 @@ extern "C" {
  *   TCOP -> album_copyright
  *   TEXT -> track_songwriter
  *
- * Text and comment frames are also stored in the tags container. Damaged parts
+ * Text and comment frames are also stored in the tags container, those of an
+ * ID3v2.2 tag under their ID3v2.3 names. Damaged parts
  * of a tag are skipped; a tag without readable text changes nothing.
  *
  * @param data Pointer to ID3v2 data

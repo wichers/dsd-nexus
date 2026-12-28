@@ -340,7 +340,7 @@ static int dsf_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadata
         return DSDPIPE_OK;  /* The audio can be used without a tag */
     }
 
-    /* Parse ID3v2 tag using id3dev library */
+    /* Parse the ID3v2 tag */
     int parse_result = id3_parse_to_metadata(id3_data, (size_t)id3_size, metadata);
 
     /* Free the ID3 data buffer */

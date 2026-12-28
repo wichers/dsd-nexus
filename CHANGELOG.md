@@ -32,6 +32,8 @@
 - libps3drive: `ps3drive_eject()` drops the key of the disc, so the next disc needs a new key exchange.
 - libps3drive: `ps3drive_update_firmware()` refuses more than 16 MiB, returns `PS3DRIVE_ERR_TIMEOUT` after
   the time limit, and fails if the drive does not answer after the update.
+- libdsdpipe: the texts of an ID3v2.2 tag have their ID3v2.3 names in the tag list, for example `TIT2`
+  instead of `TT2`.
 
 ### Fixed
 
@@ -58,6 +60,9 @@
 - **FLAC:** an error at the very end of writing a file, such as a full disk, was not reported.
 - Titles and names that were lost because memory ran out were not reported.
 - **PS3 drive:** when the drive returned less than was asked for, the missing part was filled with old data.
+- A damaged ID3 tag in a DSF or DSDIFF file could crash the program.
+- ID3 tags: UTF-16 text without a byte order mark is read, and empty UTF-16 text no longer shows as "ÿþ".
+- ID3v2.2 tags: the publisher, copyright, ISRC, lyricist and arranger are read too.
 
 ## 0.3.2
 
