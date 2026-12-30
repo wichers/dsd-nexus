@@ -256,6 +256,15 @@ static bool dsdpipe_format_supported(const dsdpipe_format_t *format)
            format->sample_rate % (8 * format->frame_rate) == 0;
 }
 
+static void dsdpipe_apply_keep_pauses(dsdpipe_t *pipe)
+{
+    dsdpipe_source_t *source = &pipe->source;
+
+    if (source->is_open && source->ops->set_keep_pauses) {
+        source->ops->set_keep_pauses(source->ctx, pipe->keep_pauses);
+    }
+}
+
 /**
  * @brief Open the source that has just been created in pipe->source
  */
@@ -291,6 +300,7 @@ static int dsdpipe_open_source(dsdpipe_t *pipe, int create_result,
         return DSDPIPE_ERROR_UNSUPPORTED;
     }
 
+    dsdpipe_apply_keep_pauses(pipe);
     pipe->state = DSDPIPE_STATE_CONFIGURED;
     return DSDPIPE_OK;
 }
@@ -375,6 +385,22 @@ int dsdpipe_get_source_format(dsdpipe_t *pipe, dsdpipe_format_t *format)
     }
 
     *format = pipe->source.format;
+    return DSDPIPE_OK;
+}
+
+int dsdpipe_set_keep_pauses(dsdpipe_t *pipe, bool keep_pauses)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    if (pipe->state == DSDPIPE_STATE_RUNNING) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_ALREADY_RUNNING, NULL);
+        return DSDPIPE_ERROR_ALREADY_RUNNING;
+    }
+
+    pipe->keep_pauses = keep_pauses;
+    dsdpipe_apply_keep_pauses(pipe);
     return DSDPIPE_OK;
 }
 

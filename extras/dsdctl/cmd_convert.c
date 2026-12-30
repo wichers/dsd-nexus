@@ -58,6 +58,7 @@ typedef struct {
     int flac_compression;
     int write_dst;
     int write_id3;
+    int keep_pauses;
     int artist_flag;
     dsdpipe_track_format_t track_format;
     int list_only;
@@ -81,6 +82,7 @@ enum {
     OPT_DECODE_DST,
     OPT_ID3,
     OPT_NO_ID3,
+    OPT_PAUSES,
     OPT_XML,
     OPT_CUE,
     OPT_CUESHEET,
@@ -117,6 +119,7 @@ static struct option long_options[] = {
     /* Track/area selection */
     {"tracks",      required_argument, NULL, 't'},
     {"area",        required_argument, NULL, 'a'},
+    {"pauses",      no_argument,       NULL, OPT_PAUSES},
     /* Metadata options */
     {"id3",         no_argument,       NULL, OPT_ID3},
     {"no-id3",      no_argument,       NULL, OPT_NO_ID3},
@@ -171,7 +174,8 @@ static void print_convert_help(void)
     printf("Track/Area Selection:\n");
     printf("  -t, --tracks <spec>     Track selection (default: all)\n");
     printf("                          Examples: \"all\", \"1\", \"1-5\", \"1,3,5\"\n");
-    printf("  -a, --area <type>       Audio area: stereo, multichannel (default: stereo)\n\n");
+    printf("  -a, --area <type>       Audio area: stereo, multichannel (default: stereo)\n");
+    printf("  --pauses                Keep the pause between two tracks, at the end of the first\n\n");
 
     printf("Metadata Options:\n");
     printf("  -i, --id3               Write ID3v2 metadata tags (default)\n");
@@ -374,6 +378,8 @@ static int do_convert(const convert_opts_t *opts)
         printf("Note:    Area option ignored for %s input\n",
                cli_input_type_name(in_type));
     }
+
+    dsdpipe_set_keep_pauses(pipe, opts->keep_pauses);
 
     /* Print album information */
     print_album_info(pipe);
@@ -857,6 +863,10 @@ int cmd_convert(int argc, char *argv[])
             break;
         case 'a':
             opts.area = optarg;
+            break;
+
+        case OPT_PAUSES:
+            opts.keep_pauses = 1;
             break;
 
         /* Metadata */

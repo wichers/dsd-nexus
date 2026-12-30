@@ -197,6 +197,7 @@ void dsdpipe_metadata_free(dsdpipe_metadata_t *metadata)
     metadata->start_frame = 0;
     metadata->duration_frames = 0;
     metadata->duration_seconds = 0.0;
+    metadata->pause_seconds = 0.0;
     memset(metadata->isrc, 0, sizeof(metadata->isrc));
 }
 
@@ -221,6 +222,7 @@ int dsdpipe_metadata_copy(dsdpipe_metadata_t *dest,
     dest->start_frame = src->start_frame;
     dest->duration_frames = src->duration_frames;
     dest->duration_seconds = src->duration_seconds;
+    dest->pause_seconds = src->pause_seconds;
 
     /* Copy ISRC */
     sa_strlcpy(dest->isrc, src->isrc, sizeof(dest->isrc));

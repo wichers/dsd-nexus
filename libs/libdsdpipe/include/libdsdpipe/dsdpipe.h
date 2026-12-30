@@ -211,6 +211,9 @@ typedef struct dsdpipe_metadata_s {
 
     /* Flexible tag storage for arbitrary metadata (ID3 frames, custom fields) */
     metadata_tags_t *tags;          /**< Key-value tag storage (may be NULL) */
+
+    double pause_seconds;           /**< Part of the duration that is a pause kept at the end, see
+                                         dsdpipe_set_keep_pauses() */
 } dsdpipe_metadata_t;
 
 /*============================================================================
@@ -368,6 +371,20 @@ dsdpipe_source_type_t DSDPIPE_API dsdpipe_get_source_type(dsdpipe_t *pipe);
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_get_source_format(dsdpipe_t *pipe, dsdpipe_format_t *format);
+
+/**
+ * @brief Keep the pauses between tracks, which can contain sound
+ *
+ * A pause becomes the end of the track before it, also if the track after it is
+ * not selected. The durations in the track metadata include it. What comes
+ * before the first track is never kept. Off by default; the setting stays when
+ * the source is replaced. A DSF source has no pauses.
+ *
+ * @param pipe Pipeline handle
+ * @param keep_pauses Keep the pauses
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_keep_pauses(dsdpipe_t *pipe, bool keep_pauses);
 
 /*============================================================================
  * Track Selection Functions
@@ -533,7 +550,8 @@ int DSDPIPE_API dsdpipe_add_sink_xml(dsdpipe_t *pipe, const char *output_path);
  * @brief Add a CUE sheet sink
  *
  * Generates a CUE sheet file containing track listings with timing.
- * Designed as a companion file for DSDIFF edit masters.
+ * Designed as a companion file for DSDIFF edit masters: the times are positions
+ * in a file with the selected tracks one after the other.
  *
  * @param pipe Pipeline handle
  * @param output_path Output CUE file path

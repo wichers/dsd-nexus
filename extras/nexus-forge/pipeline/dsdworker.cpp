@@ -132,6 +132,8 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     if (rc != DSDPIPE_OK)
         return rc;
 
+    dsdpipe_set_keep_pauses(m_pipe, param.keepPauses);
+
     /* === Select tracks === */
     QByteArray trackSpec = param.trackSpec.toUtf8();
     if (param.trackSpec.toLower() == QStringLiteral("all")) {

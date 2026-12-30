@@ -152,6 +152,21 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 
 - All text in `dsdpipe_metadata_t` is UTF-8. Text of a DSDIFF file or tag that is not valid UTF-8 is taken as Latin-1
 - Tracks of a DSDIFF file are numbered by their position. Track numbers in its ID3 tags are not used
+- `start_frame` is the position in the source, `duration_*` the length as converted
+
+## Pauses
+
+A pause is what lies between the end of a track and the start of the next one, on a disc or between the markers of a DSDIFF file. It is left out unless `dsdpipe_set_keep_pauses()` is on.
+
+| | Pauses kept |
+|---|---|
+| Track | Ends with the pause after it, also if the next track is not selected |
+| `duration_*`, progress | Include the pause; `pause_seconds` is its length |
+| Edit Master | `TRACK_STOP` comes before the pause, so converting the file again can keep or drop it |
+| CUE sheet | `INDEX 00` at the pause, `INDEX 01` at the track |
+| Before the first track, after the last | Never kept |
+
+The times in a CUE sheet are positions in a file with the selected tracks one after the other, as in an Edit Master. They are rounded to 1/75 s.
 
 ## Thread Safety
 
@@ -182,6 +197,7 @@ int dsdpipe_reset(dsdpipe_t *pipe);
 int dsdpipe_set_source_sacd(pipe, path, channel_type);
 int dsdpipe_set_source_dsdiff(pipe, path);
 int dsdpipe_set_source_dsf(pipe, path);
+int dsdpipe_set_keep_pauses(pipe, keep_pauses);
 
 // Track Selection
 int dsdpipe_select_tracks_str(pipe, "1-3,5,7-9");

@@ -11,6 +11,7 @@
 #include "fixtures.h"
 #include "ui/convertlist.h"
 #include "ui/detailspanel.h"
+#include "ui/outputoptionswidget.h"
 
 #include <QDir>
 #include <QLabel>
@@ -37,6 +38,7 @@ private slots:
     void stops();
     void removesTasks();
     void showsEveryState();
+    void keepsPauses();
 
 private:
     QScopedPointer<QTemporaryDir> m_dir;
@@ -80,6 +82,33 @@ void TestConvertList::convertsToAlbumFolder()
     QCOMPARE(filesIn(done->outputPath, "dsf").size(), 2);
     QVERIFY(done->outputBytes > 0);
     QCOMPARE(done->stats.progress().totalPercent, 100.0);
+}
+
+/** The option goes from the options of the program to the converted files */
+void TestConvertList::keepsPauses()
+{
+    Disc disc;
+    disc.pauseFrames = 30;
+    const DsdPipeParameters without = task(*m_dir, writeDisc(*m_dir, "a.iso", disc),
+                                           DSD_FORMAT_DSF, "without");
+    DsdPipeParameters with = without;
+    with.keepPauses = true;
+    with.outputDir = m_dir->filePath("with");
+    OutputOptionsWidget::saveDefaults(with);
+    OutputOptionsWidget options;
+    options.setParameters(OutputOptionsWidget::defaults());
+    with.copyConfigurationFrom(options.parameters());
+
+    ConvertList list;
+    list.addTasks({without, with});
+    QVERIFY(convertAll(list));
+
+    const QStringList plain = filesIn(without.outputDir, "dsf");
+    const QStringList paused = filesIn(with.outputDir, "dsf");
+    QCOMPARE(plain.size(), 2);
+    QCOMPARE(paused.size(), 2);
+    QVERIFY(QFileInfo(paused.at(0)).size() > QFileInfo(plain.at(0)).size());
+    QCOMPARE(QFileInfo(paused.at(1)).size(), QFileInfo(plain.at(1)).size());
 }
 
 void TestConvertList::continuesAfterFailure()

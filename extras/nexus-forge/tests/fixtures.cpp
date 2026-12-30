@@ -62,6 +62,7 @@ QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const
     for (int i = 0; i < count; ++i) {
         iso_track_t track = {};
         track.frames = disc.framesPerTrack;
+        track.pause = disc.pauseFrames;
         track.title = titles.at(i).constData();
         track.performer = disc.artist.constData();
         tracks << track;

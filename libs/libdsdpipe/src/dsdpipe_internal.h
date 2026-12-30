@@ -192,6 +192,15 @@ typedef struct dsdpipe_source_ops_s {
     int (*get_track_frames)(void *ctx, uint8_t track_number, uint64_t *frames);
 
     /**
+     * @brief Choose whether a track includes the pause after it
+     * @param ctx Source context
+     * @param keep_pauses Include the pauses
+     *
+     * NULL for a source without pauses.
+     */
+    void (*set_keep_pauses)(void *ctx, bool keep_pauses);
+
+    /**
      * @brief Destroy source context
      * @param ctx Source context
      */
@@ -432,6 +441,8 @@ struct dsdpipe_s {
 
     /* Source */
     dsdpipe_source_t source;       /**< Input source */
+
+    bool keep_pauses;               /**< Applied to every source that is opened */
 
     /* Track selection */
     dsdpipe_track_selection_t tracks; /**< Selected tracks */

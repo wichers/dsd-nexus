@@ -20,6 +20,7 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -619,9 +620,11 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
 
     int result;
     if (dsdiff_ctx->edit_master) {
-        /* Edit master mode: add TRACK_STOP marker */
+        /* Edit master mode: add TRACK_STOP marker, before a kept pause */
+        uint64_t pause_samples = (uint64_t)llround(dsdiff_ctx->track_metadata.pause_seconds *
+                                                   dsdiff_ctx->format.sample_rate);
         result = add_track_stop_marker(dsdiff_ctx->dsdiff_handle,
-                                       dsdiff_ctx->current_sample,
+                                       dsdiff_ctx->current_sample - pause_samples,
                                        dsdiff_ctx->format.sample_rate);
         dsdiff_ctx->markers_added++;
         dsdiff_ctx->track_is_open = false;

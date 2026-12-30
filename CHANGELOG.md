@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Changed for programs that use the libraries
+
+- libdsdpipe: `dsdpipe_metadata_t` has a new field, `pause_seconds`. Programs have to be compiled again.
+- libdsdpipe: the times in a CUE sheet no longer come from `start_frame`, which is still the position on the
+  disc.
+
+### Added
+
+- **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and
+  `dsdpipe_set_keep_pauses()` keep what is between two tracks, such as applause. It becomes the end of the
+  track before it. In an Edit Master the track markers leave the pause out.
+
+### Fixed
+
+- **CUE:** the times were positions on the disc. Next to an Edit Master they were wrong if the disc has
+  pauses or if only some tracks were converted.
+
 ## 0.3.3
 
 ### Changed for programs that use the libraries

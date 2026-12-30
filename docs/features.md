@@ -32,6 +32,8 @@ one window for all files.
   and is skipped.
 - The output formats, their options, the naming and the output folder apply to all files. They start
   with the settings of *File > Options*.
+- **Keep pauses between tracks** adds the pause after a track to its end. The expected size does not
+  count the pauses.
 - The area (stereo or multichannel) and the tracks are chosen for each file. Only the areas that the
   disc has can be chosen.
 - **Add to Queue** is available when nothing is missing; the line at the bottom says what is. That

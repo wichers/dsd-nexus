@@ -66,6 +66,7 @@ typedef struct dsdpipe_source_sacd_ctx_s {
 
     /* State flags */
     bool is_open;                           /**< Whether source is open */
+    bool keep_pauses;                       /**< Whether a track includes the pause after it */
 } dsdpipe_source_sacd_ctx_t;
 
 /*============================================================================
@@ -78,6 +79,30 @@ typedef struct dsdpipe_source_sacd_ctx_s {
 static channel_t map_channel_type(dsdpipe_channel_type_t type)
 {
     return (type == DSDPIPE_CHANNEL_MULTICHANNEL) ? MULTI_CHANNEL : TWO_CHANNEL;
+}
+
+/**
+ * @brief Length of a track as it is read
+ * @param pause Receives the part at the end that is a kept pause (may be NULL)
+ */
+static int get_track_length(dsdpipe_source_sacd_ctx_t *ctx, uint8_t track_number,
+                            uint32_t *frames, uint32_t *pause)
+{
+    uint32_t pause_frames = 0;
+    int result = sacd_get_track_frame_length(ctx->sacd, track_number, frames);
+
+    if (result == SACD_OK && ctx->keep_pauses && track_number < ctx->track_count) {
+        result = sacd_get_track_pause(ctx->sacd, (uint8_t)(track_number + 1), &pause_frames);
+    }
+    if (result != SACD_OK) {
+        return DSDPIPE_ERROR_READ;
+    }
+
+    *frames += pause_frames;
+    if (pause) {
+        *pause = pause_frames;
+    }
+    return DSDPIPE_OK;
 }
 
 /**
@@ -325,10 +350,9 @@ static int sacd_source_seek_track(void *ctx, uint8_t track_number)
         return DSDPIPE_ERROR_READ;
     }
 
-    result = sacd_get_track_frame_length(sacd_ctx->sacd, track_number,
-                                                &sacd_ctx->track_frame_length);
-    if (result != SACD_OK) {
-        return DSDPIPE_ERROR_READ;
+    result = get_track_length(sacd_ctx, track_number, &sacd_ctx->track_frame_length, NULL);
+    if (result != DSDPIPE_OK) {
+        return result;
     }
 
     sacd_ctx->current_track = track_number;
@@ -491,7 +515,7 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     dsdpipe_source_sacd_ctx_t *sacd_ctx = (dsdpipe_source_sacd_ctx_t *)ctx;
     const char *text = NULL;
     area_isrc_t isrc;
-    uint32_t frame_length;
+    uint32_t frame_length, pause_length;
     uint8_t genre_table;
     uint16_t genre_index;
     int result;
@@ -577,10 +601,11 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     }
 
     /* Track duration */
-    result = sacd_get_track_frame_length(sacd_ctx->sacd, track_number, &frame_length);
-    if (result == SACD_OK) {
+    result = get_track_length(sacd_ctx, track_number, &frame_length, &pause_length);
+    if (result == DSDPIPE_OK) {
         metadata->duration_frames = frame_length;
         metadata->duration_seconds = (double)frame_length / SACD_FRAMES_PER_SEC;
+        metadata->pause_seconds = (double)pause_length / SACD_FRAMES_PER_SEC;
     }
 
     /* Track genre */
@@ -621,13 +646,18 @@ static int sacd_source_get_track_frames(void *ctx, uint8_t track_number,
         return DSDPIPE_ERROR_TRACK_NOT_FOUND;
     }
 
-    result = sacd_get_track_frame_length(sacd_ctx->sacd, track_number, &frame_length);
-    if (result != SACD_OK) {
-        return DSDPIPE_ERROR_READ;
+    result = get_track_length(sacd_ctx, track_number, &frame_length, NULL);
+    if (result != DSDPIPE_OK) {
+        return result;
     }
 
     *frames = frame_length;
     return DSDPIPE_OK;
+}
+
+static void sacd_source_set_keep_pauses(void *ctx, bool keep_pauses)
+{
+    ((dsdpipe_source_sacd_ctx_t *)ctx)->keep_pauses = keep_pauses;
 }
 
 static void sacd_source_destroy(void *ctx)
@@ -656,6 +686,7 @@ static const dsdpipe_source_ops_t s_sacd_source_ops = {
     .get_album_metadata = sacd_source_get_album_metadata,
     .get_track_metadata = sacd_source_get_track_metadata,
     .get_track_frames = sacd_source_get_track_frames,
+    .set_keep_pauses = sacd_source_set_keep_pauses,
     .destroy = sacd_source_destroy
 };
 

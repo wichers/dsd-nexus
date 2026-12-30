@@ -28,6 +28,7 @@
 #include <libsautil/sastring.h>
 #include <libsautil/compat.h>
 
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -53,8 +54,8 @@ typedef struct cue_track_info_s {
     char *title;                    /**< Track title */
     char *performer;                /**< Track performer */
     char isrc[13];                  /**< ISRC code */
-    uint32_t start_frame;           /**< Start position in SACD frames (75fps) */
-    uint32_t duration_frames;       /**< Duration in SACD frames (75fps) */
+    double duration_seconds;        /**< Length in the audio file, with a kept pause */
+    double pause_seconds;           /**< Length of the kept pause at the end */
 } cue_track_info_t;
 
 /*============================================================================
@@ -141,6 +142,19 @@ static int cue_write_text(FILE *fd, const char *before, const char *text, const 
     fprintf(fd, "%s \"%s\"%s\n", before, escaped, after);
     sa_free(escaped);
     return DSDPIPE_OK;
+}
+
+static long long cue_frames(double seconds)
+{
+    return llround(seconds * CUE_FRAMES_PER_SEC);
+}
+
+static void cue_write_index(FILE *fd, int index, long long frames)
+{
+    fprintf(fd, "      INDEX %02d %02lld:%02lld:%02lld\n", index,
+            frames / CUE_FRAMES_PER_SEC / 60,
+            frames / CUE_FRAMES_PER_SEC % 60,
+            frames % CUE_FRAMES_PER_SEC);
 }
 
 /*============================================================================
@@ -263,8 +277,8 @@ static int cue_sink_track_start(void *ctx, uint8_t track_number,
         if (metadata->isrc[0]) {
             sa_strlcpy(track->isrc, metadata->isrc, sizeof(track->isrc));
         }
-        track->start_frame = metadata->start_frame;
-        track->duration_frames = metadata->duration_frames;
+        track->duration_seconds = metadata->duration_seconds;
+        track->pause_seconds = metadata->pause_seconds;
     }
 
     cue_ctx->current_track = track_number;
@@ -289,7 +303,7 @@ static int cue_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
 {
     (void)ctx;
     (void)buffer;
-    /* CUE sheet is metadata-only; timing comes from start_frame/duration_frames */
+    /* CUE sheet is metadata-only; timing comes from the lengths of the tracks */
     return DSDPIPE_OK;
 }
 
@@ -362,9 +376,10 @@ static int cue_sink_finalize(void *ctx)
         dsdpipe_keep_error(&written, cue_write_text(fd, "FILE", audio_file, " WAVE"));
     }
 
-    /* Write tracks using frame-based timing from SACD TOC */
+    /* Write tracks at their positions in the audio file */
     {
-        uint64_t prev_abs_end = 0;
+        double position = 0.0;
+        double pause = 0.0;         /* Kept at the end of the track before */
 
         for (int i = 0; i < cue_ctx->track_count; i++) {
             cue_track_info_t *track = &cue_ctx->tracks[i];
@@ -383,29 +398,15 @@ static int cue_sink_finalize(void *ctx)
             }
 
             /* INDEX 00 (pre-gap) and INDEX 01 (track start) */
-            if ((uint64_t)track->start_frame > prev_abs_end) {
-                /* There is a gap between previous track end and this track start.
-                 * Write INDEX 00 at the previous track's end position. */
-                int prev_sec = (int)(prev_abs_end / CUE_FRAMES_PER_SEC);
-                fprintf(fd, "      INDEX 00 %02d:%02d:%02d\n",
-                        prev_sec / 60,
-                        prev_sec % 60,
-                        (int)(prev_abs_end % CUE_FRAMES_PER_SEC));
-
-                fprintf(fd, "      INDEX 01 %02d:%02d:%02d\n",
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) / 60),
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) % 60),
-                        (int)(track->start_frame % CUE_FRAMES_PER_SEC));
-            } else {
-                fprintf(fd, "      INDEX 01 %02d:%02d:%02d\n",
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) / 60),
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) % 60),
-                        (int)(track->start_frame % CUE_FRAMES_PER_SEC));
+            long long start = cue_frames(position);
+            long long pause_start = cue_frames(position - pause);
+            if (pause_start < start) {
+                cue_write_index(fd, 0, pause_start);
             }
+            cue_write_index(fd, 1, start);
 
-            /* Update previous track absolute end for next iteration */
-            prev_abs_end = (uint64_t)track->start_frame +
-                           (uint64_t)track->duration_frames;
+            position += track->duration_seconds;
+            pause = track->pause_seconds;
         }
     }
 
