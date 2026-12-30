@@ -24,6 +24,7 @@
 
 #include <libdsdpipe/dsdpipe.h>
 #include <libdsdpipe/metadata_tags.h>
+#include <libsautil/log.h>
 #include <libsautil/mem.h>
 #include <libsautil/sastring.h>
 
@@ -155,7 +156,7 @@ bool id3_is_complete(const uint8_t *data, size_t size)
  *
  * id3v2lib reads plain ID3v2.3 and v2.4 frames only: no v2.2, unsynchronisation,
  * compression or data length. It gets an ID3v2.3 copy that holds only the text
- * frames this parser reads.
+ * frames this parser reads. Pictures are read directly.
  *============================================================================*/
 
 /**
@@ -260,16 +261,85 @@ static size_t plain_frame_content(uint8_t major, uint8_t *content, size_t size,
     return size;
 }
 
+/** Text that every output format accepts as a MIME type of a picture */
+static bool is_picture_mime_type(const char *text)
+{
+    const size_t length = strlen(text);
+
+    for (size_t i = 0; i < length; i++) {
+        if (text[i] <= ' ' || text[i] > '~') {
+            return false;
+        }
+    }
+    return length <= 64 && strncmp(text, "image/", 6) == 0;
+}
+
+/** Which picture of a tag has been chosen */
+typedef enum { PICTURE_NONE, PICTURE_ANY, PICTURE_FRONT_COVER } picture_choice_t;
+
+/**
+ * @brief Use the picture of an APIC frame, or PIC in ID3v2.2, if it is a better choice
+ * @return ID3_PARSE_OK, also for a frame that cannot be used, or ID3_PARSE_ERROR_MEMORY
+ */
+static int read_picture(uint8_t major, const uint8_t *content, size_t size,
+                        dsdpipe_metadata_t *metadata, picture_choice_t *choice)
+{
+    enum { FRONT_COVER = 3 };
+    const uint8_t encoding = content[0];
+    const size_t unit = (encoding == ID3v2_ENCODING_UNICODE ||
+                         encoding == ID3v2_ENCODING_UTF16_BE) ? 2 : 1;
+    const char *format = (const char *)content + 1;
+    size_t pos;
+
+    if (major == 2) {
+        pos = 1 + 3;                                    /* such as "JPG" */
+    } else {
+        const uint8_t *end = (const uint8_t *)memchr(content + 1, 0, size - 1);
+        pos = end ? (size_t)(end - content) + 1 : size;
+    }
+    if (pos >= size || strncmp(format, "-->", 3) == 0) {    /* a link */
+        return ID3_PARSE_OK;
+    }
+
+    const picture_choice_t found =
+        (content[pos++] == FRONT_COVER) ? PICTURE_FRONT_COVER : PICTURE_ANY;
+    while (pos + unit <= size && (content[pos] != 0 || content[pos + unit - 1] != 0)) {
+        pos += unit;                                    /* description */
+    }
+    pos += unit;
+    if (found <= *choice || pos >= size) {
+        return ID3_PARSE_OK;
+    }
+    if (size - pos > DSDPIPE_MAX_PICTURE_SIZE) {
+        sa_log(NULL, SA_LOG_WARNING, "The picture in the tag is too large and is left out\n");
+        return ID3_PARSE_OK;
+    }
+
+    /* Tags often name the wrong type */
+    const char *mime_type = dsdpipe_picture_type(content + pos, size - pos);
+    if (!mime_type) {
+        mime_type = (major != 2 && is_picture_mime_type(format)) ? format : "image/";
+    }
+    if (dsdpipe_metadata_set_picture(metadata, mime_type, content + pos, size - pos) !=
+        DSDPIPE_OK) {
+        return ID3_PARSE_ERROR_MEMORY;
+    }
+    *choice = found;
+    return ID3_PARSE_OK;
+}
+
 /**
  * @brief Copy the readable text frames of a tag into a new, well-formed ID3v2.3 tag
  *
  * @param data Valid tag header and what follows it
  * @param size Size of data
- * @param out Output tag, free with sa_free(); NULL if there is nothing to read
+ * @param metadata Receives the picture of the tag
+ * @param out Output tag, free with sa_free(); NULL if there is no text to read
  * @param out_size Output size
  * @return ID3_PARSE_OK or ID3_PARSE_ERROR_MEMORY
  */
-static int sanitize_tag(const uint8_t *data, size_t size, uint8_t **out, size_t *out_size)
+static int sanitize_tag(const uint8_t *data, size_t size, dsdpipe_metadata_t *metadata,
+                        uint8_t **out, size_t *out_size)
 {
     const uint8_t major = data[3];
     const uint8_t flags = data[5];
@@ -300,6 +370,7 @@ static int sanitize_tag(const uint8_t *data, size_t size, uint8_t **out, size_t 
         body_size = remove_unsync(body, body_size);
     }
 
+    picture_choice_t picture = PICTURE_NONE;
     size_t pos = 0;
     size_t clean_size = 0;
     if (major != 2 && (flags & 0x40)) {
@@ -328,10 +399,11 @@ static int sanitize_tag(const uint8_t *data, size_t size, uint8_t **out, size_t 
         pos += content_size;
 
         /* Encoding and text, or encoding, language, description end and text */
+        const bool is_picture = memcmp(header, (major == 2) ? "PIC" : "APIC", id_length) == 0;
         size_t min_size;
         if (header[0] == 'T') {
             min_size = 2;
-        } else if (memcmp(header, "COMM", id_length) == 0) {
+        } else if (is_picture || memcmp(header, "COMM", id_length) == 0) {
             min_size = 5;
         } else {
             continue;
@@ -340,6 +412,16 @@ static int sanitize_tag(const uint8_t *data, size_t size, uint8_t **out, size_t 
         size_t offset = 0;
         content_size = plain_frame_content(major, content, content_size,
                                            (major == 2) ? 0 : header[9], &offset);
+        if (is_picture) {
+            if (content_size >= min_size &&
+                read_picture(major, content + offset, content_size, metadata, &picture) !=
+                    ID3_PARSE_OK) {
+                sa_free(body);
+                sa_free(clean);
+                return ID3_PARSE_ERROR_MEMORY;
+            }
+            continue;
+        }
         const char *id = (major == 2) ? frame_id_from_v22(header) : (const char *)header;
         if (!id || content_size < min_size ||
             ID3V2_HEADER_SIZE + content_size > ID3V2_MAX_TEXT_SIZE - clean_size) {
@@ -655,7 +737,7 @@ static int read_numbers(ID3v2_Tag *tag, dsdpipe_metadata_t *metadata)
     return result;
 }
 
-static int read_user_text(strings_t *strings, dsdpipe_metadata_t *metadata)
+static int read_user_text(ID3v2_Tag *tag, strings_t *strings, dsdpipe_metadata_t *metadata)
 {
     char *description, *value = NULL;
     int result = next_string(strings, &description);
@@ -670,6 +752,8 @@ static int read_user_text(strings_t *strings, dsdpipe_metadata_t *metadata)
         /* Map specific TXXX to metadata fields */
         if (strcmp(description, "Arranger") == 0) {
             result = store_field(&metadata->track_arranger, value);
+        } else if (strcmp(description, "Comment") == 0 && !ID3v2_Tag_get_frame(tag, "COMM")) {
+            result = store_field(&metadata->track_message, value);
         }
         if (result == ID3_PARSE_OK) {
             result = store_tag(metadata, key, value);
@@ -691,13 +775,14 @@ static int read_other_frames(ID3v2_Tag *tag, dsdpipe_metadata_t *metadata)
         char id[ID3v2_FRAME_HEADER_ID_LENGTH + 1] = {0};
 
         memcpy(id, frame->header->id, ID3v2_FRAME_HEADER_ID_LENGTH);
-        if (id[0] != 'T' || metadata_tags_has(metadata->tags, id)) {
+        const bool is_user_text = strcmp(id, "TXXX") == 0;
+        if (id[0] != 'T' || (!is_user_text && ID3v2_Tag_get_frame(tag, id) != frame)) {
             continue;
         }
 
         strings_t strings = text_frame_strings(frame);
-        if (strcmp(id, "TXXX") == 0) {
-            result = read_user_text(&strings, metadata);
+        if (is_user_text) {
+            result = read_user_text(tag, &strings, metadata);
         } else {
             char *value;
 
@@ -725,7 +810,7 @@ int id3_parse_to_metadata(const uint8_t *data, size_t size,
         return ID3_PARSE_ERROR_INVALID;
     }
 
-    int result = sanitize_tag(data, size, &clean, &clean_size);
+    int result = sanitize_tag(data, size, metadata, &clean, &clean_size);
     if (!clean) {
         return result;
     }

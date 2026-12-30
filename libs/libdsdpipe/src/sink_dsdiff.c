@@ -640,6 +640,13 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
                 dsdiff_ctx->track_metadata.track_total = dsdiff_ctx->track_selection_count;
             }
 
+            /* The cover of the file is that of its tracks too */
+            if (dsdiff_ctx->have_album_metadata &&
+                dsdpipe_picture_equal(&dsdiff_ctx->track_metadata.picture,
+                                      &dsdiff_ctx->album_metadata.picture)) {
+                dsdpipe_metadata_set_picture(&dsdiff_ctx->track_metadata, NULL, NULL, 0);
+            }
+
             /* track_metadata contains both album and track info */
             result = set_id3_tag(dsdiff_ctx->dsdiff_handle,
                                  (uint32_t)dsdiff_ctx->tracks_written,

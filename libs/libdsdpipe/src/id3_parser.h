@@ -61,10 +61,13 @@ extern "C" {
  *   TPUB -> album_publisher
  *   TCOP -> album_copyright
  *   TEXT -> track_songwriter
+ *   COMM, else TXXX:Comment -> track_message
+ *   TXXX:Arranger -> track_arranger
+ *   APIC -> picture; the front cover, else the first one
  *
  * Text and comment frames are also stored in the tags container, those of an
  * ID3v2.2 tag under their ID3v2.3 names. Damaged parts
- * of a tag are skipped; a tag without readable text changes nothing.
+ * of a tag are skipped; a tag without readable frames changes nothing.
  *
  * @param data Pointer to ID3v2 data
  * @param size Size of data

@@ -443,6 +443,9 @@ struct dsdpipe_s {
     dsdpipe_source_t source;       /**< Input source */
 
     bool keep_pauses;               /**< Applied to every source that is opened */
+    char *source_path;
+    dsdpipe_picture_t cover;        /**< From a file next to the source */
+    bool cover_searched;            /**< Whether that file has been looked for */
 
     /* Track selection */
     dsdpipe_track_selection_t tracks; /**< Selected tracks */
@@ -673,6 +676,25 @@ char *dsdpipe_strdup(const char *src);
  * All fields are UTF-8. DSDIFF files and tags can hold text that is not; it is taken as Latin-1.
  */
 int dsdpipe_metadata_set_string(char **field, const char *value);
+
+/**
+ * @brief MIME type of a picture from its first bytes, NULL if it is not JPEG or PNG
+ */
+const char *dsdpipe_picture_type(const uint8_t *data, size_t size);
+
+/**
+ * @brief Make picture refer to the same data as src, or release it if src has none
+ */
+int dsdpipe_picture_share(dsdpipe_picture_t *picture, const dsdpipe_picture_t *src);
+
+bool dsdpipe_picture_equal(const dsdpipe_picture_t *a, const dsdpipe_picture_t *b);
+
+/**
+ * @brief Read the cover from an image file next to a source
+ * @param metadata Receives the picture; stays as it is if there is none that can be used
+ * @return DSDPIPE_OK, also without a cover, or DSDPIPE_ERROR_OUT_OF_MEMORY
+ */
+int dsdpipe_cover_file_read(const char *source_path, dsdpipe_metadata_t *metadata);
 
 /**
  * @brief Set a metadata string as one of several steps that are all taken

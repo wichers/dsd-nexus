@@ -167,6 +167,19 @@ static void dsdpipe_buffers_unref(dsdpipe_buffer_t *const *buffers, size_t count
     }
 }
 
+/**
+ * @brief Drop the current source and what was read next to it
+ */
+static void dsdpipe_drop_source(dsdpipe_t *pipe)
+{
+    static const dsdpipe_picture_t none = {0};
+
+    dsdpipe_source_destroy(&pipe->source);
+    sa_freep(&pipe->source_path);
+    dsdpipe_picture_share(&pipe->cover, &none);
+    pipe->cover_searched = false;
+}
+
 /*============================================================================
  * Pipeline Lifecycle
  *============================================================================*/
@@ -199,8 +212,7 @@ void dsdpipe_destroy(dsdpipe_t *pipe)
         return;
     }
 
-    /* Destroy source */
-    dsdpipe_source_destroy(&pipe->source);
+    dsdpipe_drop_source(pipe);
 
     dsdpipe_clear_sinks(pipe);
 
@@ -256,6 +268,40 @@ static bool dsdpipe_format_supported(const dsdpipe_format_t *format)
            format->sample_rate % (8 * format->frame_rate) == 0;
 }
 
+/**
+ * @brief Read the metadata of the source
+ *
+ * Without a picture in the tags it gets the one next to the source.
+ *
+ * @param track_number Track number (1-based), or 0 for the album
+ */
+static int dsdpipe_read_metadata(dsdpipe_t *pipe, uint8_t track_number,
+                                 dsdpipe_metadata_t *metadata)
+{
+    dsdpipe_source_t *source = &pipe->source;
+    int result = track_number > 0
+                     ? source->ops->get_track_metadata(source->ctx, track_number, metadata)
+                     : source->ops->get_album_metadata(source->ctx, metadata);
+
+    if (result != DSDPIPE_OK || metadata->picture.data) {
+        return result;
+    }
+    if (!pipe->cover_searched) {
+        dsdpipe_metadata_t found;
+        dsdpipe_metadata_init(&found);
+        result = dsdpipe_cover_file_read(pipe->source_path, &found);
+        if (result == DSDPIPE_OK) {
+            result = dsdpipe_picture_share(&pipe->cover, &found.picture);
+        }
+        dsdpipe_metadata_free(&found);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
+        pipe->cover_searched = true;
+    }
+    return dsdpipe_picture_share(&metadata->picture, &pipe->cover);
+}
+
 static void dsdpipe_apply_keep_pauses(dsdpipe_t *pipe)
 {
     dsdpipe_source_t *source = &pipe->source;
@@ -288,6 +334,13 @@ static int dsdpipe_open_source(dsdpipe_t *pipe, int create_result,
         return result;
     }
 
+    pipe->source_path = dsdpipe_strdup(path);
+    if (!pipe->source_path) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_OUT_OF_MEMORY, NULL);
+        dsdpipe_drop_source(pipe);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
     source->is_open = true;
     source->ops->get_format(source->ctx, &source->format);
 
@@ -296,7 +349,7 @@ static int dsdpipe_open_source(dsdpipe_t *pipe, int create_result,
                           "Unsupported format (%u channels, %u Hz): %s",
                           source->format.channel_count,
                           source->format.sample_rate, path);
-        dsdpipe_source_destroy(source);
+        dsdpipe_drop_source(pipe);
         return DSDPIPE_ERROR_UNSUPPORTED;
     }
 
@@ -315,7 +368,7 @@ static int dsdpipe_clear_source(dsdpipe_t *pipe)
         return DSDPIPE_ERROR_ALREADY_RUNNING;
     }
 
-    dsdpipe_source_destroy(&pipe->source);
+    dsdpipe_drop_source(pipe);
     pipe->state = DSDPIPE_STATE_CREATED;
     return DSDPIPE_OK;
 }
@@ -1458,8 +1511,7 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, uint8_t track_number)
     dsdpipe_metadata_t track_meta;
     dsdpipe_metadata_init(&track_meta);
 
-    int result = pipe->source.ops->get_track_metadata(pipe->source.ctx, track_number,
-                                                      &track_meta);
+    int result = dsdpipe_read_metadata(pipe, track_number, &track_meta);
     if (result != DSDPIPE_OK) {
         dsdpipe_set_error(pipe, result, "Track %u: %s", track_number,
                           dsdpipe_error_string(result));
@@ -1582,7 +1634,7 @@ int dsdpipe_run(dsdpipe_t *pipe)
 
     int result = dsdpipe_setup_run(pipe);
     if (result == DSDPIPE_OK) {
-        result = pipe->source.ops->get_album_metadata(pipe->source.ctx, &album_meta);
+        result = dsdpipe_read_metadata(pipe, 0, &album_meta);
         if (result != DSDPIPE_OK) {
             dsdpipe_set_error(pipe, result, "Failed to read album metadata");
         }
@@ -1617,7 +1669,7 @@ int dsdpipe_get_album_metadata(dsdpipe_t *pipe, dsdpipe_metadata_t *metadata)
         return DSDPIPE_ERROR_NO_SOURCE;
     }
 
-    return pipe->source.ops->get_album_metadata(pipe->source.ctx, metadata);
+    return dsdpipe_read_metadata(pipe, 0, metadata);
 }
 
 int dsdpipe_get_track_metadata(dsdpipe_t *pipe, uint8_t track_number,
@@ -1632,8 +1684,10 @@ int dsdpipe_get_track_metadata(dsdpipe_t *pipe, uint8_t track_number,
         return DSDPIPE_ERROR_NO_SOURCE;
     }
 
-    return pipe->source.ops->get_track_metadata(pipe->source.ctx, track_number,
-                                                metadata);
+    if (track_number == 0) {
+        return DSDPIPE_ERROR_TRACK_NOT_FOUND;
+    }
+    return dsdpipe_read_metadata(pipe, track_number, metadata);
 }
 
 /*============================================================================

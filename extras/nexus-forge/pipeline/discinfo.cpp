@@ -128,6 +128,56 @@ bool readArea(sacd_t *reader, channel_t type, AreaInfo *area)
     return true;
 }
 
+/* === Texts from the tags === */
+
+using Pipe = std::unique_ptr<dsdpipe_t, decltype(&dsdpipe_destroy)>;
+
+void setAlbumTexts(DiscInfo *info, const dsdpipe_metadata_t &meta)
+{
+    info->title = QString::fromUtf8(meta.album_title);
+    info->artist = QString::fromUtf8(meta.album_artist);
+    info->label = QString::fromUtf8(meta.album_publisher);
+    info->copyright = QString::fromUtf8(meta.album_copyright);
+    info->genre = QString::fromUtf8(meta.genre);
+    info->released = dateText(meta.year, meta.month, meta.day);
+    info->discNumber = meta.disc_number;
+    info->discTotal = meta.disc_total;
+}
+
+void setTrackTexts(TrackInfo *track, const dsdpipe_metadata_t &meta)
+{
+    track->title = QString::fromUtf8(meta.track_title);
+    track->performer = QString::fromUtf8(meta.track_performer);
+    track->composer = QString::fromUtf8(meta.track_composer);
+    track->isrc = QString::fromLatin1(meta.isrc);
+}
+
+/** Show an image with the edited tags that a conversion would use */
+void applyEditedTags(const QString &path, DiscInfo *info)
+{
+    for (AreaInfo &area : info->areas) {
+        Pipe pipe(dsdpipe_create(), &dsdpipe_destroy);
+        if (!pipe || dsdpipe_set_source_sacd(pipe.get(), path.toUtf8().constData(),
+                static_cast<dsdpipe_channel_type_t>(area.channelType)) != DSDPIPE_OK) {
+            continue;
+        }
+
+        dsdpipe_metadata_t meta;
+        if (&area == &info->areas.first()) {
+            if (dsdpipe_get_album_metadata(pipe.get(), &meta) == DSDPIPE_OK)
+                setAlbumTexts(info, meta);
+            dsdpipe_metadata_free(&meta);
+        }
+        for (TrackInfo &track : area.tracks) {
+            if (dsdpipe_get_track_metadata(pipe.get(), static_cast<uint8_t>(track.number),
+                                           &meta) == DSDPIPE_OK) {
+                setTrackTexts(&track, meta);
+            }
+            dsdpipe_metadata_free(&meta);
+        }
+    }
+}
+
 DiscInfo readSacdImage(const QString &path, QString *error)
 {
     std::unique_ptr<sacd_t, decltype(&sacd_destroy)> reader(sacd_create(), &sacd_destroy);
@@ -136,6 +186,8 @@ DiscInfo readSacdImage(const QString &path, QString *error)
         info = DiscInfo::read(reader.get());
     if (!info.isValid())
         *error = Text::tr("This is not a readable SACD image.");
+    else if (QFileInfo::exists(path + QStringLiteral(".xml")))
+        applyEditedTags(path, &info);
     return info;
 }
 
@@ -143,8 +195,7 @@ DiscInfo readSacdImage(const QString &path, QString *error)
 
 DiscInfo readAudioFile(const QString &path, dsdpipe_source_type_t type, QString *error)
 {
-    std::unique_ptr<dsdpipe_t, decltype(&dsdpipe_destroy)> pipe(dsdpipe_create(),
-                                                                &dsdpipe_destroy);
+    Pipe pipe(dsdpipe_create(), &dsdpipe_destroy);
     if (!pipe) {
         *error = Text::tr("Not enough memory.");
         return DiscInfo();
@@ -177,15 +228,8 @@ DiscInfo readAudioFile(const QString &path, dsdpipe_source_type_t type, QString 
     }
 
     info.sourceType = type;
-    info.title = QString::fromUtf8(meta.album_title);
-    info.artist = QString::fromUtf8(meta.album_artist);
-    info.label = QString::fromUtf8(meta.album_publisher);
-    info.copyright = QString::fromUtf8(meta.album_copyright);
+    setAlbumTexts(&info, meta);
     info.catalogNumber = QString::fromUtf8(meta.catalog_number);
-    info.genre = QString::fromUtf8(meta.genre);
-    info.released = dateText(meta.year, meta.month, meta.day);
-    info.discNumber = meta.disc_number;
-    info.discTotal = meta.disc_total;
     dsdpipe_metadata_free(&meta);
 
     area.channelType = (format.channel_count > 2) ? DSDPIPE_CHANNEL_MULTICHANNEL
@@ -199,10 +243,7 @@ DiscInfo readAudioFile(const QString &path, dsdpipe_source_type_t type, QString 
         TrackInfo track;
         track.number = i;
         if (dsdpipe_get_track_metadata(pipe.get(), static_cast<uint8_t>(i), &meta) == DSDPIPE_OK) {
-            track.title = QString::fromUtf8(meta.track_title);
-            track.performer = QString::fromUtf8(meta.track_performer);
-            track.composer = QString::fromUtf8(meta.track_composer);
-            track.isrc = QString::fromLatin1(meta.isrc);
+            setTrackTexts(&track, meta);
             track.seconds = meta.duration_seconds;
         }
         dsdpipe_metadata_free(&meta);

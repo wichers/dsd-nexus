@@ -171,6 +171,22 @@ typedef struct dsdpipe_format_s {
  * Metadata Structure
  *============================================================================*/
 
+/** @brief Largest picture in bytes; a FLAC file has no room for more than 16 MiB */
+#define DSDPIPE_MAX_PICTURE_SIZE ((size_t)16 * 1024 * 1024 - 1024)
+
+/**
+ * @brief Front cover
+ *
+ * Copies of the metadata share the data. Change it with
+ * dsdpipe_metadata_set_picture() only.
+ */
+typedef struct dsdpipe_picture_s {
+    const char *mime_type;          /**< Such as "image/jpeg"; NULL without a picture */
+    const uint8_t *data;            /**< Contents of the image file */
+    size_t size;                    /**< Size of data in bytes; 0 without a picture */
+    struct sa_buffer_ref_t *buffer; /**< Internal: holds the data and the MIME type */
+} dsdpipe_picture_t;
+
 /**
  * @brief Metadata container for album and track information
  *
@@ -214,6 +230,7 @@ typedef struct dsdpipe_metadata_s {
 
     double pause_seconds;           /**< Part of the duration that is a pause kept at the end, see
                                          dsdpipe_set_keep_pauses() */
+    dsdpipe_picture_t picture;      /**< Cover from the tags, or from a file next to the source */
 } dsdpipe_metadata_t;
 
 /*============================================================================
@@ -786,6 +803,19 @@ void DSDPIPE_API dsdpipe_metadata_free(dsdpipe_metadata_t *metadata);
  */
 int DSDPIPE_API dsdpipe_metadata_copy(dsdpipe_metadata_t *dest,
                            const dsdpipe_metadata_t *src);
+
+/**
+ * @brief Replace the picture
+ *
+ * @param metadata Metadata to change
+ * @param mime_type Such as "image/jpeg"
+ * @param data Contents of the image file, which are copied; NULL removes the picture
+ * @param size Size of data, at most DSDPIPE_MAX_PICTURE_SIZE
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_metadata_set_picture(dsdpipe_metadata_t *metadata,
+                                              const char *mime_type,
+                                              const uint8_t *data, size_t size);
 
 /**
  * @brief Set an arbitrary metadata tag

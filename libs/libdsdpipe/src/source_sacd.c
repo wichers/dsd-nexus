@@ -21,10 +21,17 @@
 
 #include "dsdpipe_internal.h"
 
+#include "id3_parser.h"
+
+#include <sacd_sidecar.h>
+
 #include <libsacd/sacd.h>
+#include <libdsdpipe/metadata_tags.h>
+#include <libsautil/log.h>
 #include <libsautil/mem.h>
 #include <libsautil/sastring.h>
 
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -67,6 +74,9 @@ typedef struct dsdpipe_source_sacd_ctx_s {
     /* State flags */
     bool is_open;                           /**< Whether source is open */
     bool keep_pauses;                       /**< Whether a track includes the pause after it */
+
+    /* Tags that were edited, see libs/libsacdsidecar */
+    dsdpipe_metadata_t *edits;              /**< One per track, empty if it was not edited */
 } dsdpipe_source_sacd_ctx_t;
 
 /*============================================================================
@@ -146,8 +156,165 @@ static void format_isrc(const area_isrc_t *isrc, char *out, size_t out_size)
 }
 
 /*============================================================================
+ * Edited Tags
+ *============================================================================*/
+
+/** @brief Whether the texts of a tag replace those of the disc; without any they do not */
+static bool has_texts(const dsdpipe_metadata_t *edit)
+{
+    return metadata_tags_count(edit->tags) > 0;
+}
+
+static sacd_sidecar_result_t store_edit(void *opaque, sacd_sidecar_area_t area, int track,
+                                        uint8_t *tag, size_t size)
+{
+    dsdpipe_source_sacd_ctx_t *ctx = (dsdpipe_source_sacd_ctx_t *)opaque;
+    const sacd_sidecar_area_t selected = ctx->channel_type == DSDPIPE_CHANNEL_MULTICHANNEL
+                                             ? SACD_SIDECAR_MULTICHANNEL : SACD_SIDECAR_STEREO;
+    int parsed = ID3_PARSE_OK;
+
+    if (area == selected && track > ctx->track_count) {
+        parsed = ID3_PARSE_ERROR_INVALID;
+    } else if (area == selected) {
+        dsdpipe_metadata_t *edit = &ctx->edits[track - 1];
+        dsdpipe_metadata_free(edit);
+        if (tag) {
+            parsed = id3_parse_to_metadata(tag, size, edit);
+        }
+    }
+    sa_free(tag);
+
+    switch (parsed) {
+    case ID3_PARSE_OK: return SACD_SIDECAR_OK;
+    case ID3_PARSE_ERROR_MEMORY: return SACD_SIDECAR_ERROR_MEMORY;
+    default: return SACD_SIDECAR_ERROR_FORMAT;
+    }
+}
+
+static void free_edits(dsdpipe_source_sacd_ctx_t *ctx)
+{
+    for (int i = 0; ctx->edits && i < ctx->track_count; i++) {
+        dsdpipe_metadata_free(&ctx->edits[i]);
+    }
+    sa_freep(&ctx->edits);
+}
+
+/**
+ * @brief Read the edits next to the image; those that can be read are used
+ */
+static int read_edits(dsdpipe_source_sacd_ctx_t *ctx)
+{
+    char *path = sacd_sidecar_path(ctx->path);
+
+    ctx->edits = (dsdpipe_metadata_t *)sa_calloc((size_t)ctx->track_count + 1,
+                                                  sizeof(*ctx->edits));
+    if (!path || !ctx->edits) {
+        sa_free(path);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
+    const sacd_sidecar_result_t result = sacd_sidecar_read(path, store_edit, ctx);
+    if (result == SACD_SIDECAR_ERROR_IO || result == SACD_SIDECAR_ERROR_FORMAT) {
+        sa_log(NULL, SA_LOG_WARNING, "Not all edited tags can be used, the file is %s: %s\n",
+               result == SACD_SIDECAR_ERROR_IO ? "unreadable" : "damaged", path);
+    }
+    sa_free(path);
+    return result == SACD_SIDECAR_ERROR_MEMORY ? DSDPIPE_ERROR_OUT_OF_MEMORY : DSDPIPE_OK;
+}
+
+/**
+ * @brief Replace the texts of a disc track with those of its edited tag
+ *
+ * Numbers and times stay, because the audio and the file names depend on them.
+ */
+static int apply_track_edit(const dsdpipe_metadata_t *edit, dsdpipe_metadata_t *metadata)
+{
+    if (!has_texts(edit)) {
+        return edit->picture.data ? dsdpipe_picture_share(&metadata->picture, &edit->picture)
+                                  : DSDPIPE_OK;
+    }
+
+    dsdpipe_metadata_t disc = *metadata;
+    dsdpipe_metadata_init(metadata);
+    int result = dsdpipe_metadata_copy(metadata, edit);
+
+    dsdpipe_copy_string(&result, &metadata->catalog_number, disc.catalog_number);
+    metadata->track_number = disc.track_number;
+    metadata->track_total = disc.track_total;
+    metadata->start_frame = disc.start_frame;
+    metadata->duration_frames = disc.duration_frames;
+    metadata->duration_seconds = disc.duration_seconds;
+    metadata->pause_seconds = disc.pause_seconds;
+
+    dsdpipe_metadata_free(&disc);
+    return result;
+}
+
+static char *const *text_field(const dsdpipe_metadata_t *metadata, size_t offset)
+{
+    return (char *const *)((const char *)metadata + offset);
+}
+
+/**
+ * @brief Use what the edited tags of all tracks have in common for the album
+ */
+static int apply_album_edits(const dsdpipe_source_sacd_ctx_t *ctx, dsdpipe_metadata_t *metadata)
+{
+    static const size_t texts[] = {
+        offsetof(dsdpipe_metadata_t, album_title), offsetof(dsdpipe_metadata_t, album_artist),
+        offsetof(dsdpipe_metadata_t, album_publisher),
+        offsetof(dsdpipe_metadata_t, album_copyright), offsetof(dsdpipe_metadata_t, genre),
+    };
+    const dsdpipe_metadata_t *first = ctx->edits;
+    bool same_picture = first->picture.data != NULL;
+    bool all_edited = has_texts(first);
+    bool same_date = first->year > 0;
+    bool same_disc = first->disc_number > 0;
+    int result = DSDPIPE_OK;
+
+    for (int i = 1; i < ctx->track_count; i++) {
+        const dsdpipe_metadata_t *edit = &ctx->edits[i];
+
+        same_picture = same_picture && dsdpipe_picture_equal(&edit->picture, &first->picture);
+        all_edited = all_edited && has_texts(edit);
+        same_date = same_date && edit->year == first->year && edit->month == first->month &&
+                    edit->day == first->day;
+        same_disc = same_disc && edit->disc_number == first->disc_number &&
+                    edit->disc_total == first->disc_total;
+    }
+
+    for (size_t t = 0; all_edited && t < sizeof(texts) / sizeof(texts[0]); t++) {
+        const char *text = *text_field(first, texts[t]);
+        bool same = text && text[0];
+
+        for (int i = 1; same && i < ctx->track_count; i++) {
+            const char *other = *text_field(&ctx->edits[i], texts[t]);
+            same = other && strcmp(other, text) == 0;
+        }
+        if (same) {
+            dsdpipe_copy_string(&result, (char **)((char *)metadata + texts[t]), text);
+        }
+    }
+    if (all_edited && same_date) {
+        metadata->year = first->year;
+        metadata->month = first->month;
+        metadata->day = first->day;
+    }
+    if (all_edited && same_disc) {
+        metadata->disc_number = first->disc_number;
+        metadata->disc_total = first->disc_total;
+    }
+    if (same_picture) {
+        dsdpipe_keep_error(&result, dsdpipe_picture_share(&metadata->picture, &first->picture));
+    }
+    return result;
+}
+
+/*============================================================================
  * Source Operations
  *============================================================================*/
+
+static void sacd_source_close(void *ctx);
 
 static int sacd_source_open(void *ctx, const char *path)
 {
@@ -264,7 +431,11 @@ static int sacd_source_open(void *ctx, const char *path)
     sacd_ctx->current_track = 0;
     sacd_ctx->current_frame = 0;
 
-    return DSDPIPE_OK;
+    result = read_edits(sacd_ctx);
+    if (result != DSDPIPE_OK) {
+        sacd_source_close(sacd_ctx);
+    }
+    return result;
 }
 
 static void sacd_source_close(void *ctx)
@@ -274,6 +445,8 @@ static void sacd_source_close(void *ctx)
     if (!sacd_ctx) {
         return;
     }
+
+    free_edits(sacd_ctx);
 
     if (sacd_ctx->frame_buffer) {
         sa_free(sacd_ctx->frame_buffer);
@@ -418,9 +591,11 @@ static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
     return DSDPIPE_OK;
 }
 
-static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadata)
+/**
+ * @brief Read the album texts of the disc, without edits
+ */
+static int read_disc_album(dsdpipe_source_sacd_ctx_t *sacd_ctx, dsdpipe_metadata_t *metadata)
 {
-    dsdpipe_source_sacd_ctx_t *sacd_ctx = (dsdpipe_source_sacd_ctx_t *)ctx;
     const char *text = NULL;
     uint16_t year;
     uint8_t month, day;
@@ -509,6 +684,14 @@ static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadat
     return copied;
 }
 
+static int sacd_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadata)
+{
+    dsdpipe_source_sacd_ctx_t *sacd_ctx = (dsdpipe_source_sacd_ctx_t *)ctx;
+    int result = read_disc_album(sacd_ctx, metadata);
+
+    return result == DSDPIPE_OK ? apply_album_edits(sacd_ctx, metadata) : result;
+}
+
 static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
                                           dsdpipe_metadata_t *metadata)
 {
@@ -534,7 +717,7 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     }
 
     /* Start with album metadata (album_title, album_artist, year, etc.) */
-    result = sacd_source_get_album_metadata(ctx, metadata);
+    result = read_disc_album(sacd_ctx, metadata);
     if (result != DSDPIPE_OK) {
         return result;
     }
@@ -624,6 +807,9 @@ static int sacd_source_get_track_metadata(void *ctx, uint8_t track_number,
     result = sacd_get_disc_sequence_num(sacd_ctx->sacd, &metadata->disc_number);
     (void)result;  /* Ignore error */
 
+    if (copied == DSDPIPE_OK) {
+        copied = apply_track_edit(&sacd_ctx->edits[track_number - 1], metadata);
+    }
     return copied;
 }
 

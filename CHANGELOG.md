@@ -4,7 +4,9 @@
 
 ### Changed for programs that use the libraries
 
-- libdsdpipe: `dsdpipe_metadata_t` has a new field, `pause_seconds`. Programs have to be compiled again.
+- libdsdpipe: `dsdpipe_metadata_t` has new fields, `pause_seconds` and `picture`. Programs have to be
+  compiled again.
+- libdsdpipe: the metadata of an SACD image has the edited texts of its sidecar file (`Disc.iso.xml`).
 - libdsdpipe: the times in a CUE sheet no longer come from `start_frame`, which is still the position on the
   disc.
 
@@ -13,11 +15,18 @@
 - **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and
   `dsdpipe_set_keep_pauses()` keep what is between two tracks, such as applause. It becomes the end of the
   track before it. In an Edit Master the track markers leave the pause out.
+- **Edited tags:** converting an SACD image uses the tags that were edited through `sacd-vfs`, also for the
+  names of files and folders. Nexus Forge shows the edited texts.
+- **Cover art:** the cover in the tag of a DSF or DSDIFF file, in an edited tag or in an image file next to
+  the source is written to DSF, DSDIFF, FLAC and ID3 files. `dsdpipe_metadata_set_picture()` sets another.
+- **More texts:** text frames without a field of their own, such as the conductor, are copied to DSF, DSDIFF
+  and ID3 files. Custom texts (`TXXX`) are copied to FLAC files too.
 
 ### Fixed
 
 - **CUE:** the times were positions on the disc. Next to an Edit Master they were wrong if the disc has
   pauses or if only some tracks were converted.
+- **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3
 

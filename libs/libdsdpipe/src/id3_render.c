@@ -33,6 +33,47 @@
 #include <stdlib.h>
 
 /*============================================================================
+ * Other Text Frames
+ *============================================================================*/
+
+/** Frames that are made from a field of the metadata */
+static const char *const s_field_keys[] = {
+    "TIT2", "TALB", "TPE1", "TPE2", "TCOM", "TEXT", "TSRC", "TPUB", "TCOP", "TCON", "TDRC",
+    "TRCK", "TPOS", "TXXX:Arranger", "TXXX:Comment",
+};
+
+/** Frames that ID3v2.4 replaced, or that describe the file the tag was read from */
+static const char *const s_dropped_keys[] = {
+    "TYER", "TDAT", "TIME", "TORY", "TRDA", "TSIZ", "TENC", "TLEN",
+};
+
+static bool contains(const char *const *keys, size_t count, const char *key)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(keys[i], key) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int add_other_text(void *ctx, const char *key, const char *value)
+{
+    dsd_id3_writer_t *writer = (dsd_id3_writer_t *)ctx;
+
+    if (contains(s_field_keys, sizeof(s_field_keys) / sizeof(s_field_keys[0]), key) ||
+        contains(s_dropped_keys, sizeof(s_dropped_keys) / sizeof(s_dropped_keys[0]), key)) {
+        return 0;
+    }
+    if (strncmp(key, "TXXX:", 5) == 0) {
+        dsd_id3_add_user_text(writer, key + 5, value);
+    } else if (key[0] == 'T' && strlen(key) == 4) {
+        dsd_id3_add_text(writer, key, value);
+    }
+    return 0;
+}
+
+/*============================================================================
  * Public API
  *============================================================================*/
 
@@ -140,6 +181,12 @@ int dsdpipe_id3_render(const dsdpipe_metadata_t *metadata,
         }
         dsd_id3_add_text(&writer, "TPOS", tmp);
     }
+
+    metadata_tags_enumerate(metadata->tags, &writer, add_other_text);
+
+    /* APIC: Front cover, last so that programs find the texts early */
+    dsd_id3_add_picture(&writer, metadata->picture.mime_type, metadata->picture.data,
+                        metadata->picture.size);
 
     *out_data = dsd_id3_finish(&writer, out_size);
     return *out_data ? DSDPIPE_OK : DSDPIPE_ERROR_OUT_OF_MEMORY;
