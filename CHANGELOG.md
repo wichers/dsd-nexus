@@ -21,6 +21,9 @@
   the source is written to DSF, DSDIFF, FLAC and ID3 files. `dsdpipe_metadata_set_picture()` sets another.
 - **More texts:** text frames without a field of their own, such as the conductor, are copied to DSF, DSDIFF
   and ID3 files. Custom texts (`TXXX`) are copied to FLAC files too.
+- **DSF without padding:** `dsdctl convert --dsf-nopad`, *No padding between DSF tracks* in Nexus Forge and
+  `dsdpipe_set_dsf_no_padding()` avoid the clicks that some players make between tracks. The last
+  milliseconds of a track move to the start of the next one instead of being filled up with zeros.
 
 ### Fixed
 

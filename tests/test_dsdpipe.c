@@ -1049,6 +1049,98 @@ static void test_kept_pauses_dst(void **state)
     check_kept_pauses(FRAME_FORMAT_DST, false);
 }
 
+/* =============================================================================
+ * DSF without padding
+ * ===========================================================================*/
+
+#define DSF_BLOCK 4096u
+
+/** Convert the paused disc to <dir>/01.dsf and so on */
+static void convert_to_dsf(const char *dir, const char *selection, bool no_padding)
+{
+    dsdpipe_t *pipe = create_pipe();
+
+    assert_int_equal(dsdpipe_set_source_sacd(pipe, "disc.iso", DSDPIPE_CHANNEL_STEREO), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_dsf_no_padding(pipe, no_padding), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, dir, true), DSDPIPE_OK);
+    run_and_destroy(pipe);
+}
+
+static void assert_same_file(const char *actual_path, const char *expected_path)
+{
+    size_t actual_size, expected_size;
+    uint8_t *actual = read_file(actual_path, &actual_size);
+    uint8_t *expected = read_file(expected_path, &expected_size);
+
+    assert_audio(actual, actual_size, expected, expected_size);
+    free(actual);
+    free(expected);
+}
+
+/** The audio of tracks 1 to count, one after the other. Free with free(). */
+static uint8_t *join_tracks(const char *dir, int count, bool whole_blocks, size_t *size)
+{
+    uint8_t *joined = NULL;
+
+    *size = 0;
+    for (int i = 1; i <= count; i++) {
+        char path[64];
+        size_t track_size;
+        snprintf(path, sizeof(path), "%s/%02d.dsf", dir, i);
+        uint8_t *track = read_dsf(path, &track_size);
+        if (whole_blocks && i < count)
+            assert_int_equal(track_size % (2 * DSF_BLOCK), 0);
+        joined = realloc(joined, *size + track_size);
+        assert_non_null(joined);
+        memcpy(joined + *size, track, track_size);
+        *size += track_size;
+        free(track);
+    }
+    return joined;
+}
+
+static void assert_same_audio(const char *moved_dir, const char *plain_dir, int count)
+{
+    size_t moved_size, plain_size;
+    uint8_t *moved = join_tracks(moved_dir, count, true, &moved_size);
+    uint8_t *plain = join_tracks(plain_dir, count, false, &plain_size);
+
+    assert_audio(moved, moved_size, plain, plain_size);
+    free(moved);
+    free(plain);
+}
+
+static void test_dsf_without_padding(void **state)
+{
+    (void)state;
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    convert_to_dsf("plain", "all", false);
+
+    convert_to_dsf("all", "all", true);
+    assert_same_audio("all", "plain", 3);
+
+    /* The last selected track gets the padding, also if the disc goes on */
+    convert_to_dsf("two", "1-2", true);
+    assert_same_audio("two", "plain", 2);
+}
+
+/** Audio only moves to the track that comes next on the disc */
+static void test_padding_before_a_gap(void **state)
+{
+    (void)state;
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    convert_to_dsf("plain", "all", false);
+
+    convert_to_dsf("gap", "1,3", true);
+    assert_same_file("gap/01.dsf", "plain/01.dsf");
+    assert_same_file("gap/03.dsf", "plain/03.dsf");
+
+    convert_to_dsf("one", "2", true);
+    assert_same_file("one/02.dsf", "plain/02.dsf");
+}
+
 static void test_metadata_as_the_only_output(void **state)
 {
     uint8_t *dsd = make_noise(dsd_frame_bytes(DSD64_RATE, 2), 3);
@@ -1252,6 +1344,8 @@ int main(void)
         pipe_test(test_cue_of_selected_tracks),
         pipe_test(test_kept_pauses_dsd),
         pipe_test(test_kept_pauses_dst),
+        pipe_test(test_dsf_without_padding),
+        pipe_test(test_padding_before_a_gap),
         pipe_test(test_metadata_as_the_only_output),
         pipe_test(test_id3_files),
         pipe_test(test_progress_counts_playing_time),

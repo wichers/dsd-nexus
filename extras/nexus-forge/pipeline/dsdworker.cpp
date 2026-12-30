@@ -194,6 +194,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
     /* === Add sinks === */
     if (param.outputFormats & DSD_FORMAT_DSF) {
+        dsdpipe_set_dsf_no_padding(m_pipe, param.dsfNoPadding);
         rc = dsdpipe_add_sink_dsf(m_pipe, outDir.constData(), param.writeId3);
         if (rc != DSDPIPE_OK) return rc;
     }

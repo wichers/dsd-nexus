@@ -39,8 +39,10 @@ private slots:
     void removesTasks();
     void showsEveryState();
     void keepsPauses();
+    void movesPadding();
 
 private:
+    QList<qint64> sizesWithSavedOptions(DsdPipeParameters param);
     QScopedPointer<QTemporaryDir> m_dir;
 
     /** Its image is gone when the conversion starts */
@@ -84,31 +86,54 @@ void TestConvertList::convertsToAlbumFolder()
     QCOMPARE(done->stats.progress().totalPercent, 100.0);
 }
 
-/** The option goes from the options of the program to the converted files */
+/** Sizes of the DSF files after the options were saved as defaults, shown and used */
+QList<qint64> TestConvertList::sizesWithSavedOptions(DsdPipeParameters param)
+{
+    OutputOptionsWidget::saveDefaults(param);
+    OutputOptionsWidget options;
+    options.setParameters(OutputOptionsWidget::defaults());
+    param.copyConfigurationFrom(options.parameters());
+
+    ConvertList list;
+    list.addTasks({param});
+    QList<qint64> sizes;
+    if (convertAll(list)) {
+        const QStringList files = filesIn(param.outputDir, "dsf");
+        for (const QString &file : files)
+            sizes << QFileInfo(file).size();
+    }
+    return sizes;
+}
+
 void TestConvertList::keepsPauses()
 {
     Disc disc;
     disc.pauseFrames = 30;
-    const DsdPipeParameters without = task(*m_dir, writeDisc(*m_dir, "a.iso", disc),
-                                           DSD_FORMAT_DSF, "without");
-    DsdPipeParameters with = without;
-    with.keepPauses = true;
-    with.outputDir = m_dir->filePath("with");
-    OutputOptionsWidget::saveDefaults(with);
-    OutputOptionsWidget options;
-    options.setParameters(OutputOptionsWidget::defaults());
-    with.copyConfigurationFrom(options.parameters());
+    const QString path = writeDisc(*m_dir, "a.iso", disc);
+    const QList<qint64> plain = sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "plain"));
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "paused");
+    param.keepPauses = true;
+    const QList<qint64> paused = sizesWithSavedOptions(param);
 
-    ConvertList list;
-    list.addTasks({without, with});
-    QVERIFY(convertAll(list));
-
-    const QStringList plain = filesIn(without.outputDir, "dsf");
-    const QStringList paused = filesIn(with.outputDir, "dsf");
     QCOMPARE(plain.size(), 2);
     QCOMPARE(paused.size(), 2);
-    QVERIFY(QFileInfo(paused.at(0)).size() > QFileInfo(plain.at(0)).size());
-    QCOMPARE(QFileInfo(paused.at(1)).size(), QFileInfo(plain.at(1)).size());
+    QVERIFY(paused.at(0) > plain.at(0));
+    QCOMPARE(paused.at(1), plain.at(1));
+}
+
+/** The block that was padded is missing from the first track */
+void TestConvertList::movesPadding()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    const QList<qint64> plain = sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "plain"));
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "moved");
+    param.dsfNoPadding = true;
+    const QList<qint64> moved = sizesWithSavedOptions(param);
+
+    QCOMPARE(plain.size(), 2);
+    QCOMPARE(moved.size(), 2);
+    QCOMPARE(plain.at(0) - moved.at(0), qint64(2 * 4096));
+    QCOMPARE(moved.at(1), plain.at(1));
 }
 
 void TestConvertList::continuesAfterFailure()

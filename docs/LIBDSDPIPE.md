@@ -194,6 +194,14 @@ A pause is what lies between the end of a track and the start of the next one, o
 
 The times in a CUE sheet are positions in a file with the selected tracks one after the other, as in an Edit Master. They are rounded to 1/75 s.
 
+## DSF Without Padding
+
+The audio of a DSF file is a number of whole blocks (`DSF_BLOCK_SIZE_PER_CHANNEL`). Zeros fill the last one, which some players make audible as a click. `dsdpipe_set_dsf_no_padding()` avoids that for the DSF sinks that are added after it.
+
+- Audio that does not fill the last block of a track moves to the start of the next one, so tracks start up to 12 ms early at DSD64. Joined together, the tracks have the same audio as with padding.
+- Still padded: the last selected track, and a track if the one with the next number is not selected.
+- `sink_dsf.c` keeps a file open after `track_end`, until the next track or the end of the run shows where the rest belongs. An error in completing it is an error of the next track.
+
 ## Thread Safety
 
 - `dsdpipe_cancel(pipe)` can be called from any thread and from a signal handler
@@ -232,6 +240,7 @@ int dsdpipe_select_tracks_str(pipe, "1-3,5,7-9");
 int dsdpipe_select_all_tracks(pipe);
 
 // Sinks
+int dsdpipe_set_dsf_no_padding(pipe, no_padding);     // before adding the sink
 int dsdpipe_add_sink_dsf(pipe, path, write_id3);
 int dsdpipe_add_sink_dsdiff(pipe, path, write_dst, edit_master, write_id3);
 int dsdpipe_add_sink_wav(pipe, path, bit_depth, sample_rate);

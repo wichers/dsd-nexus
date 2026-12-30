@@ -55,6 +55,8 @@ struct DsdPipeParameters {
 
     bool keepPauses;            ///< Keep the pause between two tracks, at the end of the first
 
+    bool dsfNoPadding;          ///< Move the end of a track that does not fill a block to the next
+
     // PCM options (WAV/FLAC)
     int pcmBitDepth;            ///< 16, 24, or 32
     int pcmSampleRate;          ///< 0 = auto

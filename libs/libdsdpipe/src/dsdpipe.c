@@ -643,6 +643,7 @@ int dsdpipe_add_sink_dsf(dsdpipe_t *pipe, const char *output_path, bool write_id
     config.path = (char *)output_path;
     config.track_filename_format = pipe->track_filename_format;
     config.opts.dsf.write_id3 = write_id3;
+    config.opts.dsf.no_padding = pipe->dsf_no_padding;
 
     dsdpipe_sink_t *sink = NULL;
     int result = dsdpipe_sink_dsf_create(&sink, &config);
@@ -860,6 +861,16 @@ int dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64)
     }
 
     pipe->pcm_use_fp64 = use_fp64;
+    return DSDPIPE_OK;
+}
+
+int dsdpipe_set_dsf_no_padding(dsdpipe_t *pipe, bool no_padding)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    pipe->dsf_no_padding = no_padding;
     return DSDPIPE_OK;
 }
 

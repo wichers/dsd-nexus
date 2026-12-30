@@ -199,6 +199,39 @@ static void test_full_disk_is_an_error(void **state)
         }
     }
 }
+
+/** Without padding, a track is completed when the next one starts or the run ends */
+static void test_full_disk_without_padding(void **state)
+{
+    (void)state;
+    if (access("/dev/full", W_OK) != 0) {
+        skip();
+    }
+
+    const marker_t markers[] = {
+        {MARK_TRACK_START, 0}, {MARK_TRACK_START, DSD64_RATE / FRAME_RATE}
+    };
+    uint8_t *dsd = make_noise(2 * dsd_frame_bytes(DSD64_RATE, 2), 1);
+    write_dff_audio("in.dff", DSD64_RATE, 2, false, dsd, 2, markers, 2);
+    free(dsd);
+
+    static const char *const files[] = {"out/01.dsf", "out/02.dsf"};
+    for (int i = 0; i < 2; i++) {
+        dsdpipe_t *pipe = dsdpipe_create();
+        assert_non_null(pipe);
+        dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
+        assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_set_dsf_no_padding(pipe, true), DSDPIPE_OK);
+        assert_int_equal(add_dsf(pipe, "out"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+
+        assert_int_equal(remove(files[i]), 0);
+        assert_int_equal(symlink("/dev/full", files[i]), 0);
+        assert_int_not_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+        dsdpipe_destroy(pipe);
+        assert_int_equal(remove(files[i]), 0);
+    }
+}
 #endif
 
 static void test_truncated_source_is_an_error(void **state)
@@ -862,6 +895,7 @@ int main(void)
         pipe_test(test_failing_finalize_is_an_error),
 #ifndef _WIN32
         pipe_test(test_full_disk_is_an_error),
+        pipe_test(test_full_disk_without_padding),
 #endif
         pipe_test(test_truncated_source_is_an_error),
         pipe_test(test_impossible_pcm_rates_are_rejected),

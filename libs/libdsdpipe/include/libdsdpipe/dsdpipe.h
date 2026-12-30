@@ -666,6 +666,23 @@ int DSDPIPE_API dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate);
 int DSDPIPE_API dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64);
 
 /**
+ * @brief Write DSF files without padding between tracks
+ *
+ * The audio of a DSF file is a number of whole blocks. Zeros fill the last one,
+ * which some players make audible as a click. Without padding, the audio that
+ * does not fill the last block (less than 4096 bytes per channel) moves to the
+ * start of the next track. No audio is lost. The last track is still padded, and
+ * so is a track if the one with the next number is not selected.
+ *
+ * Applies to DSF sinks that are added after this call. Off by default.
+ *
+ * @param pipe Pipeline handle
+ * @param no_padding Move the audio instead of padding it
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_dsf_no_padding(dsdpipe_t *pipe, bool no_padding);
+
+/**
  * @brief Set track filename format for output sinks
  *
  * Controls how track filenames are generated from metadata.

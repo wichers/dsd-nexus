@@ -325,6 +325,7 @@ typedef struct dsdpipe_sink_config_s {
     union {
         struct {
             bool write_id3;         /**< Write ID3 tag */
+            bool no_padding;        /**< See dsdpipe_set_dsf_no_padding() */
         } dsf;
         struct {
             bool write_dst;         /**< Keep DST compression */
@@ -467,6 +468,8 @@ struct dsdpipe_s {
 
     /* Filename generation settings */
     dsdpipe_track_format_t track_filename_format;  /**< Track filename format */
+
+    bool dsf_no_padding;            /**< Applied to every DSF sink that is added */
 
     /* Progress */
     dsdpipe_progress_cb progress_callback; /**< Progress callback */

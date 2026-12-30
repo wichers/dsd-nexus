@@ -59,6 +59,7 @@ typedef struct {
     int write_dst;
     int write_id3;
     int keep_pauses;
+    int dsf_no_padding;
     int artist_flag;
     dsdpipe_track_format_t track_format;
     int list_only;
@@ -83,6 +84,7 @@ enum {
     OPT_ID3,
     OPT_NO_ID3,
     OPT_PAUSES,
+    OPT_DSF_NOPAD,
     OPT_XML,
     OPT_CUE,
     OPT_CUESHEET,
@@ -120,6 +122,7 @@ static struct option long_options[] = {
     {"tracks",      required_argument, NULL, 't'},
     {"area",        required_argument, NULL, 'a'},
     {"pauses",      no_argument,       NULL, OPT_PAUSES},
+    {"dsf-nopad",   no_argument,       NULL, OPT_DSF_NOPAD},
     /* Metadata options */
     {"id3",         no_argument,       NULL, OPT_ID3},
     {"no-id3",      no_argument,       NULL, OPT_NO_ID3},
@@ -170,6 +173,10 @@ static void print_convert_help(void)
     printf("DST Options:\n");
     printf("  --dst                   Keep DST compression (DSDIFF only)\n");
     printf("  --decode-dst            Decode DST to raw DSD (default)\n\n");
+
+    printf("DSF Options:\n");
+    printf("  --dsf-nopad             No padding between tracks, against clicks: the last\n");
+    printf("                          milliseconds of a track move to the start of the next\n\n");
 
     printf("Track/Area Selection:\n");
     printf("  -t, --tracks <spec>     Track selection (default: all)\n");
@@ -508,6 +515,7 @@ static int do_convert(const convert_opts_t *opts)
     if ((opts->out_formats & CLI_FORMAT_DSF) && result == DSDPIPE_OK) {
         printf("\n[Sink %d] DSF (ID3: %s)\n", ++sink_count,
                opts->write_id3 ? "enabled" : "disabled");
+        dsdpipe_set_dsf_no_padding(pipe, opts->dsf_no_padding);
         result = dsdpipe_add_sink_dsf(pipe, final_output, opts->write_id3);
         if (result != DSDPIPE_OK)
             cli_error("Failed to configure DSF output: %s",
@@ -867,6 +875,10 @@ int cmd_convert(int argc, char *argv[])
 
         case OPT_PAUSES:
             opts.keep_pauses = 1;
+            break;
+
+        case OPT_DSF_NOPAD:
+            opts.dsf_no_padding = 1;
             break;
 
         /* Metadata */
