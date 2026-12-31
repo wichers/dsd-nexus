@@ -17,7 +17,7 @@ set(LIBSACD_BASE_SOURCES
     src/sacd_input.c
     src/sacd_input_file.c
 )
-set(LIBSACD_SOURCES ${LIBSACD_BASE_SOURCES})
+set(LIBSACD_SOURCES ${LIBSACD_BASE_SOURCES} src/sacd_copy.c)
 
 if(BUILD_PS3DRIVE)
     list(APPEND LIBSACD_SOURCES
@@ -36,6 +36,7 @@ set(LIBSACD_PUBLIC_HEADERS
 # Private headers (in src/)
 set(LIBSACD_PRIVATE_HEADERS
     src/sacd_input.h
+    src/sacd_internal.h
     src/sacd_specification.h
     src/sacd_sector_window.h
     src/sacd_charset.h

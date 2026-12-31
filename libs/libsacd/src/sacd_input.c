@@ -20,6 +20,8 @@
 
 #include "sacd_input.h"
 
+#include <libsacd/sacd.h>
+
 #include <ctype.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -111,6 +113,12 @@ void sacd_input_close(sacd_input_t *input)
     if (input) {
         input->ops->close(input);
     }
+}
+
+void sacd_input_set_interrupt(sacd_input_t *input, bool (*interrupted)(void *arg), void *arg)
+{
+    input->interrupted = interrupted;
+    input->interrupt_arg = arg;
 }
 
 uint32_t sacd_input_total_sectors(sacd_input_t *input)

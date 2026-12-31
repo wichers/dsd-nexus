@@ -40,7 +40,8 @@ typedef enum sacd_input_error {
     SACD_INPUT_ERR_READ_FAILED   = -4,
     SACD_INPUT_ERR_AUTH_FAILED   = -5,
     SACD_INPUT_ERR_NOT_SUPPORTED = -6,
-    SACD_INPUT_ERR_NETWORK       = -7
+    SACD_INPUT_ERR_NETWORK       = -7,
+    SACD_INPUT_ERR_LOST          = -8   /**< The source is gone, so other sectors fail too */
 } sacd_input_error_t;
 
 typedef struct sacd_input_s sacd_input_t;
@@ -63,6 +64,10 @@ typedef struct sacd_input_ops {
 
 struct sacd_input_s {
     const sacd_input_ops_t *ops;
+
+    /** Set by sacd_input_set_interrupt(), or NULL; for sources that can wait for long. */
+    bool (*interrupted)(void *arg);
+    void *interrupt_arg;
 };
 
 /**

@@ -4,6 +4,10 @@
 
 ### Changed for programs that use the libraries
 
+- libsacd: `sacd_get_sound_data()` and `sacd_get_supplementary_data()` return the new `SACD_SOURCE_LOST`
+  instead of `SACD_IO_ERROR` when the network connection is gone, so that no other frame can be read either.
+- libsacd: `sacd_copy_start()` copies a disc to an image on a thread. `sacd_copy_open_input()` and
+  `sacd_init_input()` read the image while it is still being written.
 - libdsdpipe: `dsdpipe_metadata_t` has new fields, `pause_seconds` and `picture`. Programs have to be
   compiled again.
 - libdsdpipe: the metadata of an SACD image has the edited texts of its sidecar file (`Disc.iso.xml`).
