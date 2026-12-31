@@ -10,6 +10,7 @@
 
 #include "detailspanel.h"
 #include "discinfowidget.h"
+#include "pipeline/disccopy.h"
 #include "services/formatting.h"
 
 #include <QDir>
@@ -40,7 +41,10 @@ QString stateText(const ConversionTask &task)
 {
     switch (task.status) {
     case ConversionTask::Queued:    return DetailsPanel::tr("Queued");
-    case ConversionTask::Running:   return DetailsPanel::tr("Converting");
+    case ConversionTask::Running:
+        return task.param.copy && task.param.copy->isRunning()
+                   ? DetailsPanel::tr("Converting while the disc is being copied")
+                   : DetailsPanel::tr("Converting");
     case ConversionTask::Stopping:  return DetailsPanel::tr("Stopping...");
     case ConversionTask::Finished:  return DetailsPanel::tr("Finished");
     case ConversionTask::Failed:    return DetailsPanel::tr("Failed");

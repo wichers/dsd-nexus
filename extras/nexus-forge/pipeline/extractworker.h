@@ -14,7 +14,9 @@
 #include <QObject>
 #include <QString>
 #include <atomic>
+#include <memory>
 
+#include "disccopy.h"
 #include "discinfo.h"
 
 /**
@@ -23,8 +25,8 @@
  * This object must be moved to a QThread via moveToThread().
  * Call run() via QMetaObject::invokeMethod after the thread has started.
  *
- * Reads raw sectors from a PS3 drive (device path) or PS3 network server
- * (host:port) and writes them to an ISO file.
+ * Copies the disc in a PS3 drive (device path) or on a PS3 network server
+ * (host:port) to an ISO file.
  *
  * Each call has a connection of its own that is closed before finished(),
  * because the PS3 server cannot handle two.
@@ -44,6 +46,9 @@ public:
 signals:
     /** @brief The disc was opened; nothing was copied yet */
     void discRead(const DiscInfo &disc);
+
+    /** @brief The copy can be converted from now on */
+    void copyStarted(const std::shared_ptr<DiscCopy> &copy);
 
     /** @brief Sent a few times per second during a copy */
     void progressUpdated(quint64 bytesDone, quint64 bytesTotal, qint64 elapsedMs);

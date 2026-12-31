@@ -23,6 +23,7 @@
 
 #include <QMainWindow>
 
+class AddTaskDialog;
 class ConvertList;
 class DetailsPanel;
 class ExtractDialog;
@@ -77,6 +78,7 @@ private:
     ExtractDialog *m_extractDialog;     //!< Created when first used
 
     void add_files(const QStringList& files);
+    void add_tasks_of(AddTaskDialog& dialog);
     void setup_widgets();
     void setup_menus();
     void setup_toolbar(const QStringList& entries);

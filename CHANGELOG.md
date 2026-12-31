@@ -19,7 +19,8 @@
 ### Added
 
 - **Converting while copying:** a disc in a PS3 drive or on a network server can be converted while it is
-  still being copied. `dsdctl convert --save-iso album.iso` does both.
+  still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
+  extract window is available during the copy.
 - **Network input:** `dsdctl convert` accepts the address of a PS3 server, such as `192.168.1.10:2002`.
 - **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and
   `dsdpipe_set_keep_pauses()` keep what is between two tracks, such as applause. It becomes the end of the

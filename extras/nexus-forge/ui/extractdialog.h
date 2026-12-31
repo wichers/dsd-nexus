@@ -50,6 +50,9 @@ signals:
     /** @brief A copy ended without being cancelled */
     void copyFinished(bool succeeded);
     void addToQueueRequested(const QString &path);
+    /** @brief As above, before the copy is complete */
+    void addCopyToQueueRequested(const QString &path, const DiscInfo &disc,
+                                 const std::shared_ptr<DiscCopy> &copy);
 
 public slots:
     /** @brief Close the window; asks first during a copy */
@@ -62,6 +65,7 @@ private slots:
     void startCopy();
     void cancel();
     void showDisc(const DiscInfo &disc);
+    void addToQueue();
     void showProgress(quint64 bytesDone, quint64 bytesTotal, qint64 elapsedMs);
     void operationFinished(ExtractWorker::Result result, const QString &errorMessage);
     void sourceChanged();
@@ -101,6 +105,9 @@ private:
     QString m_overwriteConfirmed;   ///< File that the user agreed to replace
     QString m_copiedFile;           ///< Result of the last copy
     QString m_copySummary;
+    DiscInfo m_discInfo;            ///< Of the disc that is shown
+    std::shared_ptr<DiscCopy> m_copy;   ///< Only while it runs and is not being cancelled
+    bool m_copyIsQueued;            ///< Whether the running copy was offered to the queue
     RateMeter m_rate;
 
     QWidget *createSource();

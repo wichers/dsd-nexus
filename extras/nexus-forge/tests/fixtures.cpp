@@ -11,10 +11,6 @@
 #include "fixtures.h"
 #include "services/constants.h"
 
-extern "C" {
-#include "iso_builder.h"
-}
-
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -34,25 +30,8 @@ size_t dstFrame(void *opaque, uint32_t /*frame*/, uint8_t *data)
     return size;
 }
 
-} // namespace
-
-void Fixtures::useSettings(const QTemporaryDir &dir)
-{
-    QCoreApplication::setOrganizationName(QStringLiteral("nexus-forge-tests"));
-    QCoreApplication::setApplicationName(QStringLiteral("nexus-forge-tests"));
-    QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.filePath("settings"));
-    QSettings().clear();
-
-    /* Files are sorted as in this language; the C locale of a build server has no such order */
-    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
-
-    QFile constants(QStringLiteral(":/other/constants.xml"));
-    if (!constants.open(QIODevice::ReadOnly) || !Constants::readFile(constants))
-        qFatal("The constants cannot be read");
-}
-
-QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &disc)
+/** Release the result with iso_free() */
+iso_image_t buildDisc(const Fixtures::Disc &disc)
 {
     const int count = qMax(disc.stereoTracks, disc.multichannelTracks);
     QVector<QByteArray> titles;
@@ -82,7 +61,7 @@ QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const
     if (disc.multichannelTracks > 0) {
         iso.multichannel = iso.stereo;
         iso.multichannel.format = FRAME_FORMAT_DST;
-        iso.multichannel.channels = MULTICHANNEL_COUNT;
+        iso.multichannel.channels = Fixtures::MULTICHANNEL_COUNT;
         iso.multichannel.track_count = disc.multichannelTracks;
         if (!dstFrameSize) {
             dstFrameSize = 1000;
@@ -93,10 +72,34 @@ QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const
     if (disc.stereoTracks == 0)
         iso.stereo.channels = 0;
 
-    const QString path = dir.filePath(name);
-    QDir().mkpath(QFileInfo(path).absolutePath());
     iso_image_t image = {};
     iso_build(&iso, &image);
+    return image;
+}
+
+} // namespace
+
+void Fixtures::useSettings(const QTemporaryDir &dir)
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("nexus-forge-tests"));
+    QCoreApplication::setApplicationName(QStringLiteral("nexus-forge-tests"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.filePath("settings"));
+    QSettings().clear();
+
+    /* Files are sorted as in this language; the C locale of a build server has no such order */
+    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+
+    QFile constants(QStringLiteral(":/other/constants.xml"));
+    if (!constants.open(QIODevice::ReadOnly) || !Constants::readFile(constants))
+        qFatal("The constants cannot be read");
+}
+
+QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &disc)
+{
+    const QString path = dir.filePath(name);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    iso_image_t image = buildDisc(disc);
     if (!iso_write(&image, path.toUtf8().constData(), 0, 0))
         qFatal("The test disc cannot be written");
     iso_free(&image);
@@ -121,6 +124,37 @@ DsdPipeParameters Fixtures::task(const QTemporaryDir &dir, const QString &source
     param.sourceType = param.disc.sourceType;
     param.outputFormats = formats;
     param.outputDir = dir.filePath(outputFolder);
+    return param;
+}
+
+Fixtures::HeldCopy::HeldCopy(const QTemporaryDir &dir, const QString &name, const Disc &contents)
+    : path(dir.filePath(name))
+    , m_image(buildDisc(contents))
+    , m_gate(gate_create(&m_image, m_image.stereo.audio_end, m_image.stereo.audio_end))
+{
+    sacd_t *source = gate_open_disc(m_gate);
+    disc = DiscInfo::read(source);
+    copy = std::make_shared<DiscCopy>(source, path);
+}
+
+Fixtures::HeldCopy::~HeldCopy()
+{
+    copy->cancel();
+    gate_open(m_gate); /* the end of the copy waits for its drive */
+    copy.reset();
+    gate_destroy(m_gate);
+    iso_free(&m_image);
+}
+
+DsdPipeParameters Fixtures::HeldCopy::task(const QTemporaryDir &dir, uint32_t formats) const
+{
+    DsdPipeParameters param;
+    param.source = path;
+    param.copy = copy;
+    param.disc = disc;
+    param.sourceType = disc.sourceType;
+    param.outputFormats = formats;
+    param.outputDir = dir.filePath("out");
     return param;
 }
 

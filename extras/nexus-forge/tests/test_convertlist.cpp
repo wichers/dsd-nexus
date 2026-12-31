@@ -40,6 +40,9 @@ private slots:
     void showsEveryState();
     void keepsPauses();
     void movesPadding();
+    void convertsWhileCopying();
+    void failsWithTheCopy();
+    void stopsWithoutTheCopy();
 
 private:
     QList<qint64> sizesWithSavedOptions(DsdPipeParameters param);
@@ -59,6 +62,12 @@ private:
         QSignalSpy stopped(&list, &ConvertList::stopped);
         list.start();
         return stopped.count() == 1 || stopped.wait(60000);
+    }
+
+    static QByteArray contents(const QString &path)
+    {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     }
 
     static void select(ConvertList &list, int row)
@@ -134,6 +143,91 @@ void TestConvertList::movesPadding()
     QCOMPARE(moved.size(), 2);
     QCOMPARE(plain.at(0) - moved.at(0), qint64(2 * 4096));
     QCOMPARE(moved.at(1), plain.at(1));
+}
+
+void TestConvertList::convertsWhileCopying()
+{
+    HeldCopy held(*m_dir, "copy.iso");
+    DetailsPanel panel;
+    ConvertList list;
+    connect(&list, &ConvertList::tasksChanged, &panel,
+            [&]() { panel.showTask(list.currentTask()); });
+    list.addTasks({held.task(*m_dir, DSD_FORMAT_DSF)});
+    QSignalSpy stopped(&list, &ConvertList::stopped);
+    list.start();
+    QTRY_VERIFY(list.currentTask()->stats.progress().totalPercent > 0.0);
+    QVERIFY(!QFile::exists(held.path));
+
+    held.open();
+    QVERIFY(stopped.count() == 1 || stopped.wait(60000));
+    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 1);
+    QCOMPARE(held.copy->wait(60000), SACD_COPY_COMPLETE);
+    select(list, 0);
+    const QStringList files = filesIn(list.currentTask()->outputPath, "dsf");
+    QCOMPARE(files.size(), 2);
+
+    /* As from the finished image, and as when it is converted again */
+    ConvertList other;
+    other.addTasks({task(*m_dir, held.path, DSD_FORMAT_DSF, "other")});
+    QVERIFY(convertAll(other));
+    stopped.clear();
+    list.retrySelectedItems();
+    QVERIFY(stopped.count() == 1 || stopped.wait(60000));
+    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 1);
+    const QStringList again = filesIn(list.currentTask()->outputPath, "dsf");
+    const QStringList expected = filesIn(m_dir->filePath("other"), "dsf");
+    QCOMPARE(again.size(), 2);
+    QCOMPARE(expected.size(), 2);
+    for (int i = 0; i < 2; ++i) {
+        QVERIFY(contents(files.at(i)) == contents(expected.at(i)));
+        QVERIFY(contents(again.at(i)) == contents(expected.at(i)));
+    }
+    list.clear();
+}
+
+void TestConvertList::failsWithTheCopy()
+{
+    HeldCopy held(*m_dir, "copy.iso");
+    ConvertList list;
+    list.addTasks({held.task(*m_dir, DSD_FORMAT_DSF),
+                   task(*m_dir, writeDisc(*m_dir, "a.iso"), DSD_FORMAT_DSF, "two")});
+    QSignalSpy stopped(&list, &ConvertList::stopped);
+    list.start();
+    QTRY_VERIFY(list.currentTask()->stats.progress().totalPercent > 0.0);
+    held.fail();
+    QVERIFY(stopped.count() == 1 || stopped.wait(60000));
+    QCOMPARE(list.countWithStatus(ConversionTask::Failed), 1);
+    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 1);
+    select(list, 0);
+    QCOMPARE(list.currentTask()->error, held.copy->failure());
+    QVERIFY(!held.copy->failure().isEmpty());
+
+    /* An older image with this name is not taken for the copy */
+    writeDisc(*m_dir, "copy.iso");
+    list.retryFailed();
+    QTRY_VERIFY(!list.isBusy());
+    QCOMPARE(list.countWithStatus(ConversionTask::Failed), 1);
+    list.clear();
+}
+
+void TestConvertList::stopsWithoutTheCopy()
+{
+    HeldCopy held(*m_dir, "copy.iso");
+    ConvertList list;
+    list.addTasks({held.task(*m_dir, DSD_FORMAT_DSF)});
+    QSignalSpy stopped(&list, &ConvertList::stopped);
+    list.start();
+    QTRY_VERIFY(list.currentTask()->stats.progress().totalPercent > 0.0);
+    list.stop();
+    QVERIFY(stopped.count() == 1 || stopped.wait(60000));
+    QCOMPARE(list.countWithStatus(ConversionTask::Queued), 1);
+    QCOMPARE(held.copy->wait(0), SACD_COPY_RUNNING);
+
+    held.open();
+    QCOMPARE(held.copy->wait(60000), SACD_COPY_COMPLETE);
+    QVERIFY(convertAll(list));
+    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 1);
+    list.clear();
 }
 
 void TestConvertList::continuesAfterFailure()

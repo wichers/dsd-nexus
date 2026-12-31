@@ -233,6 +233,19 @@ void AddTaskDialog::addFile(const QString &path)
     });
 }
 
+void AddTaskDialog::addCopy(const QString &path, const DiscInfo &disc,
+                            const std::shared_ptr<DiscCopy> &copy)
+{
+    SourceFile file;
+    file.path = path;
+    file.copy = copy;
+    m_files.append(file);
+    m_fileList->addItem(QFileInfo(path).fileName());
+    fileRead(path, disc, QString());
+    if (m_fileList->currentRow() < 0)
+        m_fileList->setCurrentRow(0);
+}
+
 void AddTaskDialog::fileRead(const QString &path, const DiscInfo &disc, const QString &error)
 {
     for (int i = 0; i < m_files.size(); ++i) {
@@ -423,6 +436,7 @@ DsdPipeParameters AddTaskDialog::parametersOf(const SourceFile &file,
 {
     DsdPipeParameters param = settings;
     param.source = file.path;
+    param.copy = file.copy;
     param.sourceType = file.disc.sourceType;
     param.channelType = file.channelType;
     param.disc = file.disc;

@@ -30,6 +30,10 @@
 
 #include <libsacd/sacd.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define ISO_SECTOR 2048
 #define ISO_MASTER_TOC_LSN 510
 #define ISO_MASTER_TOC_STEP 10      /* Between its three copies */
@@ -108,5 +112,9 @@ void iso_default_disc(iso_disc_t *disc, frame_format_t stereo_format);
 
 /** Frame data that is different for each frame; opaque points to an iso_area_t */
 size_t iso_pattern_frame(void *opaque, uint32_t frame, uint8_t *data);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* TESTS_ISO_BUILDER_H */

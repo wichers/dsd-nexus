@@ -28,6 +28,7 @@ set(NEXUS_PIPELINE_SOURCES
     pipeline/dsdpipeparameters.cpp
     pipeline/dsdconverter.cpp
     pipeline/dsdworker.cpp
+    pipeline/disccopy.cpp
     pipeline/discinfo.cpp
     pipeline/progressstats.cpp
     pipeline/extractworker.cpp
