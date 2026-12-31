@@ -111,7 +111,8 @@ static void json_print_string(const char *key, const char *value, bool comma)
  * Text output
  * ========================================================================== */
 
-static void print_info_text(dsdpipe_t *pipe, bool verbose)
+/** @param disc  NULL if the input is not an SACD */
+static void print_info_text(dsdpipe_t *pipe, const cli_disc_t *disc, bool verbose)
 {
     dsdpipe_metadata_t meta;
     dsdpipe_format_t format;
@@ -135,6 +136,8 @@ static void print_info_text(dsdpipe_t *pipe, bool verbose)
             printf("  Catalog:       %s\n", meta.catalog_number);
         if (meta.disc_total > 1)
             printf("  Disc:          %d of %d\n", meta.disc_number, meta.disc_total);
+        if (disc)
+            printf("  Hybrid:        %s\n", disc->is_hybrid ? "yes, also has a CD layer" : "no");
         printf("\n");
         dsdpipe_metadata_free(&meta);
     }
@@ -193,7 +196,8 @@ static void print_info_text(dsdpipe_t *pipe, bool verbose)
  * JSON output
  * ========================================================================== */
 
-static void print_info_json(dsdpipe_t *pipe)
+/** @param disc  NULL if the input is not an SACD */
+static void print_info_json(dsdpipe_t *pipe, const cli_disc_t *disc)
 {
     dsdpipe_metadata_t meta;
     dsdpipe_format_t format;
@@ -211,7 +215,8 @@ static void print_info_json(dsdpipe_t *pipe)
         json_print_string("genre", meta.genre, true);
         json_print_string("catalog_number", meta.catalog_number, true);
         printf("    \"disc_number\": %d,\n", meta.disc_number);
-        printf("    \"disc_total\": %d\n", meta.disc_total);
+        printf("    \"disc_total\": %d,\n", meta.disc_total);
+        printf("    \"hybrid\": %s\n", !disc ? "null" : disc->is_hybrid ? "true" : "false");
         dsdpipe_metadata_free(&meta);
     }
     printf("  },\n");
@@ -262,22 +267,11 @@ static int do_info(const info_opts_t *opts)
     dsdpipe_t *pipe = NULL;
     cli_input_type_t in_type;
     dsdpipe_channel_type_t channel_type = DSDPIPE_CHANNEL_STEREO;
+    cli_disc_t disc;
     int result;
 
-    /* Parse area type */
-    if (opts->area) {
-        if (sa_strcasecmp(opts->area, "stereo") == 0 ||
-            sa_strcasecmp(opts->area, "2ch") == 0) {
-            channel_type = DSDPIPE_CHANNEL_STEREO;
-        } else if (sa_strcasecmp(opts->area, "multichannel") == 0 ||
-                   sa_strcasecmp(opts->area, "multi") == 0 ||
-                   sa_strcasecmp(opts->area, "5.1") == 0) {
-            channel_type = DSDPIPE_CHANNEL_MULTICHANNEL;
-        } else {
-            cli_error("Unknown area type: %s (use 'stereo' or 'multichannel')",
-                      opts->area);
-            return 1;
-        }
+    if (cli_parse_area(opts->area, "'stereo' or 'multichannel'", &channel_type) != 0) {
+        return 1;
     }
 
     /* Create pipeline */
@@ -293,6 +287,12 @@ static int do_info(const info_opts_t *opts)
     switch (in_type) {
     case CLI_INPUT_SACD:
     case CLI_INPUT_PS3_DEVICE:
+        /* Before the pipeline has the drive open */
+        if (cli_read_disc(opts->input_path, NULL, &disc) != 0) {
+            cli_error("Failed to read the disc: %s", opts->input_path);
+            dsdpipe_destroy(pipe);
+            return 1;
+        }
         result = dsdpipe_set_source_sacd(pipe, opts->input_path, channel_type);
         break;
     case CLI_INPUT_DSF:
@@ -317,9 +317,9 @@ static int do_info(const info_opts_t *opts)
 
     /* Print information */
     if (opts->json_output) {
-        print_info_json(pipe);
+        print_info_json(pipe, cli_is_disc(in_type) ? &disc : NULL);
     } else {
-        print_info_text(pipe, opts->verbose);
+        print_info_text(pipe, cli_is_disc(in_type) ? &disc : NULL, opts->verbose);
     }
 
     dsdpipe_destroy(pipe);

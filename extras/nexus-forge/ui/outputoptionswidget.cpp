@@ -192,9 +192,9 @@ QWidget *OutputOptionsWidget::createDsdOptions()
                                  "player can play them."));
     m_cboId3Version = new QComboBox(group);
     m_cboId3Version->setObjectName("id3Version");
-    m_cboId3Version->addItem(tr("ID3v2.4"), 4);
     m_cboId3Version->addItem(tr("ID3v2.3"), 3);
-    m_cboId3Version->setToolTip(tr("Choose ID3v2.3 if a player does not show the tags."));
+    m_cboId3Version->addItem(tr("ID3v2.4"), 4);
+    m_cboId3Version->setToolTip(tr("More players can read ID3v2.3. ID3v2.4 has a few more texts."));
     auto *id3 = new QHBoxLayout();
     id3->addWidget(m_chkWriteId3, 1);
     id3->addWidget(m_cboId3Version);

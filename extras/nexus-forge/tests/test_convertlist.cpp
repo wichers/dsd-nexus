@@ -13,6 +13,8 @@
 #include "ui/detailspanel.h"
 #include "ui/outputoptionswidget.h"
 
+#include <libdsdpipe/dsdpipe.h>
+
 #include <QDir>
 #include <QLabel>
 #include <QSignalSpy>
@@ -31,6 +33,7 @@ private slots:
         useSettings(*m_dir);
     }
     void convertsToAlbumFolder();
+    void convertsBothAreasToOneAlbumFolder();
     void continuesAfterFailure();
     void retriesOnlyFailedTasks();
     void convertsInListOrder();
@@ -101,6 +104,41 @@ void TestConvertList::convertsToAlbumFolder()
     QCOMPARE(done->stats.progress().totalPercent, 100.0);
 }
 
+void TestConvertList::convertsBothAreasToOneAlbumFolder()
+{
+    Disc disc;
+    disc.stereoTracks = 1;
+    disc.multichannelTracks = 1;
+    disc.dstFrameSize = 1000;
+    /* DST frames are copied as they are, because the disc has none that can be decoded */
+    DsdPipeParameters stereo = task(*m_dir, writeDisc(*m_dir, "a.iso", disc), DSD_FORMAT_DSDIFF);
+    stereo.writeDst = true;
+    stereo.albumFolder = std::make_shared<AlbumFolder>();
+    DsdPipeParameters multichannel = stereo;
+    multichannel.channelType = DSDPIPE_CHANNEL_MULTICHANNEL;
+    DsdPipeParameters elsewhere = multichannel;
+    elsewhere.outputDir = m_dir->filePath("elsewhere");
+
+    ConvertList list;
+    list.addTasks({stereo, multichannel, stereo, elsewhere});
+    QVERIFY(convertAll(list));
+
+    const auto folder = [&list](int row) {
+        select(list, row);
+        if (list.currentTask()->status != ConversionTask::Finished)
+            return list.currentTask()->error;
+        return list.currentTask()->outputPath;
+    };
+    const QString album = QFileInfo(folder(0)).path();
+    QVERIFY(album.startsWith(stereo.outputDir + '/'));
+    QCOMPARE(folder(0), album + "/Stereo");
+    QCOMPARE(folder(1), album + "/Multi-channel");
+    /* Converted again, without touching the first files */
+    QCOMPARE(folder(2), album + "/Stereo (1)");
+    QVERIFY(folder(3).startsWith(elsewhere.outputDir + '/'));
+    QVERIFY(folder(3).endsWith("/Multi-channel"));
+}
+
 /** Sizes of the DSF files after the options were saved as defaults, shown and used */
 QList<qint64> TestConvertList::sizesWithSavedOptions(DsdPipeParameters param)
 {
@@ -154,9 +192,9 @@ void TestConvertList::movesPadding()
 void TestConvertList::writesId3Version()
 {
     const QString path = writeDisc(*m_dir, "a.iso");
-    QCOMPARE(sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "v24")).size(), 2);
-    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "v23");
-    param.id3Version = 3;
+    QCOMPARE(sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "v23")).size(), 2);
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "v24");
+    param.id3Version = 4;
     QCOMPARE(sizesWithSavedOptions(param).size(), 2);
 
     const auto count = [this](const QString &folder, const char *header) {

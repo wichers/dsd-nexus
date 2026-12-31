@@ -36,6 +36,7 @@ OptionsDialog::OptionsDialog(QWidget *parent)
     m_cboArea->setObjectName("area");
     m_cboArea->addItem(tr("Stereo"), int(DSDPIPE_CHANNEL_STEREO));
     m_cboArea->addItem(tr("Multichannel"), int(DSDPIPE_CHANNEL_MULTICHANNEL));
+    m_cboArea->addItem(tr("Both"), BOTH_AREAS);
     m_cboArea->setToolTip(tr("For discs that have both"));
     m_cboArea->setCurrentIndex(qMax(0, m_cboArea->findData(preferredChannelType())));
     m_options->setParameters(OutputOptionsWidget::defaults());

@@ -18,6 +18,9 @@
 
 ### Changed
 
+- **ID3v2.3 tags:** DSF, DSDIFF and ID3 files now get ID3v2.3 tags, because some players and converters cannot
+  read ID3v2.4. For ID3v2.4, use `dsdctl convert --id3-version 2.4`, the choice next to *Write ID3 tags* in
+  Nexus Forge, or `dsdpipe_set_id3_version()`. `sacd-vfs` still uses ID3v2.4.
 - **Louder WAV and FLAC files:** the volume is raised by 6 dB, so that an SACD has the level of a CD. For the
   level of earlier versions, use `dsdctl convert --volume 0`, set *Volume* to 0 dB in *File > Options* of Nexus
   Forge, or call `dsdpipe_set_pcm_volume()`.
@@ -34,14 +37,16 @@
   convert to WAV and FLAC with a low-pass filter from a file. It has the format of the filters for the SACD
   plugin of foobar2000.
 - **Sample rates in Nexus Forge:** 44.1, 48, 96, 192 and 352.8 kHz can be chosen too.
-- **Preferred area in Nexus Forge:** *File > Options* sets whether a disc with both areas starts with stereo or
-  multichannel.
+- **Preferred area in Nexus Forge:** *File > Options* sets whether a disc with both areas starts with stereo,
+  multichannel or both.
+- **Both areas at once:** `dsdctl convert --area both`, and *Both* in Nexus Forge, also as *Preferred area*,
+  convert stereo and multichannel into their own folders of one album folder.
+- **Hybrid discs:** `dsdctl info` shows whether a disc also has a CD layer; `--json` has it as `hybrid`.
+- **Area in the queue of Nexus Forge:** the *Tracks* column names the area if the disc has both.
 - **Converting while copying:** a disc in a PS3 drive or on a network server can be converted while it is
   still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
   extract window is available during the copy.
 - **Network input:** `dsdctl convert` accepts the address of a PS3 server, such as `192.168.1.10:2002`.
-- **ID3v2.3 tags:** `dsdctl convert --id3-version 2.3`, a choice next to *Write ID3 tags* in Nexus Forge and
-  `dsdpipe_set_id3_version()` are for players that cannot read ID3v2.4, which stays the default.
 - **Disc log:** `dsdctl convert --disc-log`, *Write a disc log* in Nexus Forge and `dsdpipe_set_disc_log()`
   write a text file next to the tracks that names the damaged and missing ones.
 - **Log file:** `dsdctl convert --log <file>` and `dsdctl extract --log <file>` write all messages to a file.

@@ -129,16 +129,31 @@ one window for all files.
 - **No padding between DSF tracks** is for players that click between tracks. The last milliseconds of
   a track move to the start of the next one. The last track, and one whose next track is not chosen,
   stay as they are.
-- **ID3v2.3** next to *Write ID3 tags* is for players that do not show the tags. A few texts that only
-  ID3v2.4 has, such as the mood, are left out.
+- The tags are **ID3v2.3**, because some players and converters cannot read ID3v2.4. A few texts that
+  only ID3v2.4 has, such as the mood, are left out, and an original release date becomes a year. Choose
+  *ID3v2.4* next to *Write ID3 tags*, or `dsdctl convert --id3-version 2.4`, to keep them. The files in
+  `sacd-vfs` always have ID3v2.4 tags.
 - **Write a disc log** makes a [text file](#disc-log) in the album folder.
 - Tags of an SACD image that were edited through `sacd-vfs` are used for the output and its names.
 - The cover is the one in the tags, or else an image next to the source: with the name of the source,
   `cover` or `folder`, as `.jpg`, `.jpeg` or `.png`. WAV files get no cover.
-- The area (stereo or multichannel) and the tracks are chosen for each file. Only the areas that the
-  disc has can be chosen. A disc with both starts with the *Preferred area* of *File > Options*.
+- The area (stereo, multichannel or [both](#both-areas-of-a-disc)) and the tracks are chosen for each
+  file. Only the areas that the disc has can be chosen. A disc with both starts with the *Preferred
+  area* of *File > Options*.
 - **Add to Queue** is available when nothing is missing; the line at the bottom says what is. That
   line also shows the expected size of the output. With FLAC this is an upper limit.
+
+### Both areas of a disc
+
+**Both** adds a task for each area. `dsdctl convert --area both` converts one after the other.
+
+| Case | Folder of the files |
+|---|---|
+| Both areas | `Stereo` and `Multi-channel` in one album folder, each with its own CUE sheet, XML file and disc log |
+| One area, or a disc that has only one | The album folder itself |
+
+- `--tracks` of `dsdctl` applies to both areas. In Nexus Forge the tracks are chosen for each area.
+- If one area fails, the other is still converted. `dsdctl` then ends with an error status.
 
 ### Disc information
 
@@ -199,6 +214,6 @@ file. The window does not block the queue.
 - The copy shows its current and average speed, and the elapsed and remaining time.
 - It does not start if the disk has too little free space. An existing file stays as it is until the
   copy is complete.
-- **Add to Queue** works as soon as the copy has started. To convert both areas, add the disc twice.
+- **Add to Queue** works as soon as the copy has started. Both areas can be chosen.
 - The last sources that worked are remembered.
 - **Authenticate Drive** and **Pair Drive** are for a PS3 drive that is connected to the computer.

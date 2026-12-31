@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <libdsdpipe/dsdpipe.h>
+#include <libsacd/sacd.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -167,6 +168,33 @@ cli_input_type_t cli_detect_input_type(const char *path);
  * Get display name for input type.
  */
 const char *cli_input_type_name(cli_input_type_t type);
+
+/** Whether the input is an SACD, which has areas */
+bool cli_is_disc(cli_input_type_t type);
+
+/* ==========================================================================
+ * Discs
+ * ========================================================================== */
+
+typedef struct {
+    bool has_stereo;
+    bool has_multichannel;
+    bool is_hybrid;             /* Also has a CD layer */
+} cli_disc_t;
+
+/**
+ * Read what is on an SACD.
+ * @param copy  Read from this copy of the disc, or NULL to open the path
+ * @return 0 on success, -1 if the disc cannot be read
+ */
+int cli_read_disc(const char *path, sacd_copy_t *copy, cli_disc_t *disc);
+
+/**
+ * Parse the name of one area. Prints an error if it is unknown.
+ * @param known  Names for the error message
+ * @return 0 on success, -1 if unknown
+ */
+int cli_parse_area(const char *str, const char *known, dsdpipe_channel_type_t *area);
 
 /* ==========================================================================
  * Progress display

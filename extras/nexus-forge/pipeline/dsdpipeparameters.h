@@ -36,6 +36,18 @@ enum DsdOutputFormat : uint32_t {
 };
 
 /**
+ * @brief Album folder that the tasks for both areas of a disc share
+ *
+ * Only the conversion thread uses it. The first task to run chooses the folder. A task whose
+ * settings were changed since then chooses another one.
+ */
+struct AlbumFolder {
+    QString path;               ///< Empty until it is chosen
+    QString outputDir;          ///< Settings that it was chosen with
+    int albumFormat = 0;
+};
+
+/**
  * @brief Parameters for a single DSD conversion task
  *
  * Each task in the queue has one DsdPipeParameters object describing
@@ -53,6 +65,7 @@ struct DsdPipeParameters {
 
     // SACD-specific
     int channelType;            ///< DSDPIPE_CHANNEL_STEREO (0) or MULTICHANNEL (1)
+    std::shared_ptr<AlbumFolder> albumFolder; ///< Set if the other area is converted as well
 
     // Track selection
     QString trackSpec;          ///< "all", "1-5", "1,3,5"

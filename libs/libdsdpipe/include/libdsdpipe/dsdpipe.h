@@ -123,7 +123,7 @@ typedef enum dsdpipe_sink_type_e {
     DSDPIPE_SINK_PRINT,            /**< Human-readable text output */
     DSDPIPE_SINK_XML,              /**< XML metadata export */
     DSDPIPE_SINK_CUE,              /**< CUE sheet generation */
-    DSDPIPE_SINK_ID3               /**< ID3v2.4 tag file */
+    DSDPIPE_SINK_ID3               /**< ID3 tag file */
 } dsdpipe_sink_type_t;
 
 /**
@@ -617,7 +617,7 @@ int DSDPIPE_API dsdpipe_add_sink_cue_tracks(dsdpipe_t *pipe,
                           const char *extension);
 
 /**
- * @brief Add an ID3v2.4 tag sink
+ * @brief Add an ID3 tag sink
  *
  * Writes the tags that DSF and DSDIFF files would get as separate files. Per
  * track, the file has the name of the track (see dsdpipe_set_track_filename_format())
@@ -634,6 +634,8 @@ int DSDPIPE_API dsdpipe_add_sink_id3(dsdpipe_t *pipe,
 
 /**
  * @brief Render ID3v2.4 tag to buffer
+ *
+ * Always ID3v2.4, whatever dsdpipe_set_id3_version() chose for the sinks.
  *
  * Creates an ID3v2.4 tag from metadata that can be embedded directly
  * in DSF or DSDIFF files.
@@ -788,16 +790,19 @@ int DSDPIPE_API dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64);
  */
 int DSDPIPE_API dsdpipe_set_dsf_no_padding(dsdpipe_t *pipe, bool no_padding);
 
+/** Default of dsdpipe_set_id3_version() */
+#define DSDPIPE_DEFAULT_ID3_VERSION 3
+
 /**
  * @brief Choose the version of the ID3 tags
  *
- * Some players only read ID3v2.3. It has no frame for some texts of ID3v2.4,
- * such as the mood; these are left out.
+ * Some players and converters only read ID3v2.3. It has no frame for some
+ * texts of ID3v2.4, such as the mood; these are left out.
  *
  * Applies to DSF, DSDIFF and ID3 sinks that are added after this call.
  *
  * @param pipe Pipeline handle
- * @param version 3 for ID3v2.3 or 4 for ID3v2.4 (default)
+ * @param version 3 for ID3v2.3 (default) or 4 for ID3v2.4
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_set_id3_version(dsdpipe_t *pipe, int version);

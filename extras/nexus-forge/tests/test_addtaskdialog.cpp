@@ -38,6 +38,7 @@ private slots:
     void keepsChoicesOfEachFile();
     void offersOnlyExistingAreas();
     void startsWithPreferredArea();
+    void addsBothAreas();
     void searchesFolders();
     void needsFormatAndTracks();
     void closesWhileReading();
@@ -60,6 +61,19 @@ private:
     static void showFile(const AddTaskDialog &dialog, int row)
     {
         dialog.findChild<QListWidget *>()->setCurrentRow(row);
+    }
+    static void chooseArea(const AddTaskDialog &dialog, const QString &name)
+    {
+        /* The buttons of the file that was shown before can still exist, but are hidden */
+        QCoreApplication::processEvents();
+        const QList<QRadioButton *> buttons = dialog.findChildren<QRadioButton *>();
+        for (QRadioButton *button : buttons) {
+            if (button->isVisible() && button->text().startsWith(name)) {
+                button->click();
+                return;
+            }
+        }
+        QFAIL("The area cannot be chosen");
     }
     static void setTrackSelected(const AddTaskDialog &dialog, int row, bool selected)
     {
@@ -102,9 +116,7 @@ void TestAddTaskDialog::keepsChoicesOfEachFile()
 
     setTrackSelected(dialog, 0, false);
     showFile(dialog, 1);
-    const QList<QRadioButton *> areas = dialog.findChildren<QRadioButton *>();
-    QVERIFY(areas.size() >= 2);
-    areas.last()->click();
+    chooseArea(dialog, "Multichannel");
     QCOMPARE(dialog.findChild<QTreeWidget *>()->topLevelItemCount(), 3);
     setTrackSelected(dialog, 2, false);
     showFile(dialog, 0);
@@ -149,6 +161,49 @@ void TestAddTaskDialog::startsWithPreferredArea()
     const QList<DsdPipeParameters> list = dialog.parameters();
     QCOMPARE(list.at(0).channelType, int(DSDPIPE_CHANNEL_MULTICHANNEL));
     QCOMPARE(list.at(1).channelType, int(DSDPIPE_CHANNEL_STEREO));
+}
+
+void TestAddTaskDialog::addsBothAreas()
+{
+    OptionsDialog options;
+    auto *area = options.findChild<QComboBox *>("area");
+    area->setCurrentIndex(area->findData(OptionsDialog::BOTH_AREAS));
+    options.accept();
+
+    Disc both;
+    both.multichannelTracks = 3;
+    AddTaskDialog dialog;
+    dialog.show();
+    dialog.addPaths({writeDisc(*m_dir, "a.iso", both), writeDisc(*m_dir, "b.iso")});
+    QTRY_VERIFY(canAdd(dialog));
+    QCOMPARE(dialog.findChild<QTreeWidget *>()->topLevelItemCount(), 5);
+
+    /* Row 2 is the first multichannel track */
+    setTrackSelected(dialog, 2, false);
+    QList<DsdPipeParameters> list = dialog.parameters();
+    QCOMPARE(list.size(), 3);
+    QCOMPARE(list.at(0).channelType, int(DSDPIPE_CHANNEL_STEREO));
+    QCOMPARE(list.at(0).selectedTrackCount(), 2);
+    QCOMPARE(list.at(1).channelType, int(DSDPIPE_CHANNEL_MULTICHANNEL));
+    QCOMPARE(list.at(1).selectedTrackCount(), 2);
+    QVERIFY(!list.at(1).isTrackSelected(1));
+    QVERIFY(list.at(0).albumFolder);
+    QVERIFY(list.at(0).albumFolder == list.at(1).albumFolder);
+    QVERIFY(!list.at(2).albumFolder);
+
+    /* An area without tracks is not converted, and the other needs no folder of its own */
+    setTrackSelected(dialog, 0, false);
+    setTrackSelected(dialog, 1, false);
+    list = dialog.parameters();
+    QCOMPARE(list.size(), 2);
+    QCOMPARE(list.at(0).channelType, int(DSDPIPE_CHANNEL_MULTICHANNEL));
+    QVERIFY(!list.at(0).albumFolder);
+
+    chooseArea(dialog, "Stereo");
+    QCOMPARE(dialog.findChild<QTreeWidget *>()->topLevelItemCount(), 2);
+    QCOMPARE(dialog.parameters().size(), 1);
+    chooseArea(dialog, "Both");
+    QCOMPARE(dialog.findChild<QTreeWidget *>()->topLevelItemCount(), 5);
 }
 
 void TestAddTaskDialog::searchesFolders()
@@ -203,7 +258,7 @@ void TestAddTaskDialog::addsCopy()
     QTRY_VERIFY(canAdd(dialog));
 
     showFile(dialog, 0);
-    dialog.findChildren<QRadioButton *>().last()->click();
+    chooseArea(dialog, "Multichannel");
     setTrackSelected(dialog, 0, false);
     const QList<DsdPipeParameters> list = dialog.parameters();
     QCOMPARE(list.size(), 2);

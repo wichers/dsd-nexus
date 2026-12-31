@@ -31,7 +31,7 @@ class QTreeWidgetItem;
 /**
  * @brief Adds files to the queue
  *
- * The output settings apply to all files; the area and the tracks are chosen
+ * The output settings apply to all files; the areas and the tracks are chosen
  * for each file. Files are read on a worker thread.
  */
 class AddTaskDialog : public QDialog
@@ -51,7 +51,7 @@ public:
     /** @brief Add a disc that is still being copied, without reading it again */
     void addCopy(const QString &path, const DiscInfo &disc, const std::shared_ptr<DiscCopy> &copy);
 
-    /** @brief One entry for each readable file with selected tracks */
+    /** @brief One entry for each chosen area with selected tracks of each readable file */
     QList<DsdPipeParameters> parameters() const;
 
 private slots:
@@ -68,7 +68,7 @@ private:
         QString error;
         DiscInfo disc;
         std::shared_ptr<DiscCopy> copy;
-        int channelType = 0;
+        QList<int> channelTypes;                ///< Of the chosen areas
         QHash<int, QSet<int>> skippedTracks;    ///< By channel type
     };
 
@@ -97,8 +97,8 @@ private:
     void showTracks(const SourceFile *file);
     void updateTrackCount(const SourceFile *file);
     void selectAllTracks(bool selected);
-    DsdPipeParameters parametersOf(const SourceFile &file,
-                                   const DsdPipeParameters &settings) const;
+    QList<DsdPipeParameters> parametersOf(const SourceFile &file,
+                                          const DsdPipeParameters &settings) const;
     QString problem() const;
 };
 

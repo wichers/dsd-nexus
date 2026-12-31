@@ -38,7 +38,9 @@
 
 namespace {
 
-enum TrackColumns { COL_NUMBER, COL_TITLE, COL_PERFORMER, COL_DURATION, COL_ISRC };
+enum TrackColumns { COL_NUMBER, COL_AREA, COL_TITLE, COL_PERFORMER, COL_DURATION, COL_ISRC };
+
+constexpr int CHANNEL_TYPE_ROLE = Qt::UserRole;
 
 /** Files as they are, folders replaced by the DSD files inside */
 QStringList findFiles(const QStringList &paths)
@@ -146,8 +148,8 @@ QWidget *AddTaskDialog::createDiscView()
     m_areaLayout = new QHBoxLayout();
 
     m_trackList = new QTreeWidget(group);
-    m_trackList->setHeaderLabels({tr("#"), tr("Title"), tr("Performer"), tr("Duration"),
-                                  tr("ISRC")});
+    m_trackList->setHeaderLabels({tr("#"), tr("Area"), tr("Title"), tr("Performer"),
+                                  tr("Duration"), tr("ISRC")});
     m_trackList->setRootIsDecorated(false);
     m_trackList->setAlternatingRowColors(true);
     m_trackList->setUniformRowHeights(true);
@@ -258,8 +260,13 @@ void AddTaskDialog::fileRead(const QString &path, const DiscInfo &disc, const QS
         file.state = disc.isValid() ? SourceFile::Ready : SourceFile::Unreadable;
         if (disc.isValid()) {
             const int preferred = OptionsDialog::preferredChannelType();
-            file.channelType = disc.area(preferred) ? preferred
-                                                    : disc.areas.first().channelType;
+            file.channelTypes.clear();
+            for (const AreaInfo &area : disc.areas) {
+                if (preferred == OptionsDialog::BOTH_AREAS || preferred == area.channelType)
+                    file.channelTypes << area.channelType;
+            }
+            if (file.channelTypes.isEmpty())
+                file.channelTypes << disc.areas.first().channelType;
         }
         updateFileItem(i);
         if (i == m_fileList->currentRow())
@@ -336,24 +343,30 @@ void AddTaskDialog::showAreas(const SourceFile *file)
     auto *layout = new QVBoxLayout(box);
     layout->setContentsMargins(0, 4, 0, 0);
     layout->setSpacing(2);
-    for (const AreaInfo &area : file->disc.areas) {
-        const QString text = tr("%1: %2").arg(area.name(), area.summary());
-        if (file->disc.areas.size() == 1) {
-            layout->addWidget(new QLabel(text, box));
-            break;
-        }
+    const auto addChoice = [this, file, box, layout](const QString &text,
+                                                     const QList<int> &types) {
         auto *button = new QRadioButton(text, box);
-        const int type = area.channelType;
-        button->setChecked(type == file->channelType);
-        connect(button, &QRadioButton::clicked, this, [this, type]() {
+        button->setChecked(types == file->channelTypes);
+        connect(button, &QRadioButton::clicked, this, [this, types]() {
             if (SourceFile *current = selectedFile()) {
-                current->channelType = type;
+                current->channelTypes = types;
                 showTracks(current);
                 updateSummary();
             }
         });
         layout->addWidget(button);
+    };
+    QList<int> all;
+    for (const AreaInfo &area : file->disc.areas) {
+        const QString text = tr("%1: %2").arg(area.name(), area.summary());
+        if (file->disc.areas.size() == 1)
+            layout->addWidget(new QLabel(text, box));
+        else
+            addChoice(text, {area.channelType});
+        all << area.channelType;
     }
+    if (all.size() > 1)
+        addChoice(tr("Both, each in its own folder"), all);
     m_areaLayout->addWidget(box);
 }
 
@@ -365,27 +378,32 @@ void AddTaskDialog::showTracks(const SourceFile *file)
     m_btnSelectNone->setEnabled(file);
     updateTrackCount(file);
 
-    const AreaInfo *area = file ? file->disc.area(file->channelType) : nullptr;
-    if (!area)
+    m_trackList->setColumnHidden(COL_AREA, !file || file->channelTypes.size() < 2);
+    if (!file)
         return;
-    const QSet<int> skipped = file->skippedTracks.value(file->channelType);
-    for (const TrackInfo &track : area->tracks) {
-        auto *item = new QTreeWidgetItem(m_trackList);
-        item->setData(COL_NUMBER, Qt::DisplayRole, track.number);
-        item->setCheckState(COL_NUMBER, skipped.contains(track.number) ? Qt::Unchecked
-                                                                       : Qt::Checked);
-        item->setText(COL_TITLE, track.title.isEmpty() ? tr("Track %1").arg(track.number)
-                                                       : track.title);
-        item->setText(COL_PERFORMER, track.performer);
-        item->setText(COL_DURATION, Formatting::duration(track.seconds));
-        item->setTextAlignment(COL_DURATION, Qt::AlignRight | Qt::AlignVCenter);
-        item->setText(COL_ISRC, track.isrc);
+    for (const int type : file->channelTypes) {
+        const AreaInfo *area = file->disc.area(type);
+        const QSet<int> skipped = file->skippedTracks.value(type);
+        for (const TrackInfo &track : area->tracks) {
+            auto *item = new QTreeWidgetItem(m_trackList);
+            item->setData(COL_NUMBER, Qt::DisplayRole, track.number);
+            item->setData(COL_NUMBER, CHANNEL_TYPE_ROLE, type);
+            item->setCheckState(COL_NUMBER, skipped.contains(track.number) ? Qt::Unchecked
+                                                                           : Qt::Checked);
+            item->setText(COL_AREA, area->name());
+            item->setText(COL_TITLE, track.title.isEmpty() ? tr("Track %1").arg(track.number)
+                                                           : track.title);
+            item->setText(COL_PERFORMER, track.performer);
+            item->setText(COL_DURATION, Formatting::duration(track.seconds));
+            item->setTextAlignment(COL_DURATION, Qt::AlignRight | Qt::AlignVCenter);
+            item->setText(COL_ISRC, track.isrc);
 
-        QStringList toolTip{track.title};
-        if (!track.composer.isEmpty())
-            toolTip << tr("Composer: %1").arg(track.composer);
-        toolTip.removeAll(QString());
-        item->setToolTip(COL_TITLE, toolTip.join(QLatin1Char('\n')).toHtmlEscaped());
+            QStringList toolTip{track.title};
+            if (!track.composer.isEmpty())
+                toolTip << tr("Composer: %1").arg(track.composer);
+            toolTip.removeAll(QString());
+            item->setToolTip(COL_TITLE, toolTip.join(QLatin1Char('\n')).toHtmlEscaped());
+        }
     }
 }
 
@@ -395,10 +413,11 @@ void AddTaskDialog::updateTracks(QTreeWidgetItem *item)
     if (!file)
         return;
     const int number = item->data(COL_NUMBER, Qt::DisplayRole).toInt();
+    QSet<int> &skipped = file->skippedTracks[item->data(COL_NUMBER, CHANNEL_TYPE_ROLE).toInt()];
     if (item->checkState(COL_NUMBER) == Qt::Checked)
-        file->skippedTracks[file->channelType].remove(number);
+        skipped.remove(number);
     else
-        file->skippedTracks[file->channelType].insert(number);
+        skipped.insert(number);
     updateTrackCount(file);
     updateSummary();
 }
@@ -408,11 +427,11 @@ void AddTaskDialog::selectAllTracks(bool selected)
     SourceFile *file = selectedFile();
     if (!file)
         return;
-    QSet<int> &skipped = file->skippedTracks[file->channelType];
-    skipped.clear();
-    if (!selected) {
-        if (const AreaInfo *area = file->disc.area(file->channelType)) {
-            for (const TrackInfo &track : area->tracks)
+    for (const int type : std::as_const(file->channelTypes)) {
+        QSet<int> &skipped = file->skippedTracks[type];
+        skipped.clear();
+        if (!selected) {
+            for (const TrackInfo &track : file->disc.area(type)->tracks)
                 skipped.insert(track.number);
         }
     }
@@ -426,35 +445,53 @@ void AddTaskDialog::updateTrackCount(const SourceFile *file)
         m_lblTracks->clear();
         return;
     }
-    const DsdPipeParameters param = parametersOf(*file, DsdPipeParameters());
-    m_lblTracks->setText(tr("%1 of %2 tracks selected, %3")
-                             .arg(param.selectedTrackCount())
-                             .arg(param.area()->tracks.size())
-                             .arg(Formatting::duration(param.selectedSeconds())));
+    qsizetype total = 0;
+    for (const int type : file->channelTypes)
+        total += file->disc.area(type)->tracks.size();
+    int selected = 0;
+    double seconds = 0.0;
+    const QList<DsdPipeParameters> list = parametersOf(*file, DsdPipeParameters());
+    for (const DsdPipeParameters &param : list) {
+        selected += param.selectedTrackCount();
+        seconds += param.selectedSeconds();
+    }
+    m_lblTracks->setText(tr("%1 of %2 tracks selected, %3").arg(selected).arg(total)
+                             .arg(Formatting::duration(seconds)));
 }
 
 /* === Result === */
 
-DsdPipeParameters AddTaskDialog::parametersOf(const SourceFile &file,
-                                              const DsdPipeParameters &settings) const
+/** One entry for each chosen area with selected tracks */
+QList<DsdPipeParameters> AddTaskDialog::parametersOf(const SourceFile &file,
+                                                     const DsdPipeParameters &settings) const
 {
-    DsdPipeParameters param = settings;
-    param.source = file.path;
-    param.copy = file.copy;
-    param.sourceType = file.disc.sourceType;
-    param.channelType = file.channelType;
-    param.disc = file.disc;
+    QList<DsdPipeParameters> list;
+    for (const int type : file.channelTypes) {
+        DsdPipeParameters param = settings;
+        param.source = file.path;
+        param.copy = file.copy;
+        param.sourceType = file.disc.sourceType;
+        param.channelType = type;
+        param.disc = file.disc;
 
-    const QSet<int> skipped = file.skippedTracks.value(file.channelType);
-    if (!skipped.isEmpty()) {
-        QStringList numbers;
-        for (const TrackInfo &track : param.area()->tracks) {
-            if (!skipped.contains(track.number))
-                numbers << QString::number(track.number);
+        const QSet<int> skipped = file.skippedTracks.value(type);
+        if (!skipped.isEmpty()) {
+            QStringList numbers;
+            for (const TrackInfo &track : param.area()->tracks) {
+                if (!skipped.contains(track.number))
+                    numbers << QString::number(track.number);
+            }
+            param.trackSpec = numbers.join(QLatin1Char(','));
         }
-        param.trackSpec = numbers.join(QLatin1Char(','));
+        if (param.selectedTrackCount() > 0)
+            list << param;
     }
-    return param;
+    if (list.size() > 1) {
+        const auto folder = std::make_shared<AlbumFolder>();
+        for (DsdPipeParameters &param : list)
+            param.albumFolder = folder;
+    }
+    return list;
 }
 
 QList<DsdPipeParameters> AddTaskDialog::parameters() const
@@ -462,11 +499,8 @@ QList<DsdPipeParameters> AddTaskDialog::parameters() const
     const DsdPipeParameters settings = m_options->parameters();
     QList<DsdPipeParameters> list;
     for (const SourceFile &file : m_files) {
-        if (file.state != SourceFile::Ready)
-            continue;
-        const DsdPipeParameters param = parametersOf(file, settings);
-        if (param.selectedTrackCount() > 0)
-            list << param;
+        if (file.state == SourceFile::Ready)
+            list << parametersOf(file, settings);
     }
     return list;
 }
@@ -501,9 +535,11 @@ void AddTaskDialog::updateSummary()
         return;
     }
 
+    QSet<QString> converted;
     DsdPipeParameters::OutputSize total;
     for (const DsdPipeParameters &param : list) {
         const DsdPipeParameters::OutputSize size = param.outputSize();
+        converted.insert(param.source);
         total.bytes += size.bytes;
         total.upperBound |= size.upperBound;
     }
@@ -512,7 +548,7 @@ void AddTaskDialog::updateSummary()
         text = (total.upperBound ? tr("Expected output: at most %1") : tr("Expected output: %1"))
                    .arg(Formatting::size(total.bytes));
     }
-    const qsizetype skipped = m_files.size() - list.size();
+    const qsizetype skipped = m_files.size() - converted.size();
     if (skipped > 0) {
         text += (text.isEmpty() ? QString() : QStringLiteral("   \u00b7   "))
                 + tr("Skipped files: %1").arg(skipped);

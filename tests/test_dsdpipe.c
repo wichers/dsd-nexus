@@ -1396,6 +1396,7 @@ static void test_id3_files(void **state)
 
     dsdpipe_t *pipe = create_pipe();
     assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_id3_version(pipe, 4), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_id3(pipe, "out", true), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_id3(pipe, "album.id3", false), DSDPIPE_OK);
 

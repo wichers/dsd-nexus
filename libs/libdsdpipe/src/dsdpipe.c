@@ -220,7 +220,7 @@ dsdpipe_t *dsdpipe_create(void)
     pipe->pcm_volume = DSDPIPE_PCM_DEFAULT_VOLUME;
     pipe->pcm_use_fp64 = false;
     pipe->track_filename_format = DSDPIPE_TRACK_NUM_TITLE;  /* Default format */
-    pipe->id3_version = 4;
+    pipe->id3_version = DSDPIPE_DEFAULT_ID3_VERSION;
 
     /* Initialize track selection */
     if (dsdpipe_track_selection_init(&pipe->tracks) != DSDPIPE_OK) {

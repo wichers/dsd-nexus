@@ -421,6 +421,7 @@ static void test_other_text_frames_are_copied(void **state)
     write_tagged_dsf("in.dsf", &tag);
 
     dsdpipe_t *pipe = open_source(DSF, "in.dsf");
+    assert_int_equal(dsdpipe_set_id3_version(pipe, 4), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", true), DSDPIPE_OK);
     if (dsdpipe_has_flac_support()) {
         assert_int_equal(dsdpipe_add_sink_flac(pipe, "out", 24, 0), DSDPIPE_OK);
@@ -452,7 +453,7 @@ static void test_other_text_frames_are_copied(void **state)
     }
 }
 
-static void test_id3v23_in_every_output(void **state)
+static void test_id3v23_is_the_default_of_every_output(void **state)
 {
     static const char *const files[] = {
         "out/01.dsf", "out/01.dff", "master/Artist - Album.dff", "out/01.id3",
@@ -472,7 +473,6 @@ static void test_id3v23_in_every_output(void **state)
 
     dsdpipe_t *pipe = open_source(DSF, "in.dsf");
     assert_int_equal(dsdpipe_set_id3_version(pipe, 2), DSDPIPE_ERROR_INVALID_ARG);
-    assert_int_equal(dsdpipe_set_id3_version(pipe, 3), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", true), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "out", false, false, true), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "master", false, true, true), DSDPIPE_OK);
@@ -733,7 +733,7 @@ int main(void)
         tag_test(test_picture_without_texts_keeps_the_disc_texts),
         tag_test(test_damaged_sidecar),
         tag_test(test_other_text_frames_are_copied),
-        tag_test(test_id3v23_in_every_output),
+        tag_test(test_id3v23_is_the_default_of_every_output),
         tag_test(test_picture_goes_to_every_output),
         tag_test(test_choice_of_the_picture),
         tag_test(test_damaged_pictures_are_skipped),

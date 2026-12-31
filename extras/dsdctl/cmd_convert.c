@@ -218,14 +218,16 @@ static void print_convert_help(void)
     printf("Track/Area Selection:\n");
     printf("  -t, --tracks <spec>     Track selection (default: all)\n");
     printf("                          Examples: \"all\", \"1\", \"1-5\", \"1,3,5\"\n");
-    printf("  -a, --area <type>       Audio area: stereo, multichannel (default: stereo)\n");
+    printf("  -a, --area <type>       Audio area: stereo, multichannel, both (default: stereo)\n");
+    printf("                          Both areas of a disc go to their own folders in the\n");
+    printf("                          album folder\n");
     printf("  --pauses                Keep the pause between two tracks, at the end of the first\n\n");
 
     printf("Metadata Options:\n");
     printf("  -i, --id3               Write ID3v2 metadata tags (default)\n");
     printf("  -n, --no-id3            Disable ID3v2 tags\n");
-    printf("  --id3-version <version> Version of the tags: 2.4 (default), or 2.3 for players\n");
-    printf("                          that cannot read 2.4\n\n");
+    printf("  --id3-version <version> Version of the tags: 2.3 (default), which more\n");
+    printf("                          players can read, or 2.4\n\n");
 
     printf("Copy Options (PS3 drive or network address):\n");
     printf("  --save-iso <path>       Copy the whole disc to an ISO file at the same time.\n");
@@ -254,6 +256,7 @@ static void print_convert_help(void)
     printf("  dsdctl convert --dsf --wav --flac album.iso ./output\n");
     printf("  dsdctl convert --edit-master --cue --xml album.iso ./output\n");
     printf("  dsdctl convert -a multichannel --dsf album.iso ./output\n");
+    printf("  dsdctl convert -a both --dsf album.iso ./output\n");
     printf("  dsdctl convert --dsdiff track.dsf ./output\n");
     printf("  dsdctl convert --flac --save-iso album.iso 192.168.1.100:2002 ./output\n");
     printf("  dsdctl convert -l album.iso\n");
@@ -347,51 +350,49 @@ static void destroy_pipe(dsdpipe_t *pipe)
     dsdpipe_destroy(pipe);
 }
 
+/** A new folder in the output directory with the name of the album, or NULL if it has none */
+static char *choose_album_path(const convert_opts_t *opts, dsdpipe_t *pipe)
+{
+    dsdpipe_metadata_t meta = {0};
+    char *path = NULL;
+
+    if (dsdpipe_get_album_metadata(pipe, &meta) == DSDPIPE_OK) {
+        char *album_dir = dsdpipe_get_album_dir(&meta, opts->artist_flag
+                                                           ? DSDPIPE_ALBUM_ARTIST_TITLE
+                                                           : DSDPIPE_ALBUM_TITLE_ONLY);
+        if (album_dir) {
+            path = sa_unique_path(opts->output_dir, album_dir, NULL);
+            if (path && meta.disc_total > 1 && meta.disc_number > 0) {
+                char disc_subdir[32];
+                char *full_path;
+
+                snprintf(disc_subdir, sizeof(disc_subdir), "Disc %u", meta.disc_number);
+                full_path = sa_append_path_component(path, disc_subdir);
+                sa_free(path);
+                path = full_path;
+            }
+            sa_free(album_dir);
+        }
+        dsdpipe_metadata_free(&meta);
+    }
+    return path;
+}
+
 /**
+ * Convert one area of a disc, or a file.
+ *
  * @param copy Where the audio comes from, or NULL for the input path
+ * @param area_dir Folder for this area in the album folder, or NULL
+ * @param[in,out] album_path The album folder, chosen here if it is NULL. Free with sa_free().
  * @param has_run Set once the options are fine and the conversion has started
  */
-static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_run)
+static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
+                        dsdpipe_channel_type_t channel_type, const char *area_dir,
+                        char **album_path, bool *has_run)
 {
     dsdpipe_t *pipe = NULL;
     cli_input_type_t in_type;
-    dsdpipe_channel_type_t channel_type;
     int result;
-
-    /* Parse area type */
-    if (sa_strcasecmp(opts->area, "stereo") == 0 ||
-        sa_strcasecmp(opts->area, "2ch") == 0) {
-        channel_type = DSDPIPE_CHANNEL_STEREO;
-    } else if (sa_strcasecmp(opts->area, "multichannel") == 0 ||
-               sa_strcasecmp(opts->area, "multi") == 0 ||
-               sa_strcasecmp(opts->area, "5.1") == 0) {
-        channel_type = DSDPIPE_CHANNEL_MULTICHANNEL;
-    } else {
-        cli_error("Unknown area type: %s (use 'stereo' or 'multichannel')", opts->area);
-        return 1;
-    }
-
-    /* Validate format-specific options */
-    if (opts->write_dst &&
-        (opts->out_formats & ~(CLI_FORMAT_DSDIFF | CLI_FORMAT_DSDIFF_EM))) {
-        if (opts->out_formats & CLI_FORMAT_DSF)
-            cli_warning("DSF does not support DST passthrough. DST will be decoded.");
-        if (opts->out_formats & CLI_FORMAT_PCM_MASK)
-            cli_warning("PCM formats do not support DST passthrough. DST will be decoded.");
-    }
-
-    if ((opts->out_formats & CLI_FORMAT_FLAC) && opts->pcm_bit_depth == 32) {
-        cli_warning("FLAC does not support 32-bit. Using 24-bit for FLAC.");
-    }
-
-    if (opts->replaygain && !(opts->out_formats & CLI_FORMAT_FLAC)) {
-        cli_warning("Only FLAC files get ReplayGain values.");
-    }
-
-    if ((opts->out_formats & CLI_FORMAT_FLAC) && !dsdpipe_has_flac_support()) {
-        cli_error("FLAC support not available (libFLAC not compiled in).");
-        return 1;
-    }
 
     /* Create pipeline */
     pipe = dsdpipe_create();
@@ -417,7 +418,8 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     case CLI_INPUT_SACD:
     case CLI_INPUT_PS3_DEVICE:
     case CLI_INPUT_NETWORK:
-        printf("Area:    %s\n", opts->area);
+        printf("Area:    %s\n",
+               channel_type == DSDPIPE_CHANNEL_STEREO ? "stereo" : "multichannel");
         result = copy ? dsdpipe_set_source_sacd_input(pipe, sacd_copy_open_input(copy),
                                                       opts->iso_path, channel_type)
                       : dsdpipe_set_source_sacd(pipe, opts->input_path, channel_type);
@@ -490,36 +492,16 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     }
 
     /* Generate album output directory from metadata */
-    char *album_output_path = NULL;
-    {
-        dsdpipe_metadata_t album_meta = {0};
-        if (dsdpipe_get_album_metadata(pipe, &album_meta) == DSDPIPE_OK) {
-            dsdpipe_album_format_t dir_format = opts->artist_flag
-                ? DSDPIPE_ALBUM_ARTIST_TITLE
-                : DSDPIPE_ALBUM_TITLE_ONLY;
-
-            char *album_dir = dsdpipe_get_album_dir(&album_meta, dir_format);
-            if (album_dir != NULL) {
-                album_output_path = sa_unique_path(opts->output_dir, album_dir, NULL);
-
-                if (album_output_path &&
-                    album_meta.disc_total > 1 && album_meta.disc_number > 0) {
-                    char disc_subdir[32];
-                    snprintf(disc_subdir, sizeof(disc_subdir),
-                             "Disc %u", album_meta.disc_number);
-                    char *full_path = sa_append_path_component(
-                        album_output_path, disc_subdir);
-                    sa_free(album_output_path);
-                    album_output_path = full_path;
-                }
-
-                sa_free(album_dir);
-            }
-            dsdpipe_metadata_free(&album_meta);
-        }
+    if (!*album_path) {
+        *album_path = choose_album_path(opts, pipe);
     }
-
-    const char *final_output = album_output_path ? album_output_path : opts->output_dir;
+    char *final_output = sa_append_path_component(*album_path ? *album_path : opts->output_dir,
+                                                  area_dir);
+    if (!final_output) {
+        cli_error("Out of memory");
+        destroy_pipe(pipe);
+        return 1;
+    }
 
     /* Derive album base name for metadata files */
     char album_base_name[256] = "album";
@@ -540,7 +522,7 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
 
     /* Print output configuration */
     printf("Output:  %s\n", final_output);
-    if (album_output_path)
+    if (*album_path)
         printf("         (auto-generated from album metadata)\n");
 
     {
@@ -703,7 +685,7 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     }
 
     if (result != DSDPIPE_OK) {
-        sa_free(album_output_path);
+        sa_free(final_output);
         destroy_pipe(pipe);
         return 1;
     }
@@ -827,7 +809,7 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
         printf("Cancelled by user.\n");
     } else if (result != DSDPIPE_OK) {
         cli_error("Conversion failed: %s", dsdpipe_get_error_message(pipe));
-        sa_free(album_output_path);
+        sa_free(final_output);
         destroy_pipe(pipe);
         return 1;
     } else {
@@ -835,10 +817,82 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     }
 
     /* Cleanup */
-    sa_free(album_output_path);
+    sa_free(final_output);
     destroy_pipe(pipe);
 
     return (result == DSDPIPE_OK) ? 0 : 1;
+}
+
+/**
+ * @param copy Where the audio comes from, or NULL for the input path
+ * @param has_run Set once the options are fine and the conversion has started
+ */
+static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_run)
+{
+    /* The names of these folders are the same as in sacd-vfs */
+    static const struct { dsdpipe_channel_type_t type; const char *dir; } areas[] = {
+        {DSDPIPE_CHANNEL_STEREO, "Stereo"}, {DSDPIPE_CHANNEL_MULTICHANNEL, "Multi-channel"}
+    };
+    const bool both = sa_strcasecmp(opts->area, "both") == 0;
+    dsdpipe_channel_type_t area = DSDPIPE_CHANNEL_STEREO;
+    char *album_path = NULL;
+    int ret = 0;
+
+    if (!both &&
+        cli_parse_area(opts->area, "'stereo', 'multichannel' or 'both'", &area) != 0) {
+        return 1;
+    }
+
+    /* Validate format-specific options */
+    if (opts->write_dst &&
+        (opts->out_formats & ~(CLI_FORMAT_DSDIFF | CLI_FORMAT_DSDIFF_EM))) {
+        if (opts->out_formats & CLI_FORMAT_DSF)
+            cli_warning("DSF does not support DST passthrough. DST will be decoded.");
+        if (opts->out_formats & CLI_FORMAT_PCM_MASK)
+            cli_warning("PCM formats do not support DST passthrough. DST will be decoded.");
+    }
+
+    if ((opts->out_formats & CLI_FORMAT_FLAC) && opts->pcm_bit_depth == 32) {
+        cli_warning("FLAC does not support 32-bit. Using 24-bit for FLAC.");
+    }
+
+    if (opts->replaygain && !(opts->out_formats & CLI_FORMAT_FLAC)) {
+        cli_warning("Only FLAC files get ReplayGain values.");
+    }
+
+    if ((opts->out_formats & CLI_FORMAT_FLAC) && !dsdpipe_has_flac_support()) {
+        cli_error("FLAC support not available (libFLAC not compiled in).");
+        return 1;
+    }
+
+    if (both && cli_is_disc(cli_detect_input_type(opts->input_path))) {
+        cli_disc_t disc;
+
+        if (cli_read_disc(opts->input_path, copy, &disc) != 0) {
+            cli_error("Failed to read the disc: %s", opts->input_path);
+            return 1;
+        }
+        if (disc.has_stereo && disc.has_multichannel) {
+            for (int i = 0; i < 2 && !cli_is_interrupted(); i++) {
+                bool area_has_run = false;
+                const int area_ret = convert_area(opts, copy, areas[i].type, areas[i].dir,
+                                                  &album_path, &area_has_run);
+
+                *has_run |= area_has_run;
+                ret |= area_ret;
+                if (area_ret != 0 && !area_has_run) {
+                    break;      /* The other area would only repeat the error */
+                }
+            }
+            sa_free(album_path);
+            return cli_is_interrupted() ? 1 : ret;
+        }
+        area = disc.has_stereo ? DSDPIPE_CHANNEL_STEREO : DSDPIPE_CHANNEL_MULTICHANNEL;
+    }
+
+    ret = convert_area(opts, copy, area, NULL, &album_path, has_run);
+    sa_free(album_path);
+    return ret;
 }
 
 static int convert_and_copy(const convert_opts_t *opts)
@@ -887,7 +941,7 @@ int cmd_convert(int argc, char *argv[])
         .flac_compression = 5,
         .write_dst = 0,
         .write_id3 = 1,
-        .id3_version = 4,
+        .id3_version = DSDPIPE_DEFAULT_ID3_VERSION,
         .artist_flag = 1,
         .track_format = DSDPIPE_TRACK_NUM_ARTIST_TITLE,
         .list_only = 0,
