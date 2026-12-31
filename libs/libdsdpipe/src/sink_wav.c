@@ -288,6 +288,14 @@ static int wav_sink_track_end(void *ctx, uint8_t track_number)
     return dsdpipe_wav_close(&wav_ctx->wav);
 }
 
+/** @brief Fast only if size is a constant */
+static inline void put_low_bytes(uint8_t *out, uint32_t bits, int size)
+{
+    for (int i = 0; i < size; i++) {
+        out[i] = (uint8_t)(bits >> (8 * i));
+    }
+}
+
 /**
  * @brief Convert the samples of a buffer to the bytes of the file
  */
@@ -296,21 +304,26 @@ static void make_bytes(dsdpipe_sink_wav_ctx_t *ctx, const dsdpipe_buffer_t *pcm,
     const int size = ctx->bit_depth / 8;
     uint8_t *out = ctx->bytes;
 
-    if (size < 4) {
-        dsdpipe_pcm_to_integers(pcm, ctx->samples, ctx->bit_depth, &ctx->dither);
-    }
-    for (size_t i = 0; i < count; i++) {
-        uint32_t bits;
-        if (size < 4) {
-            bits = (uint32_t)ctx->samples[i];
-        } else {
+    if (size == 4) {
+        for (size_t i = 0; i < count; i++, out += 4) {
             const float value = pcm->format.type == DSDPIPE_FORMAT_PCM_FLOAT64
                                     ? (float)((const double *)pcm->data)[i]
                                     : ((const float *)pcm->data)[i];
+            uint32_t bits;
             memcpy(&bits, &value, sizeof(bits));
+            put_low_bytes(out, bits, 4);
         }
-        for (int byte = 0; byte < size; byte++) {
-            *out++ = (uint8_t)(bits >> (8 * byte));
+        return;
+    }
+
+    dsdpipe_pcm_to_integers(pcm, ctx->samples, ctx->bit_depth, &ctx->dither);
+    if (size == 2) {
+        for (size_t i = 0; i < count; i++, out += 2) {
+            put_low_bytes(out, (uint32_t)ctx->samples[i], 2);
+        }
+    } else {
+        for (size_t i = 0; i < count; i++, out += 3) {
+            put_low_bytes(out, (uint32_t)ctx->samples[i], 3);
         }
     }
 }

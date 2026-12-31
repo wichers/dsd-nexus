@@ -22,6 +22,9 @@
 
 #include <math.h>
 
+/** Samples that are handled at once; compilers make vector code of loops this long */
+#define PCM_BLOCK 8
+
 /** @brief Triangular noise between -1 and 1; the generator is SplitMix64 */
 static double next_noise(dsdpipe_dither_t *dither)
 {
@@ -33,15 +36,12 @@ static double next_noise(dsdpipe_dither_t *dither)
     return ((double)(bits >> 32) - (double)(bits & 0xFFFFFFFFu)) * (1.0 / 4294967296.0);
 }
 
+/** @brief Has no branches: the sign of audio cannot be predicted, which costs more than the rest */
 static int32_t round_and_limit(double value, double maximum)
 {
-    if (value > maximum) {
-        return (int32_t)maximum;
-    }
-    if (value < -maximum - 1.0) {
-        return (int32_t)(-maximum - 1.0);
-    }
-    return (int32_t)(value < 0.0 ? value - 0.5 : value + 0.5);
+    value = value > maximum ? maximum : value;
+    value = value < -maximum - 1.0 ? -maximum - 1.0 : value;
+    return (int32_t)(value + copysign(0.5, value));
 }
 
 size_t dsdpipe_pcm_sample_count(const dsdpipe_buffer_t *pcm)
@@ -49,34 +49,69 @@ size_t dsdpipe_pcm_sample_count(const dsdpipe_buffer_t *pcm)
     return pcm->size / (pcm->format.bits_per_sample / 8);
 }
 
+/** @brief Amplify samples; returns the largest absolute value */
+static float amplify_floats(float *samples, size_t count, float gain)
+{
+    float peaks[PCM_BLOCK] = {0};
+    float peak = 0.0f;
+    size_t i = 0;
+
+    for (; i + PCM_BLOCK <= count; i += PCM_BLOCK) {
+        for (size_t k = 0; k < PCM_BLOCK; k++) {
+            samples[i + k] *= gain;
+            const float size = fabsf(samples[i + k]);
+            peaks[k] = size > peaks[k] ? size : peaks[k];
+        }
+    }
+    for (; i < count; i++) {
+        samples[i] *= gain;
+        peak = fmaxf(peak, fabsf(samples[i]));
+    }
+    for (size_t k = 0; k < PCM_BLOCK; k++) {
+        peak = fmaxf(peak, peaks[k]);
+    }
+    return peak;
+}
+
+/** @brief amplify_floats() for double precision */
+static double amplify_doubles(double *samples, size_t count, double gain)
+{
+    double peaks[PCM_BLOCK] = {0};
+    double peak = 0.0;
+    size_t i = 0;
+
+    for (; i + PCM_BLOCK <= count; i += PCM_BLOCK) {
+        for (size_t k = 0; k < PCM_BLOCK; k++) {
+            samples[i + k] *= gain;
+            const double size = fabs(samples[i + k]);
+            peaks[k] = size > peaks[k] ? size : peaks[k];
+        }
+    }
+    for (; i < count; i++) {
+        samples[i] *= gain;
+        peak = fmax(peak, fabs(samples[i]));
+    }
+    for (size_t k = 0; k < PCM_BLOCK; k++) {
+        peak = fmax(peak, peaks[k]);
+    }
+    return peak;
+}
+
 void dsdpipe_pcm_amplify(dsdpipe_buffer_t *pcm, double gain, dsdpipe_pcm_level_t *level)
 {
     const size_t count = dsdpipe_pcm_sample_count(pcm);
-    uint64_t loud = 0;
+    const bool is_double = (pcm->format.type == DSDPIPE_FORMAT_PCM_FLOAT64);
+    const float *floats = (const float *)pcm->data;
+    const double *doubles = (const double *)pcm->data;
+    const double peak = is_double ? amplify_doubles((double *)pcm->data, count, gain)
+                                  : amplify_floats((float *)pcm->data, count, (float)gain);
 
-    if (pcm->format.type == DSDPIPE_FORMAT_PCM_FLOAT64) {
-        double *samples = (double *)pcm->data;
-        double peak = level->peak;
+    level->peak = fmax(level->peak, peak);
+    if (peak > 1.0) {
         for (size_t i = 0; i < count; i++) {
-            samples[i] *= gain;
-            const double size = fabs(samples[i]);
-            peak = size > peak ? size : peak;
-            loud += size > 1.0;
+            level->loud_samples += (is_double ? fabs(doubles[i]) : fabsf(floats[i])) > 1.0;
         }
-        level->peak = peak;
-    } else {
-        float *samples = (float *)pcm->data;
-        const float factor = (float)gain;
-        float peak = (float)level->peak;
-        for (size_t i = 0; i < count; i++) {
-            samples[i] *= factor;
-            const float size = fabsf(samples[i]);
-            peak = size > peak ? size : peak;
-            loud += size > 1.0f;
-        }
-        level->peak = peak;
     }
-    level->loud_samples += loud;
 }
 
 void dsdpipe_pcm_to_integers(const dsdpipe_buffer_t *pcm, int32_t *out, int bit_depth,
