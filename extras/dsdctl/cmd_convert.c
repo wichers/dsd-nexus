@@ -226,8 +226,8 @@ static void print_convert_help(void)
     printf("Metadata Options:\n");
     printf("  -i, --id3               Write ID3v2 metadata tags (default)\n");
     printf("  -n, --no-id3            Disable ID3v2 tags\n");
-    printf("  --id3-version <version> Version of the tags: 2.4 (default), or 2.3 for players\n");
-    printf("                          that cannot read 2.4\n\n");
+    printf("  --id3-version <version> Version of the tags: 2.3 (default), which more\n");
+    printf("                          players can read, or 2.4\n\n");
 
     printf("Copy Options (PS3 drive or network address):\n");
     printf("  --save-iso <path>       Copy the whole disc to an ISO file at the same time.\n");
@@ -941,7 +941,7 @@ int cmd_convert(int argc, char *argv[])
         .flac_compression = 5,
         .write_dst = 0,
         .write_id3 = 1,
-        .id3_version = 4,
+        .id3_version = DSDPIPE_DEFAULT_ID3_VERSION,
         .artist_flag = 1,
         .track_format = DSDPIPE_TRACK_NUM_ARTIST_TITLE,
         .list_only = 0,

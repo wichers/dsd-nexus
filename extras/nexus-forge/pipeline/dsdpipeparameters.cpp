@@ -28,7 +28,7 @@ DsdPipeParameters::DsdPipeParameters()
     , replayGain(false)
     , writeDst(false)
     , writeId3(true)
-    , id3Version(4)
+    , id3Version(DSDPIPE_DEFAULT_ID3_VERSION)
     , trackFormat(2)         // DSDPIPE_TRACK_NUM_ARTIST_TITLE
     , albumFormat(1)         // DSDPIPE_ALBUM_ARTIST_TITLE
     , discLog(false)

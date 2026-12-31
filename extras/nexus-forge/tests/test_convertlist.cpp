@@ -192,9 +192,9 @@ void TestConvertList::movesPadding()
 void TestConvertList::writesId3Version()
 {
     const QString path = writeDisc(*m_dir, "a.iso");
-    QCOMPARE(sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "v24")).size(), 2);
-    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "v23");
-    param.id3Version = 3;
+    QCOMPARE(sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "v23")).size(), 2);
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "v24");
+    param.id3Version = 4;
     QCOMPARE(sizesWithSavedOptions(param).size(), 2);
 
     const auto count = [this](const QString &folder, const char *header) {

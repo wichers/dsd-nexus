@@ -245,7 +245,7 @@ The audio of a DSF file is a number of whole blocks (`DSF_BLOCK_SIZE_PER_CHANNEL
 
 `dsdpipe_set_id3_version()` chooses the version for the DSF, DSDIFF and ID3 sinks that are added after it. `dsdpipe_id3_render()` always writes ID3v2.4, and so does libsacdvfs.
 
-| | ID3v2.4 (default) | ID3v2.3 |
+| | ID3v2.4 | ID3v2.3 (default) |
 |---|---|---|
 | Texts | UTF-8 | ISO-8859-1 if they are plain ASCII, otherwise UTF-16 with a byte order mark |
 | Date | `TDRC` | `TYER`, and `TDAT` if day and month are known |

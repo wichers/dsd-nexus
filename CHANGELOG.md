@@ -18,6 +18,9 @@
 
 ### Changed
 
+- **ID3v2.3 tags:** DSF, DSDIFF and ID3 files now get ID3v2.3 tags, because some players and converters cannot
+  read ID3v2.4. For ID3v2.4, use `dsdctl convert --id3-version 2.4`, the choice next to *Write ID3 tags* in
+  Nexus Forge, or `dsdpipe_set_id3_version()`. `sacd-vfs` still uses ID3v2.4.
 - **Louder WAV and FLAC files:** the volume is raised by 6 dB, so that an SACD has the level of a CD. For the
   level of earlier versions, use `dsdctl convert --volume 0`, set *Volume* to 0 dB in *File > Options* of Nexus
   Forge, or call `dsdpipe_set_pcm_volume()`.
@@ -44,8 +47,6 @@
   still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
   extract window is available during the copy.
 - **Network input:** `dsdctl convert` accepts the address of a PS3 server, such as `192.168.1.10:2002`.
-- **ID3v2.3 tags:** `dsdctl convert --id3-version 2.3`, a choice next to *Write ID3 tags* in Nexus Forge and
-  `dsdpipe_set_id3_version()` are for players that cannot read ID3v2.4, which stays the default.
 - **Disc log:** `dsdctl convert --disc-log`, *Write a disc log* in Nexus Forge and `dsdpipe_set_disc_log()`
   write a text file next to the tracks that names the damaged and missing ones.
 - **Log file:** `dsdctl convert --log <file>` and `dsdctl extract --log <file>` write all messages to a file.

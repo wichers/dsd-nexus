@@ -129,8 +129,10 @@ one window for all files.
 - **No padding between DSF tracks** is for players that click between tracks. The last milliseconds of
   a track move to the start of the next one. The last track, and one whose next track is not chosen,
   stay as they are.
-- **ID3v2.3** next to *Write ID3 tags* is for players that do not show the tags. A few texts that only
-  ID3v2.4 has, such as the mood, are left out.
+- The tags are **ID3v2.3**, because some players and converters cannot read ID3v2.4. A few texts that
+  only ID3v2.4 has, such as the mood, are left out, and an original release date becomes a year. Choose
+  *ID3v2.4* next to *Write ID3 tags*, or `dsdctl convert --id3-version 2.4`, to keep them. The files in
+  `sacd-vfs` always have ID3v2.4 tags.
 - **Write a disc log** makes a [text file](#disc-log) in the album folder.
 - Tags of an SACD image that were edited through `sacd-vfs` are used for the output and its names.
 - The cover is the one in the tags, or else an image next to the source: with the name of the source,
