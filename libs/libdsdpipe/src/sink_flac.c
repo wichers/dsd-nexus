@@ -33,6 +33,7 @@
 
 
 #include "dsdpipe_internal.h"
+#include "pcm_samples.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -85,8 +86,9 @@ typedef struct dsdpipe_sink_flac_ctx_s {
     FLAC__StreamMetadata *picture;      /**< NULL without a cover */
 #endif
 
-    /* Conversion buffer (for converting input PCM to FLAC__int32) */
-    int32_t *conv_buffer;       /**< Conversion buffer */
+    dsdpipe_dither_t dither;    /**< For the 16-bit samples of the current track */
+
+    int32_t *conv_buffer;       /**< Integer samples for the encoder */
     size_t conv_buffer_size;    /**< Conversion buffer size (samples) */
 
     /* Statistics */
@@ -97,121 +99,6 @@ typedef struct dsdpipe_sink_flac_ctx_s {
 } dsdpipe_sink_flac_ctx_t;
 
 #ifdef HAVE_LIBFLAC
-
-/*============================================================================
- * Helper: Convert PCM data to FLAC__int32
- *
- * libFLAC expects samples as signed 32-bit integers, with the actual sample
- * value in the lower bits according to bits_per_sample.
- *============================================================================*/
-
-/**
- * @brief Convert int16 samples to FLAC__int32
- */
-static void convert_int16_to_int32(const int16_t *src, int32_t *dst, size_t samples)
-{
-    for (size_t i = 0; i < samples; i++) {
-        dst[i] = (int32_t)src[i];
-    }
-}
-
-/**
- * @brief Convert int24 samples (packed, 3 bytes each) to FLAC__int32
- *
- * Assumes little-endian byte order and packed 24-bit samples.
- */
-static void convert_int24_to_int32(const uint8_t *src, int32_t *dst, size_t samples)
-{
-    for (size_t i = 0; i < samples; i++) {
-        /* Read 3 bytes as little-endian signed 24-bit */
-        int32_t val = (int32_t)(src[0] | (src[1] << 8) | (src[2] << 16));
-        /* Sign extend from 24-bit to 32-bit */
-        if (val & 0x800000) {
-            val |= (int32_t)0xFF000000;
-        }
-        dst[i] = val;
-        src += 3;
-    }
-}
-
-/**
- * @brief Convert int32 samples to FLAC__int32 (scale to 24-bit)
- */
-static void convert_int32_to_int24(const int32_t *src, int32_t *dst, size_t samples)
-{
-    for (size_t i = 0; i < samples; i++) {
-        /* Scale from 32-bit to 24-bit by shifting right 8 bits */
-        dst[i] = src[i] >> 8;
-    }
-}
-
-/**
- * @brief Convert float32 samples to FLAC__int32
- */
-static void convert_float32_to_int32(const float *src, int32_t *dst,
-                                     size_t samples, int bit_depth)
-{
-    if (bit_depth == 16) {
-        const float scale = 32767.0f;
-        for (size_t i = 0; i < samples; i++) {
-            float val = src[i] * scale;
-            if (val > 32767.0f) val = 32767.0f;
-            if (val < -32768.0f) val = -32768.0f;
-            dst[i] = (int32_t)val;
-        }
-    } else {
-        /* 24-bit */
-        const float scale = 8388607.0f;
-        for (size_t i = 0; i < samples; i++) {
-            float val = src[i] * scale;
-            if (val > 8388607.0f) val = 8388607.0f;
-            if (val < -8388608.0f) val = -8388608.0f;
-            dst[i] = (int32_t)val;
-        }
-    }
-}
-
-/**
- * @brief Convert float64 samples to FLAC__int32
- */
-static void convert_float64_to_int32(const double *src, int32_t *dst,
-                                     size_t samples, int bit_depth)
-{
-    if (bit_depth == 16) {
-        const double scale = 32767.0;
-        for (size_t i = 0; i < samples; i++) {
-            double val = src[i] * scale;
-            if (val > 32767.0) val = 32767.0;
-            if (val < -32768.0) val = -32768.0;
-            dst[i] = (int32_t)val;
-        }
-    } else {
-        /* 24-bit */
-        const double scale = 8388607.0;
-        for (size_t i = 0; i < samples; i++) {
-            double val = src[i] * scale;
-            if (val > 8388607.0) val = 8388607.0;
-            if (val < -8388608.0) val = -8388608.0;
-            dst[i] = (int32_t)val;
-        }
-    }
-}
-
-/*============================================================================
- * Helper: Get bytes per sample for a PCM format
- *============================================================================*/
-
-static size_t get_bytes_per_sample(dsdpipe_audio_format_t type)
-{
-    switch (type) {
-        case DSDPIPE_FORMAT_PCM_INT16:   return 2;
-        case DSDPIPE_FORMAT_PCM_INT24:   return 3;
-        case DSDPIPE_FORMAT_PCM_INT32:   return 4;
-        case DSDPIPE_FORMAT_PCM_FLOAT32: return 4;
-        case DSDPIPE_FORMAT_PCM_FLOAT64: return 8;
-        default: return 0;
-    }
-}
 
 /*============================================================================
  * Helper: Generate unique track filename
@@ -589,6 +476,7 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
 
     flac_ctx->current_track = track_number;
     flac_ctx->track_samples = 0;
+    flac_ctx->dither = (dsdpipe_dither_t){0};
 
     /* Generate unique output filename for this track */
     char *output_path = generate_track_filename(flac_ctx->base_path, metadata,
@@ -689,27 +577,7 @@ static int flac_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
         return DSDPIPE_ERROR_INVALID_STATE;
     }
 
-    /* Validate that we received PCM data */
-    dsdpipe_audio_format_t type = buffer->format.type;
-    if (type != DSDPIPE_FORMAT_PCM_INT16 &&
-        type != DSDPIPE_FORMAT_PCM_INT24 &&
-        type != DSDPIPE_FORMAT_PCM_INT32 &&
-        type != DSDPIPE_FORMAT_PCM_FLOAT32 &&
-        type != DSDPIPE_FORMAT_PCM_FLOAT64) {
-        /* Non-PCM data received - pipeline should have inserted DSD2PCM transform */
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    /* Calculate number of samples (total, all channels interleaved) */
-    size_t bytes_per_sample = get_bytes_per_sample(type);
-    if (bytes_per_sample == 0) {
-        return DSDPIPE_ERROR_INVALID_ARG;
-    }
-
-    size_t total_samples = buffer->size / bytes_per_sample;
-    if (total_samples == 0) {
-        return DSDPIPE_OK;  /* Nothing to write */
-    }
+    size_t total_samples = dsdpipe_pcm_sample_count(buffer);
 
     /* Calculate number of frames (samples per channel) */
     int channels = buffer->format.channel_count;
@@ -728,65 +596,8 @@ static int flac_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
         return ret;
     }
 
-    /*
-     * Convert input PCM data to FLAC__int32.
-     * libFLAC expects signed integers with the sample value in the lower bits
-     * according to bits_per_sample.
-     */
-    switch (type) {
-        case DSDPIPE_FORMAT_PCM_INT16:
-            if (flac_ctx->bit_depth == 16) {
-                /* Direct conversion */
-                convert_int16_to_int32((const int16_t *)buffer->data,
-                                       flac_ctx->conv_buffer, total_samples);
-            } else {
-                /* Scale up to 24-bit (shift left 8 bits) */
-                const int16_t *src = (const int16_t *)buffer->data;
-                for (size_t i = 0; i < total_samples; i++) {
-                    flac_ctx->conv_buffer[i] = ((int32_t)src[i]) << 8;
-                }
-            }
-            break;
-
-        case DSDPIPE_FORMAT_PCM_INT24:
-            convert_int24_to_int32(buffer->data,
-                                   flac_ctx->conv_buffer, total_samples);
-            if (flac_ctx->bit_depth == 16) {
-                /* Scale down to 16-bit */
-                for (size_t i = 0; i < total_samples; i++) {
-                    flac_ctx->conv_buffer[i] >>= 8;
-                }
-            }
-            break;
-
-        case DSDPIPE_FORMAT_PCM_INT32:
-            if (flac_ctx->bit_depth == 24) {
-                convert_int32_to_int24((const int32_t *)buffer->data,
-                                       flac_ctx->conv_buffer, total_samples);
-            } else {
-                /* Scale down to 16-bit */
-                const int32_t *src = (const int32_t *)buffer->data;
-                for (size_t i = 0; i < total_samples; i++) {
-                    flac_ctx->conv_buffer[i] = src[i] >> 16;
-                }
-            }
-            break;
-
-        case DSDPIPE_FORMAT_PCM_FLOAT32:
-            convert_float32_to_int32((const float *)buffer->data,
-                                     flac_ctx->conv_buffer, total_samples,
-                                     flac_ctx->bit_depth);
-            break;
-
-        case DSDPIPE_FORMAT_PCM_FLOAT64:
-            convert_float64_to_int32((const double *)buffer->data,
-                                     flac_ctx->conv_buffer, total_samples,
-                                     flac_ctx->bit_depth);
-            break;
-
-        default:
-            return DSDPIPE_ERROR_INVALID_ARG;
-    }
+    dsdpipe_pcm_to_integers(buffer, flac_ctx->conv_buffer, flac_ctx->bit_depth,
+                            &flac_ctx->dither);
 
     /* Write samples to FLAC encoder */
     FLAC__bool ok = FLAC__stream_encoder_process_interleaved(

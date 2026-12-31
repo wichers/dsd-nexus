@@ -69,6 +69,9 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 - There is one PCM converter. Its rate is set with `dsdpipe_set_pcm_sample_rate()` or by the `sample_rate` of the WAV sinks, and is 1/32 of the DSD rate if both are 0. Asking for different rates makes the run fail with `DSDPIPE_ERROR_INVALID_ARG`
 - The converter supports DSD rates of the 44.1 kHz family. Others fail with `DSDPIPE_ERROR_UNSUPPORTED`, see `dsdpcm_init()` for the exact limits
 - The converter gets the frame in front of the track first and the one behind it last (`dsdpipe_frame_role_t`), or silence where there is none. That fills its filters and takes their delay out, so a track has the same samples alone as in an album, is in time, and joins the next one without a gap. No sink gets these frames, and they do not count in the progress or as damage
+- `DSDPIPE_PCM_QUALITY_HIGH` converts with double precision, the others with single precision unless `dsdpipe_set_pcm_use_fp64()` asks for double. High takes longer
+- `pcm_samples.c` rounds samples to 24 bits, and to 16 bits with triangular dither. The dither starts the same way in every track, so a conversion can be repeated
+- A WAV file with more than two channels names its speakers (`WAVE_FORMAT_EXTENSIBLE`, see `speaker_mask()`)
 - A WAV file that would not fit in the 32-bit sizes of RIFF is written as RF64. The sink decides this from `duration_seconds` when the track starts, see `WAV_SINK_MAX_RIFF_AUDIO`
 
 ### 5. Multiple Simultaneous Sinks
@@ -103,7 +106,7 @@ dsdpipe_run():
                                                         convert to PCM
                                                         write to PCM sinks
                                                         report progress, check for cancel
-                                                write the last partial PCM frame
+                                                write the end of the PCM audio
 
         for each sink: track_end(track_number)
 

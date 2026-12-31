@@ -138,9 +138,9 @@ typedef enum dsdpipe_channel_type_e {
  * @brief DSD-to-PCM conversion quality setting
  */
 typedef enum dsdpipe_pcm_quality_e {
-    DSDPIPE_PCM_QUALITY_FAST = 0,  /**< Fast lookup-table conversion */
-    DSDPIPE_PCM_QUALITY_NORMAL,    /**< Normal quality (multistage filter) */
-    DSDPIPE_PCM_QUALITY_HIGH       /**< High quality (direct 64x filter) */
+    DSDPIPE_PCM_QUALITY_FAST = 0,  /**< Fewer filter steps */
+    DSDPIPE_PCM_QUALITY_NORMAL,    /**< All filter steps */
+    DSDPIPE_PCM_QUALITY_HIGH       /**< Like normal, with double precision */
 } dsdpipe_pcm_quality_t;
 
 /**
@@ -697,7 +697,7 @@ int DSDPIPE_API dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate);
  * @brief Enable/disable double precision for DSD-to-PCM conversion
  *
  * @param pipe Pipeline handle
- * @param use_fp64 Use 64-bit float precision
+ * @param use_fp64 Use double precision for every quality; DSDPIPE_PCM_QUALITY_HIGH always does
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64);

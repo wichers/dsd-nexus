@@ -57,6 +57,11 @@
 - **WAV and FLAC:** the audio was up to 1 ms late, and the end of the last track was missing for as long. A
   track that was converted on its own also had a wrong start. It is now the same as when the whole album is
   converted.
+- **Quality "High":** it was the same as "Normal". It now converts with double precision, which takes longer.
+- **WAV and FLAC with 16 or 24 bits:** samples were cut off instead of rounded, and 16-bit files had no
+  dither, which distorts quiet passages.
+- **WAV with more than two channels:** the file did not say which speaker a channel belongs to, so that
+  players had to guess.
 - **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3

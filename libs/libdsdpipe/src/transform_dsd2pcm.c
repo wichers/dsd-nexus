@@ -348,7 +348,7 @@ int dsdpipe_transform_dsd2pcm_create(dsdpipe_transform_t **transform,
 
     /* Store configuration */
     ctx->quality = quality;
-    ctx->use_fp64 = use_fp64;
+    ctx->use_fp64 = use_fp64 || quality == DSDPIPE_PCM_QUALITY_HIGH;
     ctx->pcm_sample_rate = pcm_sample_rate;
 
     new_transform->ops = &s_dsd2pcm_transform_ops;

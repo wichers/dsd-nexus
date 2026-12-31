@@ -30,6 +30,8 @@ set(DSDPIPE_SOURCES
     src/source_dsf.c
     src/sink_dsf.c
     src/sink_dsdiff.c
+    src/pcm_samples.c
+    src/wav_file.c
     src/sink_wav.c
     src/sink_flac.c
     src/sink_print.c
@@ -193,13 +195,6 @@ if(NOT DSDPIPE_STANDALONE)
         message(STATUS "libdsdpipe: FLAC support disabled (libFLAC not found)")
     endif()
 endif()
-
-# =============================================================================
-# dr_wav Support (for WAV output in sink_wav.c)
-# =============================================================================
-# dr_wav is a single-header library; implementation is compiled in sink_wav.c
-target_include_directories(dsdpipe PRIVATE ${CMAKE_SOURCE_DIR}/external/dr_libs)
-message(STATUS "libdsdpipe: WAV support enabled (dr_wav)")
 
 # Compiler settings
 target_compile_features(dsdpipe PUBLIC c_std_11)
