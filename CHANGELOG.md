@@ -69,6 +69,8 @@
 
 ### Fixed
 
+- **PS3 server:** opening the disc failed now and then right after it was closed, which `dsdctl` and Nexus
+  Forge do several times for one album. The server ended the new connection instead of the old one.
 - **Tags:** the day and month in an ID3v2.3 tag were lost; only the year was read.
 - **CUE:** the times were positions on the disc. Next to an Edit Master they were wrong if the disc has
   pauses or if only some tracks were converted.
