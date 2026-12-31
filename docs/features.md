@@ -3,6 +3,21 @@
 What the applications offer their users. The libraries have documents of their own:
 `LIBDSDPIPE.md` and `LIBSACDVFS.md`.
 
+## sacd-vfs
+
+Shows the SACD images in a folder as folders of DSF files, for any program that reads DSF.
+[LIBSACDVFS.md](LIBSACDVFS.md) describes the paths and files exactly.
+
+- The tracks are made while they are read. Nothing is extracted or stored.
+- Folders inside the source folder keep their place, and other files in it are shown unchanged.
+- New, replaced and removed images show up without a restart.
+- Titles, artists and other texts of the disc are in the tag of each track. Edits of a tag are saved in
+  `<image>.xml` next to the image, so that folder must be writable. The image is never changed.
+- The stereo or the multichannel area can be hidden. The only area of a disc is always shown.
+- A damaged part of a disc plays as silence.
+- `sacd-vfs --help` lists the options. On Linux it can also
+  [run as a service](installation.md#sacd-vfs-as-a-service).
+
 ## Nexus Forge
 
 Desktop program that converts SACD images, DSF and DSDIFF files, and copies discs to ISO files.

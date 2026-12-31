@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DSD Nexus: convert, rip and play SACD and DSD audio</title>
-<meta name="description" content="Free, open source software for SACD and DSD audio. Turns SACD images, DSF and DSDIFF into DSF, DSDIFF, FLAC or WAV on Windows, macOS and Linux.">
+<title>DSD Nexus: play, convert and copy SACD and DSD audio</title>
+<meta name="description" content="Free, open source software for SACD and DSD audio. Play SACD images in any player that reads DSF, without converting them, or turn them into DSF, DSDIFF, FLAC or WAV.">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="DSD Nexus">
-<meta property="og:description" content="Convert, rip and play SACD and DSD audio on Windows, macOS and Linux.">
+<meta property="og:description" content="Play SACD images in your music player without converting them, or turn them into DSF, DSDIFF, FLAC or WAV.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://wichers.github.io/dsd-nexus/">
 <meta property="og:image" content="https://wichers.github.io/dsd-nexus/queue-light.webp">
@@ -20,8 +20,8 @@
 <header class="bar wrap">
   <a class="name" href="#top"><img src="icon.png" alt="" width="36" height="36">DSD Nexus</a>
   <nav aria-label="Page">
-    <a href="#forge">Desktop app</a>
-    <a href="#mount">Mounting</a>
+    <a href="#mount">Play with sacd-vfs</a>
+    <a href="#forge">Convert with Nexus Forge</a>
     <a href="#command-line">Command line</a>
     <a href="#libraries">Libraries</a>
     <a href="https://github.com/wichers/dsd-nexus">GitHub</a>
@@ -31,7 +31,7 @@
 <main id="top">
   <section class="hero wrap">
     <h1>Your SACDs, as files you can play</h1>
-    <p class="lead">DSD Nexus turns SACD images, DSF and DSDIFF files into DSF, DSDIFF, FLAC or WAV. It is free, open source, and runs on Windows, macOS and Linux.</p>
+    <p class="lead">Play SACD images straight from your music player with <a href="#mount">sacd-vfs</a>, or convert them to DSF, DSDIFF, FLAC or WAV with <a href="#forge">Nexus Forge</a>. Free and open source, for Windows, macOS and Linux.</p>
     <p class="actions">
       <a class="button" href="#download">Download</a>
       <a href="https://github.com/wichers/dsd-nexus">View the source</a>
@@ -46,9 +46,57 @@
     <figcaption class="wrap">A sine wave the way DSD stores it: single bits, dense where the wave is high and sparse where it is low. An SACD plays 2,822,400 of them per second for every channel.</figcaption>
   </figure>
 
+  <section id="mount" class="wrap">
+    <div class="intro">
+      <h2>sacd-vfs plays your SACD images without converting them</h2>
+      <p>It shows every SACD image in a folder as a folder of DSF files. Point Roon, or any other player that reads DSF, at that folder and press play. The tracks are made while your player reads them, so they take no extra disk space.</p>
+    </div>
+    <div class="listing">
+      <div>
+        <h3>What you have</h3>
+<pre>SACD/
+├─ Harbour Sessions.iso
+├─ Night Trains.iso
+└─ Paper Lanterns.iso</pre>
+      </div>
+      <div>
+        <h3>What your player sees</h3>
+<pre>Music/
+├─ Harbour Sessions/
+│  └─ Harbour Sessions/
+│     ├─ Stereo/
+│     │  ├─ 01. Morning Haze.dsf
+│     │  ├─ 02. Second Street.dsf
+│     │  └─ …
+│     └─ Multi-channel/
+│        └─ …
+├─ Night Trains/
+└─ Paper Lanterns/</pre>
+      </div>
+    </div>
+    <figure class="shot">
+      <picture>
+        <source srcset="player-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="player-light.webp" width="2000" height="1020" alt="A music player with the tracks of three albums, with their titles, artists and playing times. It plays one of them as DSD.">
+      </picture>
+      <figcaption>The same three images, playing in Audacious.</figcaption>
+    </figure>
+    <ul class="facts wide">
+      <li><strong>The images stay as they are.</strong> There are no converted copies to store or to keep up to date.</li>
+      <li><strong>Stereo and multichannel.</strong> Each disc shows both, or only the one you want.</li>
+      <li><strong>Tags you can edit.</strong> Use your own tag editor. The changes are kept in a small file next to the image.</li>
+      <li><strong>Ready when the computer starts.</strong> On Linux it can run as a service, for example on your music server.</li>
+    </ul>
+    <dl class="commands">
+      <div><dt>Linux and macOS</dt><dd><code>sacd-vfs /media/sacd /mnt/music</code></dd></div>
+      <div><dt>Windows</dt><dd><code>sacd-vfs D:\SACD S:</code></dd></div>
+    </dl>
+    <p class="after">The <a href="https://github.com/wichers/dsd-nexus/blob/main/docs/installation.md#sacd-vfs-as-a-service">installation guide</a> shows how to set it up. So far it has only been tested on Linux. If you use it on Windows or macOS, please <a href="https://github.com/wichers/dsd-nexus/issues">tell us how it works</a>.</p>
+  </section>
+
   <section id="forge" class="wrap">
     <div class="intro">
-      <h2>Nexus Forge, the desktop app</h2>
+      <h2>Nexus Forge converts them on your desktop</h2>
       <p>Drop in a folder of discs, pick your formats and let the queue run. You see what is on each disc before you start, and what the computer is doing while it works.</p>
     </div>
     <figure class="shot">
@@ -73,37 +121,10 @@
     </div>
   </section>
 
-  <section id="mount" class="wrap">
-    <div class="intro">
-      <h2>Play an image without extracting it</h2>
-      <p><code>sacd-vfs</code> mounts a folder of SACD images as a folder of DSF files. The tracks are made while your player reads them, so they take no extra disk space. Point your music server at the mount and leave the images as they are.</p>
-    </div>
-    <div class="listing">
-      <div>
-        <h3>On disk</h3>
-<pre>Music/
-└─ Harbour Sessions.iso</pre>
-      </div>
-      <div>
-        <h3>Mounted</h3>
-<pre>Music/
-└─ Harbour Sessions/
-   └─ Harbour Sessions/
-      ├─ Stereo/
-      │  ├─ 01. Morning Haze.dsf
-      │  ├─ 02. Second Street.dsf
-      │  └─ …
-      └─ Multi-channel/
-         └─ …</pre>
-      </div>
-    </div>
-    <p>You can edit the tags in the mounted files. The edits are saved next to the image, which itself never changes.</p>
-  </section>
-
   <section id="command-line" class="wrap">
     <div class="intro">
-      <h2>The same work from the command line</h2>
-      <p><code>dsdctl</code> converts, copies discs and shows what is in a file, for scripts and machines without a screen.</p>
+      <h2>dsdctl works from the command line</h2>
+      <p>It converts files, copies discs and shows what is in a file, for scripts and computers without a screen.</p>
     </div>
     <dl class="commands">
       <div><dt>Convert a disc to DSF</dt><dd><code>dsdctl convert --dsf album.iso ./output</code></dd></div>
