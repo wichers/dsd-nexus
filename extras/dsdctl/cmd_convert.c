@@ -58,6 +58,10 @@ typedef struct {
     const char *track_spec;
     int pcm_bit_depth;
     int pcm_sample_rate;
+    double pcm_volume;
+    double pcm_lfe_volume;
+    const char *pcm_filter;     /* File with a low-pass filter, or NULL */
+    int replaygain;
     dsdpipe_pcm_quality_t pcm_quality;
     int flac_compression;
     int write_dst;
@@ -85,6 +89,10 @@ enum {
     OPT_EM,
     OPT_WAV,
     OPT_FLAC,
+    OPT_VOLUME,
+    OPT_LFE,
+    OPT_FILTER,
+    OPT_REPLAYGAIN,
     OPT_DST,
     OPT_DECODE_DST,
     OPT_ID3,
@@ -125,6 +133,10 @@ static struct option long_options[] = {
     {"rate",        required_argument, NULL, 'r'},
     {"quality",     required_argument, NULL, 'q'},
     {"compression", required_argument, NULL, 'c'},
+    {"volume",      required_argument, NULL, OPT_VOLUME},
+    {"lfe",         required_argument, NULL, OPT_LFE},
+    {"filter",      required_argument, NULL, OPT_FILTER},
+    {"replaygain",  no_argument,       NULL, OPT_REPLAYGAIN},
     /* DST options */
     {"dst",         no_argument,       NULL, OPT_DST},
     {"decode-dst",  no_argument,       NULL, OPT_DECODE_DST},
@@ -181,8 +193,18 @@ static void print_convert_help(void)
 
     printf("WAV/FLAC Options (PCM formats):\n");
     printf("  -b, --bits <depth>      PCM bit depth: 16, 24, 32 (default: 24)\n");
-    printf("  -r, --rate <Hz>         PCM sample rate (default: auto from DSD rate)\n");
-    printf("  -q, --quality <level>   DSD-to-PCM quality: fast, normal, high (default: normal)\n");
+    printf("  -r, --rate <Hz>         PCM sample rate (default: auto from DSD rate)\n"
+           "                          44100, 48000, 88200, 96000, 176400, 192000 or 352800\n");
+    printf("  -q, --quality <level>   DSD-to-PCM quality: fast, normal, high (default: normal)\n"
+           "                          High has double precision and takes longer\n");
+    printf("  --volume <dB>           Change of the volume, %g to %g (default: %+g, which gives\n"
+           "                          an SACD the level of a CD; 0 keeps the level of the source)\n",
+           DSDPIPE_PCM_MIN_VOLUME, DSDPIPE_PCM_MAX_VOLUME, DSDPIPE_PCM_DEFAULT_VOLUME);
+    printf("  --lfe <dB>              Extra change for the subwoofer channel, %g to %g (default: 0)\n",
+           -DSDPIPE_PCM_MAX_LFE_VOLUME, DSDPIPE_PCM_MAX_LFE_VOLUME);
+    printf("  --filter <file>         Convert with your own low-pass filter: a text file with one\n"
+           "                          FIR coefficient per line\n");
+    printf("  --replaygain            Write ReplayGain values for players into FLAC files\n");
     printf("  -c, --compression <0-8> FLAC compression level (default: 5)\n\n");
 
     printf("DST Options:\n");
@@ -362,6 +384,10 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
         cli_warning("FLAC does not support 32-bit. Using 24-bit for FLAC.");
     }
 
+    if (opts->replaygain && !(opts->out_formats & CLI_FORMAT_FLAC)) {
+        cli_warning("Only FLAC files get ReplayGain values.");
+    }
+
     if ((opts->out_formats & CLI_FORMAT_FLAC) && !dsdpipe_has_flac_support()) {
         cli_error("FLAC support not available (libFLAC not compiled in).");
         return 1;
@@ -375,6 +401,12 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     }
 
     cli_set_pipe_for_cancel(pipe);
+
+    if (dsdpipe_set_pcm_filter(pipe, opts->pcm_filter) != DSDPIPE_OK) {
+        cli_error("%s", dsdpipe_get_error_message(pipe));
+        destroy_pipe(pipe);
+        return 1;
+    }
 
     /* Detect and configure source */
     in_type = cli_detect_input_type(opts->input_path);
@@ -519,6 +551,9 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     /* Set PCM quality if any PCM format requested */
     if (opts->out_formats & CLI_FORMAT_PCM_MASK) {
         dsdpipe_set_pcm_quality(pipe, opts->pcm_quality);
+        dsdpipe_set_pcm_volume(pipe, opts->pcm_volume);
+        dsdpipe_set_pcm_lfe_volume(pipe, opts->pcm_lfe_volume);
+        dsdpipe_set_replaygain(pipe, opts->replaygain);
     }
 
     /* Set track filename format */
@@ -582,10 +617,10 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
 
     /* WAV sink */
     if ((opts->out_formats & CLI_FORMAT_WAV) && result == DSDPIPE_OK) {
-        printf("\n[Sink %d] WAV (%d-bit, %s, quality: %s)\n", ++sink_count,
+        printf("\n[Sink %d] WAV (%d-bit, %s, quality: %s, volume: %+g dB)\n", ++sink_count,
                opts->pcm_bit_depth,
                opts->pcm_sample_rate > 0 ? "custom rate" : "auto rate",
-               cli_pcm_quality_name(opts->pcm_quality));
+               cli_pcm_quality_name(opts->pcm_quality), opts->pcm_volume);
         result = dsdpipe_add_sink_wav(pipe, final_output,
                                        opts->pcm_bit_depth, opts->pcm_sample_rate);
         if (result != DSDPIPE_OK)
@@ -596,9 +631,9 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     /* FLAC sink */
     if ((opts->out_formats & CLI_FORMAT_FLAC) && result == DSDPIPE_OK) {
         int flac_bit_depth = (opts->pcm_bit_depth == 32) ? 24 : opts->pcm_bit_depth;
-        printf("\n[Sink %d] FLAC (%d-bit, compression: %d, quality: %s)\n",
+        printf("\n[Sink %d] FLAC (%d-bit, compression: %d, quality: %s, volume: %+g dB)\n",
                ++sink_count, flac_bit_depth, opts->flac_compression,
-               cli_pcm_quality_name(opts->pcm_quality));
+               cli_pcm_quality_name(opts->pcm_quality), opts->pcm_volume);
         result = dsdpipe_add_sink_flac(pipe, final_output,
                                         flac_bit_depth, opts->flac_compression);
         if (result != DSDPIPE_OK)
@@ -848,6 +883,7 @@ int cmd_convert(int argc, char *argv[])
         .pcm_bit_depth = 24,
         .pcm_sample_rate = 0,
         .pcm_quality = DSDPIPE_PCM_QUALITY_NORMAL,
+        .pcm_volume = DSDPIPE_PCM_DEFAULT_VOLUME,
         .flac_compression = 5,
         .write_dst = 0,
         .write_id3 = 1,
@@ -937,6 +973,29 @@ int cmd_convert(int argc, char *argv[])
                           opts.flac_compression);
                 return 1;
             }
+            break;
+
+        case OPT_VOLUME:
+            if (cli_parse_volume(optarg, DSDPIPE_PCM_MIN_VOLUME, DSDPIPE_PCM_MAX_VOLUME,
+                                 &opts.pcm_volume) != 0) {
+                cli_error("Invalid volume: %s (use %g to %g dB)", optarg,
+                          DSDPIPE_PCM_MIN_VOLUME, DSDPIPE_PCM_MAX_VOLUME);
+                return 1;
+            }
+            break;
+        case OPT_LFE:
+            if (cli_parse_volume(optarg, -DSDPIPE_PCM_MAX_LFE_VOLUME, DSDPIPE_PCM_MAX_LFE_VOLUME,
+                                 &opts.pcm_lfe_volume) != 0) {
+                cli_error("Invalid LFE volume: %s (use %g to %g dB)", optarg,
+                          -DSDPIPE_PCM_MAX_LFE_VOLUME, DSDPIPE_PCM_MAX_LFE_VOLUME);
+                return 1;
+            }
+            break;
+        case OPT_FILTER:
+            opts.pcm_filter = optarg;
+            break;
+        case OPT_REPLAYGAIN:
+            opts.replaygain = 1;
             break;
 
         /* DST options */

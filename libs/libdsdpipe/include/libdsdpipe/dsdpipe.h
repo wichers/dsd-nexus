@@ -138,9 +138,9 @@ typedef enum dsdpipe_channel_type_e {
  * @brief DSD-to-PCM conversion quality setting
  */
 typedef enum dsdpipe_pcm_quality_e {
-    DSDPIPE_PCM_QUALITY_FAST = 0,  /**< Fast lookup-table conversion */
-    DSDPIPE_PCM_QUALITY_NORMAL,    /**< Normal quality (multistage filter) */
-    DSDPIPE_PCM_QUALITY_HIGH       /**< High quality (direct 64x filter) */
+    DSDPIPE_PCM_QUALITY_FAST = 0,  /**< Fewer filter steps */
+    DSDPIPE_PCM_QUALITY_NORMAL,    /**< All filter steps */
+    DSDPIPE_PCM_QUALITY_HIGH       /**< Like normal, with double precision */
 } dsdpipe_pcm_quality_t;
 
 /**
@@ -693,11 +693,80 @@ int DSDPIPE_API dsdpipe_set_pcm_quality(dsdpipe_t *pipe, dsdpipe_pcm_quality_t q
  */
 int DSDPIPE_API dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate);
 
+/** Range and default of dsdpipe_set_pcm_volume(), in dB */
+#define DSDPIPE_PCM_MIN_VOLUME     (-20.0)
+#define DSDPIPE_PCM_MAX_VOLUME     20.0
+#define DSDPIPE_PCM_DEFAULT_VOLUME 6.0
+
+/**
+ * @brief Set the volume of all PCM sinks (WAV, FLAC)
+ *
+ * The reference level of an SACD is 6 dB below the largest signal that DSD can
+ * hold. Without a change of volume, PCM files are therefore quieter than those
+ * of a CD. A track that gets too loud is cut off, which shows in its
+ * dsdpipe_track_result_t, in the disc log and as a warning.
+ *
+ * @param pipe Pipeline handle
+ * @param volume Change in dB, 0 to keep the level of the source
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_pcm_volume(dsdpipe_t *pipe, double volume);
+
+/** Largest change of dsdpipe_set_pcm_lfe_volume() in both directions, in dB */
+#define DSDPIPE_PCM_MAX_LFE_VOLUME 10.0
+
+/**
+ * @brief Change the volume of the subwoofer (LFE) channel in all PCM sinks (WAV, FLAC)
+ *
+ * It comes on top of dsdpipe_set_pcm_volume(). Only a source with six channels
+ * has this channel, others stay as they are.
+ *
+ * @param pipe Pipeline handle
+ * @param volume Change in dB, 0 for none (default)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_pcm_lfe_volume(dsdpipe_t *pipe, double volume);
+
+/**
+ * @brief Convert DSD to PCM with a low-pass filter from a file
+ *
+ * It replaces the filter that the quality chooses; the quality still sets the
+ * precision. The file is read at once. It has one coefficient of a FIR filter
+ * per line, for the sample rate of the source, and comments that start with #.
+ * Coefficients with a sum of 1 keep the volume.
+ *
+ * The filter also reduces the sample rate, by the number in a line such as
+ * "# Decimation: 32" or else by a power of two up to a tenth of its length, but
+ * never below the rate of the output. Built-in filters do the rest.
+ *
+ * @param pipe Pipeline handle
+ * @param path Path of the file, or NULL for the built-in filters (default)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_pcm_filter(dsdpipe_t *pipe, const char *path);
+
+/**
+ * @brief Write ReplayGain values into FLAC files
+ *
+ * Players use them to play all tracks or albums equally loud. The loudness is
+ * measured as in ITU-R BS.1770, with -18 LUFS as the reference. The audio does
+ * not change.
+ *
+ * The values are written after the last track, so files of a run that fails or
+ * is cancelled have none. Those of the album are left out unless the run
+ * converts all tracks of a source with more than one.
+ *
+ * @param pipe Pipeline handle
+ * @param enable Write the values (default: false)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_replaygain(dsdpipe_t *pipe, bool enable);
+
 /**
  * @brief Enable/disable double precision for DSD-to-PCM conversion
  *
  * @param pipe Pipeline handle
- * @param use_fp64 Use 64-bit float precision
+ * @param use_fp64 Use double precision for every quality; DSDPIPE_PCM_QUALITY_HIGH always does
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64);
@@ -811,6 +880,9 @@ typedef struct dsdpipe_track_result_s {
     uint64_t frames_total;          /**< Frames the source announces */
     uint64_t unreadable_frames;     /**< Missing or damaged in the source */
     uint64_t undecodable_frames;    /**< Read, but with damaged DST data */
+    uint64_t loud_samples;          /**< PCM samples above full scale, which are cut off in all but
+                                         32-bit files; see dsdpipe_set_pcm_volume() */
+    double peak;                    /**< Largest PCM sample, 1.0 is full scale; 0 without PCM output */
 } dsdpipe_track_result_t;
 
 /**

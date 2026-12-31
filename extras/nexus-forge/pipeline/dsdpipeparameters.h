@@ -65,7 +65,11 @@ struct DsdPipeParameters {
     int pcmBitDepth;            ///< 16, 24, or 32
     int pcmSampleRate;          ///< 0 = auto
     int pcmQuality;             ///< DSDPIPE_PCM_QUALITY_FAST/NORMAL/HIGH
+    double pcmVolume;           ///< Change of the volume in dB
+    double pcmLfeVolume;        ///< Extra change of the subwoofer channel in dB
+    QString pcmFilter;          ///< File with a low-pass filter, empty for the built-in ones
     int flacCompression;        ///< 0-8
+    bool replayGain;            ///< Write ReplayGain values into FLAC files
 
     // DSD options
     bool writeDst;              ///< Preserve DST compression (DSDIFF output)

@@ -18,6 +18,56 @@ Shows the SACD images in a folder as folders of DSF files, for any program that 
 - `sacd-vfs --help` lists the options, and `sacd-vfs /help` on Windows. On Linux it can also
   [run as a service](installation.md#sacd-vfs-as-a-service).
 
+## WAV and FLAC
+
+Both programs convert DSD to PCM with the same settings, which are in *PCM Options* in Nexus Forge.
+
+| Setting | `dsdctl convert` | Meaning |
+|---|---|---|
+| Bit depth | `--bits` | 16, 24 (default) or 32. A 32-bit WAV file has floating point samples; FLAC gets 24 bits instead. 16 bits have dither. |
+| Quality | `--quality` | `high` converts with double precision and takes longer than `normal`. `fast` has fewer filter steps. |
+| Sample rate | `--rate` | Without one it is 88.2 kHz for DSD64, twice that for DSD128, and so on. |
+| Volume | `--volume` | Change in dB, from `DSDPIPE_PCM_MIN_VOLUME` to `DSDPIPE_PCM_MAX_VOLUME`. The default of +6 dB gives an SACD the level of a CD; 0 keeps the level of the source. |
+| Subwoofer (LFE) | `--lfe` | Extra change for the subwoofer channel of a source with six channels, up to `DSDPIPE_PCM_MAX_LFE_VOLUME` in both directions. |
+| Filter | `--filter` | A file with [your own low-pass filter](#your-own-filter). |
+| ReplayGain | `--replaygain` | Write [ReplayGain values](#replaygain) into FLAC files. |
+
+- **Too loud:** a disc that was made louder than the reference level can go above full scale at +6 dB. What
+  is above it is cut off in 16-bit and 24-bit files. `dsdctl` warns about it, and the [disc log](#disc-log)
+  shows the peak of every track, also in Nexus Forge. Lower the volume by the peak to avoid it.
+- A track is the same whether it is converted alone or with the whole album, and tracks that follow each
+  other play without a gap.
+- A WAV file with more than two channels names the speaker of each channel.
+
+### Your own filter
+
+DSD has noise above the audible range, which the conversion has to filter out. Your own filter takes the
+place of the built-in one, for example to keep more or less of the range above 20 kHz.
+
+- It is a text file with one coefficient of a FIR filter per line. Lines that start with `#` are comments.
+  The installable filters of the SACD plugin of foobar2000 have this format.
+- The coefficients are for the sample rate of the source, which is 2822400 Hz for DSD64. With a sum of 1 the
+  volume stays the same.
+- The filter also reduces the sample rate. A line such as `# Decimation: 32` says how far, as a power of two
+  from 8 to 1024. Without one it depends on the number of coefficients. If the output rate is still lower,
+  built-in filters do the rest.
+- Its limit should be below half of the output sample rate. Otherwise the noise above that comes back as
+  audible noise.
+- *High* quality calculates with double precision here too; *Fast* and *Normal* are the same.
+
+### ReplayGain
+
+Players use these values to play all tracks or all albums equally loud. The audio in the file does not change.
+
+- FLAC files get `REPLAYGAIN_TRACK_GAIN` and `REPLAYGAIN_TRACK_PEAK`, and the same two for `ALBUM`. The
+  reference is -18 LUFS (ReplayGain 2.0), measured as in ITU-R BS.1770 at the volume that you chose.
+- The album values are only there if all tracks of a disc or an Edit Master are converted together. A DSF file
+  is one track, so it gets track values only.
+- They are written when the last track is done. If a conversion fails or is stopped, the files have none.
+- Silent tracks, and those shorter than 0.4 seconds, have none either.
+- WAV, DSF and DSDIFF files do not get any. Values in the tags of a DSF or DSDIFF source are copied to DSF and
+  DSDIFF files, but not to FLAC, which has another volume.
+
 ## Disc log
 
 `dsdctl convert --disc-log` and *Write a disc log* in Nexus Forge write `<album>.log` in the album
@@ -28,17 +78,20 @@ Nexus Forge 0.4.0, 2026-12-31 14:05
 Source:   album.iso (SACD, stereo, DSD64, DST)
 Album:    Artist - Title, TEST-0001
 Output:   DSF, FLAC 24-bit
+PCM:      88200 Hz, volume +6.0 dB
 
  Track  Length    Frames   Result
- 01     04:12.40  18930    complete
- 02     05:03.12  22734    3 frames silent, cannot be read: 01:14.20
- 03     03:58.00  17850    12 frames silent, cannot be decoded: 00:10.05, 02:31.44
+ 01     04:12.40  18930    complete; peak -0.32 dB
+ 02     05:03.12  22734    3 frames silent, cannot be read: 01:14.20; 118 samples too loud; peak +0.74 dB
+ 03     03:58.00  17850    12 frames silent, cannot be decoded: 00:10.05, 02:31.44; peak -1.05 dB
 
-Result: finished, 2 of 3 tracks with silent spots
+Result: finished, 2 of 3 tracks with silent spots, 1 of 3 tracks too loud
 ```
 
 - A frame is 1/75 second. The times are the places in the track where a silent spot starts; after the
   first few only their number is given.
+- The peak is there if there are WAV or FLAC files. 0 dB is full scale. The line *PCM* also names a change of
+  the subwoofer channel and your own filter.
 - The log is also written when a conversion fails or is stopped. Tracks are then *incomplete* or *not
   converted*.
 - It has the file name of the source, but no folder and no network address.
@@ -83,7 +136,7 @@ one window for all files.
 - The cover is the one in the tags, or else an image next to the source: with the name of the source,
   `cover` or `folder`, as `.jpg`, `.jpeg` or `.png`. WAV files get no cover.
 - The area (stereo or multichannel) and the tracks are chosen for each file. Only the areas that the
-  disc has can be chosen.
+  disc has can be chosen. A disc with both starts with the *Preferred area* of *File > Options*.
 - **Add to Queue** is available when nothing is missing; the line at the bottom says what is. That
   line also shows the expected size of the output. With FLAC this is an upper limit.
 

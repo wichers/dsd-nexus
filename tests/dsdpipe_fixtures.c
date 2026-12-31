@@ -24,6 +24,7 @@
 
 #include <libdsf/dsf.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,6 +110,29 @@ uint8_t *make_noise(size_t size, uint32_t seed)
         data[i] = (uint8_t)x;
     }
     return data;
+}
+
+uint8_t *make_tone(uint32_t frames, uint16_t channels, double frequency, double amplitude)
+{
+    const size_t bytes = frames * dsd_frame_bytes(DSD64_RATE, 1);
+    uint8_t *dsd = malloc(bytes * channels);
+    double first = 0.0;
+    double second = 0.0;
+    double out = 0.0;
+
+    assert_non_null(dsd);
+    for (size_t i = 0; i < bytes; i++) {
+        uint8_t bits = 0;
+        for (int bit = 0; bit < 8; bit++) {
+            const double time = (double)(8 * i + bit) / DSD64_RATE;
+            first += amplitude * sin(2.0 * 3.14159265358979323846 * frequency * time) - out;
+            second += first - out;
+            out = second >= 0.0 ? 1.0 : -1.0;
+            bits = (uint8_t)(bits << 1 | (out > 0.0));
+        }
+        memset(dsd + i * channels, bits, channels);
+    }
+    return dsd;
 }
 
 uint8_t *read_file(const char *path, size_t *size)

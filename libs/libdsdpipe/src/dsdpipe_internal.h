@@ -57,6 +57,17 @@ extern "C" {
  *============================================================================*/
 
 /**
+ * @brief Part that a frame has in the track that is read
+ *
+ * The PCM converter needs the audio around a track, no sink gets that.
+ */
+typedef enum dsdpipe_frame_role_e {
+    DSDPIPE_FRAME_TRACK = 0,
+    DSDPIPE_FRAME_BEFORE,           /**< The frame in front of the track */
+    DSDPIPE_FRAME_AFTER             /**< The frame behind the track */
+} dsdpipe_frame_role_t;
+
+/**
  * @brief Internal buffer wrapper around sa_buffer_pool_t
  */
 typedef struct dsdpipe_buffer_s {
@@ -65,6 +76,7 @@ typedef struct dsdpipe_buffer_s {
     size_t size;                    /**< Size of valid data */
     size_t capacity;                /**< Total buffer capacity */
     dsdpipe_format_t format;       /**< Audio format of this buffer */
+    dsdpipe_frame_role_t role;      /**< Set for frames of a source */
 } dsdpipe_buffer_t;
 
 /**
@@ -165,6 +177,18 @@ typedef struct dsdpipe_source_ops_s {
     int (*read_frame)(void *ctx, dsdpipe_buffer_t *buffer);
 
     /**
+     * @brief Read the full frame in front of the track, or the one behind it
+     * @param ctx Source context
+     * @param role DSDPIPE_FRAME_BEFORE, between seek_track and read_frame, or
+     *             DSDPIPE_FRAME_AFTER, after DSDPIPE_END_OF_TRACK
+     * @param buffer Output buffer; empty if there is no audio or it cannot be read
+     * @return DSDPIPE_OK, or an error that keeps the track from being read
+     *
+     * NULL for a source that has no audio outside its tracks.
+     */
+    int (*read_outside)(void *ctx, dsdpipe_frame_role_t role, dsdpipe_buffer_t *buffer);
+
+    /**
      * @brief Get album metadata
      * @param ctx Source context
      * @param metadata Output metadata
@@ -245,6 +269,14 @@ typedef enum dsdpipe_stage_e {
 } dsdpipe_stage_t;
 
 /**
+ * @brief Loudness and peak of a track or an album
+ */
+typedef struct dsdpipe_gain_s {
+    double loudness;                /**< In LUFS, -INFINITY for silence */
+    double peak;                    /**< 1.0 is full scale */
+} dsdpipe_gain_t;
+
+/**
  * @brief Sink operations interface
  *
  * open may fail halfway and close may be called more than once, so close has
@@ -293,6 +325,19 @@ typedef struct dsdpipe_sink_ops_s {
      * @return DSDPIPE_OK on success
      */
     int (*write_frame)(void *ctx, const dsdpipe_buffer_t *buffer);
+
+    /**
+     * @brief Add ReplayGain values to the files of all tracks, after the last one
+     * @param ctx Sink context
+     * @param tracks One entry for each track_start, in the same order
+     * @param count Number of tracks
+     * @param album Values of the album, or NULL
+     * @return DSDPIPE_OK on success
+     *
+     * NULL for a sink that has no such values.
+     */
+    int (*write_gains)(void *ctx, const dsdpipe_gain_t *tracks, size_t count,
+                       const dsdpipe_gain_t *album);
 
     /**
      * @brief Finalize output (flush, update headers)
@@ -389,12 +434,22 @@ typedef struct dsdpipe_transform_ops_s {
                          dsdpipe_buffer_t *const *outputs, size_t count);
 
     /**
-     * @brief Emit what is left at the end of a track (NULL if nothing can be)
+     * @brief Begin a track (NULL if the transform works on single frames)
      * @param ctx Transform context
-     * @param output Output buffer; size stays 0 if nothing is left
+     * @param before The frame in front of the track
      * @return DSDPIPE_OK on success
      */
-    int (*flush)(void *ctx, dsdpipe_buffer_t *output);
+    int (*start_track)(void *ctx, const dsdpipe_buffer_t *before);
+
+    /**
+     * @brief Emit what is left at the end of a track (NULL like start_track)
+     * @param ctx Transform context
+     * @param after The frame behind the track
+     * @param output Receives data that is valid until the next call; size is 0
+     *               if nothing is left
+     * @return DSDPIPE_OK on success
+     */
+    int (*end_track)(void *ctx, const dsdpipe_buffer_t *after, dsdpipe_buffer_t *output);
 
     /**
      * @brief Destroy transform context
@@ -467,6 +522,12 @@ struct dsdpipe_s {
     dsdpipe_pcm_quality_t pcm_quality;  /**< PCM conversion quality */
     bool pcm_use_fp64;              /**< Use double precision for PCM */
     int pcm_sample_rate;            /**< Rate of all PCM sinks, 0 = not set */
+    double pcm_volume;              /**< In dB */
+    double pcm_lfe_volume;          /**< In dB, on top of pcm_volume */
+    struct dsdpcm_fir_s *pcm_filter; /**< NULL for the built-in filters */
+    char *pcm_filter_name;          /**< Its file name, without the folder */
+    bool replaygain;                /**< Write ReplayGain values into FLAC files */
+    struct dsdpipe_loudness_s *loudness; /**< Present during a run that needs it */
 
     /* Filename generation settings */
     dsdpipe_track_format_t track_filename_format;  /**< Track filename format */
@@ -628,6 +689,11 @@ int dsdpipe_sink_flac_create(dsdpipe_sink_t **sink,
                               const dsdpipe_sink_config_t *config);
 
 /**
+ * @brief Tell a FLAC sink before it is opened whether write_gains will be called
+ */
+void dsdpipe_sink_flac_expect_gains(void *ctx, bool expect);
+
+/**
  * @brief Create Print (text metadata) sink
  */
 int dsdpipe_sink_print_create(dsdpipe_sink_t *sink);
@@ -676,11 +742,15 @@ int dsdpipe_transform_dst_create(dsdpipe_transform_t **transform);
 
 /**
  * @brief Create DSD-to-PCM converter transform
+ *
+ * @param filter Used instead of the filter of the quality, or NULL; has to exist as long as
+ *               the transform
  */
 int dsdpipe_transform_dsd2pcm_create(dsdpipe_transform_t **transform,
                                       dsdpipe_pcm_quality_t quality,
                                       bool use_fp64,
-                                      int pcm_sample_rate);
+                                      int pcm_sample_rate,
+                                      const struct dsdpcm_fir_s *filter);
 
 /**
  * @brief Destroy transform (may be NULL)

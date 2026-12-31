@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QSettings>
 #include <QMessageBox>
+#include <clocale>
 #include "ui/mainwindow.h"
 #include "services/applog.h"
 #include "services/paths.h"
@@ -57,6 +58,10 @@ static bool load_constants()
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+
+    // Qt takes over the number format of the system, but the libraries read and write numbers
+    // with a decimal point
+    std::setlocale(LC_NUMERIC, "C");
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));

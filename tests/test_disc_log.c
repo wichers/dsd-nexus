@@ -117,6 +117,7 @@ static void test_complete_disc(void **state)
                      DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", true), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 24, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_pcm_volume(pipe, DSDPIPE_PCM_MIN_VOLUME), DSDPIPE_OK);
     /* The folder is made if it does not exist */
     assert_int_equal(dsdpipe_set_disc_log(pipe, "new/disc.log", PROGRAM), DSDPIPE_OK);
     assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);

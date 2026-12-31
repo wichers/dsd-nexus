@@ -10,10 +10,12 @@
 
 #include "fixtures.h"
 #include "ui/addtaskdialog.h"
+#include "ui/optionsdialog.h"
 #include "ui/outputoptionswidget.h"
 
 #include <libdsdpipe/dsdpipe.h>
 
+#include <QComboBox>
 #include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
@@ -35,6 +37,7 @@ private slots:
     void addsSeveralFiles();
     void keepsChoicesOfEachFile();
     void offersOnlyExistingAreas();
+    void startsWithPreferredArea();
     void searchesFolders();
     void needsFormatAndTracks();
     void closesWhileReading();
@@ -128,6 +131,24 @@ void TestAddTaskDialog::offersOnlyExistingAreas()
     QTRY_VERIFY(canAdd(dialog));
     QVERIFY(dialog.findChildren<QRadioButton *>().isEmpty());
     QCOMPARE(dialog.parameters().first().channelType, int(DSDPIPE_CHANNEL_MULTICHANNEL));
+}
+
+void TestAddTaskDialog::startsWithPreferredArea()
+{
+    OptionsDialog options;
+    auto *area = options.findChild<QComboBox *>("area");
+    area->setCurrentIndex(area->findData(int(DSDPIPE_CHANNEL_MULTICHANNEL)));
+    options.accept();
+    QCOMPARE(OptionsDialog().findChild<QComboBox *>("area")->currentIndex(), area->currentIndex());
+
+    Disc both;
+    both.multichannelTracks = 1;
+    AddTaskDialog dialog;
+    dialog.addPaths({writeDisc(*m_dir, "a.iso", both), writeDisc(*m_dir, "b.iso")});
+    QTRY_VERIFY(canAdd(dialog));
+    const QList<DsdPipeParameters> list = dialog.parameters();
+    QCOMPARE(list.at(0).channelType, int(DSDPIPE_CHANNEL_MULTICHANNEL));
+    QCOMPARE(list.at(1).channelType, int(DSDPIPE_CHANNEL_STEREO));
 }
 
 void TestAddTaskDialog::searchesFolders()

@@ -10,6 +10,8 @@
 
 #include "outputoptionswidget.h"
 
+#include <libdsdpipe/dsdpipe.h>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
@@ -122,20 +124,61 @@ QWidget *OutputOptionsWidget::createPcmOptions()
     m_cboQuality->addItem(tr("Fast"), 0);
     m_cboQuality->addItem(tr("Normal"), 1);
     m_cboQuality->addItem(tr("High"), 2);
+    m_cboQuality->setItemData(2, tr("Converts with double precision, which takes longer"),
+                              Qt::ToolTipRole);
     form->addRow(tr("Quality:"), m_cboQuality);
 
     m_cboSampleRate = new QComboBox(m_grpPcm);
     m_cboSampleRate->addItem(tr("Automatic"), 0);
-    m_cboSampleRate->addItem(tr("88.2 kHz"), 88200);
-    m_cboSampleRate->addItem(tr("176.4 kHz"), 176400);
+    m_cboSampleRate->setObjectName("sampleRate");
+    for (const int rate : {44100, 48000, 88200, 96000, 176400, 192000, 352800})
+        m_cboSampleRate->addItem(tr("%1 kHz").arg(rate / 1000.0), rate);
     m_cboSampleRate->setItemData(0, tr("88.2 kHz for DSD64, twice that for DSD128, and so on"),
                                  Qt::ToolTipRole);
     form->addRow(tr("Sample Rate:"), m_cboSampleRate);
+
+    m_spinVolume = new QDoubleSpinBox(m_grpPcm);
+    m_spinVolume->setObjectName("volume");
+    m_spinVolume->setRange(DSDPIPE_PCM_MIN_VOLUME, DSDPIPE_PCM_MAX_VOLUME);
+    m_spinVolume->setDecimals(1);
+    m_spinVolume->setSingleStep(0.5);
+    m_spinVolume->setSuffix(tr(" dB"));
+    m_spinVolume->setToolTip(tr("+6 dB gives an SACD the level of a CD, 0 dB keeps the level of the "
+                                "source. The disc log names the tracks that become too loud."));
+    form->addRow(tr("Volume:"), m_spinVolume);
+
+    m_spinLfeVolume = new QDoubleSpinBox(m_grpPcm);
+    m_spinLfeVolume->setObjectName("lfeVolume");
+    m_spinLfeVolume->setRange(-DSDPIPE_PCM_MAX_LFE_VOLUME, DSDPIPE_PCM_MAX_LFE_VOLUME);
+    m_spinLfeVolume->setDecimals(1);
+    m_spinLfeVolume->setSingleStep(0.5);
+    m_spinLfeVolume->setSuffix(tr(" dB"));
+    m_spinLfeVolume->setToolTip(tr("Extra change for the subwoofer channel of multichannel audio"));
+    form->addRow(tr("Subwoofer (LFE):"), m_spinLfeVolume);
+
+    m_editFilter = new QLineEdit(m_grpPcm);
+    m_editFilter->setObjectName("filter");
+    m_editFilter->setPlaceholderText(tr("Built-in"));
+    m_editFilter->setClearButtonEnabled(true);
+    m_editFilter->setToolTip(tr("A text file with your own low-pass filter, one FIR coefficient "
+                                "per line"));
+    auto *browseFilter = new QPushButton(tr("Browse..."), m_grpPcm);
+    connect(browseFilter, &QPushButton::clicked, this, &OutputOptionsWidget::browseFilter);
+    auto *filter = new QHBoxLayout();
+    filter->addWidget(m_editFilter, 1);
+    filter->addWidget(browseFilter);
+    form->addRow(tr("Filter:"), filter);
 
     m_spinFlacCompression = new QSpinBox(m_grpPcm);
     m_spinFlacCompression->setRange(0, 8);
     m_spinFlacCompression->setToolTip(tr("Higher is smaller but slower. The sound is the same."));
     form->addRow(tr("FLAC Compression:"), m_spinFlacCompression);
+
+    m_chkReplayGain = new QCheckBox(tr("Write ReplayGain values into FLAC files"), m_grpPcm);
+    m_chkReplayGain->setObjectName("replayGain");
+    m_chkReplayGain->setToolTip(tr("Players use them to play all albums equally loud. The audio "
+                                   "does not change."));
+    form->addRow(m_chkReplayGain);
     return m_grpPcm;
 }
 
@@ -215,7 +258,11 @@ void OutputOptionsWidget::setParameters(const DsdPipeParameters &param)
     select(m_cboBitDepth, param.pcmBitDepth);
     select(m_cboQuality, param.pcmQuality);
     select(m_cboSampleRate, param.pcmSampleRate);
+    m_spinVolume->setValue(param.pcmVolume);
+    m_spinLfeVolume->setValue(param.pcmLfeVolume);
+    m_editFilter->setText(QDir::toNativeSeparators(param.pcmFilter));
     m_spinFlacCompression->setValue(param.flacCompression);
+    m_chkReplayGain->setChecked(param.replayGain);
     m_chkWriteId3->setChecked(param.writeId3);
     select(m_cboId3Version, param.id3Version);
     m_chkWriteDst->setChecked(param.writeDst);
@@ -235,7 +282,11 @@ DsdPipeParameters OutputOptionsWidget::parameters() const
     param.pcmBitDepth = m_cboBitDepth->currentData().toInt();
     param.pcmQuality = m_cboQuality->currentData().toInt();
     param.pcmSampleRate = m_cboSampleRate->currentData().toInt();
+    param.pcmVolume = m_spinVolume->value();
+    param.pcmLfeVolume = m_spinLfeVolume->value();
+    param.pcmFilter = QDir::fromNativeSeparators(m_editFilter->text().trimmed());
     param.flacCompression = m_spinFlacCompression->value();
+    param.replayGain = m_chkReplayGain->isChecked();
     param.writeId3 = m_chkWriteId3->isChecked();
     param.id3Version = m_cboId3Version->currentData().toInt();
     param.writeDst = m_chkWriteDst->isChecked();
@@ -262,6 +313,7 @@ void OutputOptionsWidget::updateEnabled()
     const uint32_t chosen = formats();
     m_grpPcm->setEnabled(chosen & (DSD_FORMAT_WAV | DSD_FORMAT_FLAC));
     m_spinFlacCompression->setEnabled(chosen & DSD_FORMAT_FLAC);
+    m_chkReplayGain->setEnabled(chosen & DSD_FORMAT_FLAC);
     m_chkWriteDst->setEnabled(chosen & (DSD_FORMAT_DSDIFF | DSD_FORMAT_EDIT_MASTER));
     m_chkDsfNoPadding->setEnabled(chosen & DSD_FORMAT_DSF);
     m_chkWriteId3->setEnabled(chosen & (DSD_FORMAT_DSF | DSD_FORMAT_DSDIFF
@@ -276,6 +328,15 @@ void OutputOptionsWidget::browseOutputDir()
                                                            m_editOutputDir->text());
     if (!path.isEmpty())
         m_editOutputDir->setText(QDir::toNativeSeparators(path));
+}
+
+void OutputOptionsWidget::browseFilter()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Select Filter"),
+                                                      m_editFilter->text(),
+                                                      tr("Filters (*.txt *.fir);;All files (*)"));
+    if (!path.isEmpty())
+        m_editFilter->setText(QDir::toNativeSeparators(path));
 }
 
 /* === Options of the program === */
@@ -293,6 +354,11 @@ DsdPipeParameters OutputOptionsWidget::defaults()
     param.pcmQuality = settings.value("options/default_pcm_quality", param.pcmQuality).toInt();
     param.pcmSampleRate = settings.value("options/default_pcm_samplerate",
                                          param.pcmSampleRate).toInt();
+    param.pcmVolume = settings.value("options/default_pcm_volume", param.pcmVolume).toDouble();
+    param.pcmLfeVolume = settings.value("options/default_pcm_lfe_volume",
+                                        param.pcmLfeVolume).toDouble();
+    param.pcmFilter = settings.value("options/default_pcm_filter", param.pcmFilter).toString();
+    param.replayGain = settings.value("options/default_replaygain", param.replayGain).toBool();
     param.flacCompression = settings.value("options/default_flac_compression",
                                            param.flacCompression).toInt();
     param.writeId3 = settings.value("options/default_write_id3", param.writeId3).toBool();
@@ -318,6 +384,10 @@ void OutputOptionsWidget::saveDefaults(const DsdPipeParameters &param)
     settings.setValue("options/default_pcm_bitdepth", param.pcmBitDepth);
     settings.setValue("options/default_pcm_quality", param.pcmQuality);
     settings.setValue("options/default_pcm_samplerate", param.pcmSampleRate);
+    settings.setValue("options/default_pcm_volume", param.pcmVolume);
+    settings.setValue("options/default_pcm_lfe_volume", param.pcmLfeVolume);
+    settings.setValue("options/default_pcm_filter", param.pcmFilter);
+    settings.setValue("options/default_replaygain", param.replayGain);
     settings.setValue("options/default_flac_compression", param.flacCompression);
     settings.setValue("options/default_write_id3", param.writeId3);
     settings.setValue("options/default_id3_version", param.id3Version);

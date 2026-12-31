@@ -22,13 +22,16 @@
 #include "dsdpipe_internal.h"
 #include "disc_log.h"
 #include "frame_queue.h"
+#include "loudness.h"
 #include "reader_thread.h"
 #include <libdsdpipe/version.h>
 
+#include <math.h>
 #include <string.h>
 #include <stdarg.h>
 #include <stdio.h>
 
+#include <libdsdpcm/dsdpcm.h>
 #include <libsacd/sacd.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
@@ -196,6 +199,13 @@ static void dsdpipe_drop_track_logs(dsdpipe_t *pipe)
  * Pipeline Lifecycle
  *============================================================================*/
 
+static void dsdpipe_drop_pcm_filter(dsdpipe_t *pipe)
+{
+    dsdpcm_fir_destroy(pipe->pcm_filter);
+    pipe->pcm_filter = NULL;
+    sa_freep(&pipe->pcm_filter_name);
+}
+
 dsdpipe_t *dsdpipe_create(void)
 {
     dsdpipe_t *pipe = (dsdpipe_t *)sa_calloc(1, sizeof(*pipe));
@@ -207,6 +217,7 @@ dsdpipe_t *dsdpipe_create(void)
     atomic_init(&pipe->cancelled, false);
     atomic_init(&pipe->reader_stopped, false);
     pipe->pcm_quality = DSDPIPE_PCM_QUALITY_NORMAL;
+    pipe->pcm_volume = DSDPIPE_PCM_DEFAULT_VOLUME;
     pipe->pcm_use_fp64 = false;
     pipe->track_filename_format = DSDPIPE_TRACK_NUM_TITLE;  /* Default format */
     pipe->id3_version = 4;
@@ -233,6 +244,7 @@ void dsdpipe_destroy(dsdpipe_t *pipe)
     /* Free track selection */
     dsdpipe_track_selection_free(&pipe->tracks);
 
+    dsdpipe_drop_pcm_filter(pipe);
     dsdpipe_drop_track_logs(pipe);
     sa_free(pipe->disc_log_path);
     sa_free(pipe->disc_log_program);
@@ -934,6 +946,92 @@ int dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate)
     return DSDPIPE_OK;
 }
 
+int dsdpipe_set_pcm_volume(dsdpipe_t *pipe, double volume)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (!(volume >= DSDPIPE_PCM_MIN_VOLUME && volume <= DSDPIPE_PCM_MAX_VOLUME)) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_INVALID_ARG, "Invalid volume %g dB", volume);
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    pipe->pcm_volume = volume;
+    return DSDPIPE_OK;
+}
+
+int dsdpipe_set_pcm_lfe_volume(dsdpipe_t *pipe, double volume)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (!(fabs(volume) <= DSDPIPE_PCM_MAX_LFE_VOLUME)) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_INVALID_ARG, "Invalid LFE volume %g dB", volume);
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    pipe->pcm_lfe_volume = volume;
+    return DSDPIPE_OK;
+}
+
+/**
+ * @brief Largest reduction of the rate that a filter of this length is used for
+ *
+ * A filter that is shorter than that cannot remove what the lower rate cannot hold.
+ */
+static dsdpcm_decimation_t dsdpipe_choose_decimation(size_t coefficients)
+{
+    int decimation = DSDPCM_DECIMATION_8;
+
+    while (decimation < DSDPCM_DECIMATION_1024 && (size_t)decimation * 20 <= coefficients) {
+        decimation *= 2;
+    }
+    return (dsdpcm_decimation_t)decimation;
+}
+
+int dsdpipe_set_pcm_filter(dsdpipe_t *pipe, const char *path)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (pipe->state == DSDPIPE_STATE_RUNNING) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_ALREADY_RUNNING, NULL);
+        return DSDPIPE_ERROR_ALREADY_RUNNING;
+    }
+
+    dsdpipe_drop_pcm_filter(pipe);
+    if (!path) {
+        return DSDPIPE_OK;
+    }
+
+    pipe->pcm_filter = dsdpcm_fir_create();
+    pipe->pcm_filter_name = dsdpipe_strdup(sa_basename(path));
+    const int loaded = (pipe->pcm_filter && pipe->pcm_filter_name)
+                           ? dsdpcm_fir_load(pipe->pcm_filter, path) : DSDPCM_ERR_ALLOC_FAILED;
+    if (loaded != DSDPCM_OK) {
+        const dsdpipe_error_t error = loaded == DSDPCM_ERR_ALLOC_FAILED
+                                          ? DSDPIPE_ERROR_OUT_OF_MEMORY : DSDPIPE_ERROR_INVALID_ARG;
+        dsdpipe_drop_pcm_filter(pipe);
+        dsdpipe_set_error(pipe, error, "Cannot use the filter %s: %s", path,
+                          dsdpcm_error_string(loaded));
+        return error;
+    }
+    if (pipe->pcm_filter->decimation == DSDPCM_DECIMATION_AUTO) {
+        pipe->pcm_filter->decimation = dsdpipe_choose_decimation(pipe->pcm_filter->count);
+    }
+    return DSDPIPE_OK;
+}
+
+int dsdpipe_set_replaygain(dsdpipe_t *pipe, bool enable)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    pipe->replaygain = enable;
+    return DSDPIPE_OK;
+}
+
 int dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64)
 {
     if (!pipe) {
@@ -1150,6 +1248,8 @@ static void dsdpipe_release_run(dsdpipe_t *pipe)
     if (pipe->pcm_pool) {
         sa_buffer_pool_uninit(&pipe->pcm_pool);
     }
+    dsdpipe_loudness_destroy(pipe->loudness);
+    pipe->loudness = NULL;
 }
 
 static int dsdpipe_setup_dst_decoder(dsdpipe_t *pipe)
@@ -1175,7 +1275,8 @@ static int dsdpipe_setup_dsd2pcm(dsdpipe_t *pipe, int pcm_rate)
                                                     : &pipe->source.format;
 
     int result = dsdpipe_transform_dsd2pcm_create(&pipe->dsd2pcm, pipe->pcm_quality,
-                                                  pipe->pcm_use_fp64, pcm_rate);
+                                                  pipe->pcm_use_fp64, pcm_rate,
+                                                  pipe->pcm_filter);
     if (result == DSDPIPE_OK) {
         result = pipe->dsd2pcm->ops->init(pipe->dsd2pcm->ctx, dsd,
                                           &pipe->dsd2pcm->output_format,
@@ -1210,6 +1311,7 @@ static int dsdpipe_setup_run(dsdpipe_t *pipe)
     const bool source_is_dst = (source->type == DSDPIPE_FORMAT_DST);
     bool need_dsd = false;
     bool need_pcm = false;
+    bool need_loudness = false;
     int pcm_rate = pipe->pcm_sample_rate;
     int result = DSDPIPE_OK;
 
@@ -1228,6 +1330,8 @@ static int dsdpipe_setup_run(dsdpipe_t *pipe)
         } else {
             sink->stage = DSDPIPE_STAGE_NONE;
         }
+
+        need_loudness |= pipe->replaygain && sink->ops->write_gains;
 
         /* There is one converter, so all PCM sinks share its rate */
         if (sink->type == DSDPIPE_SINK_WAV && sink->config.opts.wav.sample_rate != 0) {
@@ -1253,6 +1357,13 @@ static int dsdpipe_setup_run(dsdpipe_t *pipe)
     }
     if (result == DSDPIPE_OK && need_pcm) {
         result = dsdpipe_setup_dsd2pcm(pipe, pcm_rate);
+    }
+    if (result == DSDPIPE_OK && need_loudness) {
+        pipe->loudness = dsdpipe_loudness_create(&pipe->dsd2pcm->output_format);
+        if (!pipe->loudness) {
+            result = DSDPIPE_ERROR_OUT_OF_MEMORY;
+            dsdpipe_set_error(pipe, result, NULL);
+        }
     }
     return result;
 }
@@ -1295,6 +1406,9 @@ static int dsdpipe_open_sinks(dsdpipe_t *pipe, const dsdpipe_metadata_t *album_m
         /* Pass track selection count to DSDIFF edit master sink for ID3 renumbering */
         if (sink->type == DSDPIPE_SINK_DSDIFF_EDIT) {
             dsdpipe_sink_dsdiff_set_track_count(sink->ctx, (uint8_t)pipe->tracks.count);
+        }
+        if (sink->type == DSDPIPE_SINK_FLAC) {
+            dsdpipe_sink_flac_expect_gains(sink->ctx, pipe->loudness != NULL);
         }
 
         /* A failed open can leave resources behind, so it counts as open for
@@ -1350,6 +1464,18 @@ static void dsdpipe_close_sinks(dsdpipe_t *pipe)
 /*============================================================================
  * Track Processing
  *============================================================================*/
+
+/**
+ * @brief Count the frames that are not around the track
+ */
+static size_t dsdpipe_count_track_frames(dsdpipe_buffer_t *const *source, size_t count)
+{
+    size_t frames = 0;
+    for (size_t i = 0; i < count; i++) {
+        frames += (source[i]->role == DSDPIPE_FRAME_TRACK);
+    }
+    return frames;
+}
 
 /**
  * @brief Write frames to the sinks that take their data from a stage
@@ -1410,7 +1536,8 @@ static int dsdpipe_transform_frames(dsdpipe_t *pipe, dsdpipe_transform_t *transf
  * @brief Decode a batch of DST frames
  *
  * Damaged frames become silence, so that the audio behind them stays in place.
- * The caller releases the buffers in decoded, also on failure.
+ * Those around the track are no damage of it. The caller releases the buffers
+ * in decoded, also on failure.
  */
 static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
                                 dsdpipe_buffer_t **decoded, size_t count)
@@ -1418,31 +1545,56 @@ static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
     const int64_t start = sa_gettime_relative();
     int result = dsdpipe_transform_frames(pipe, pipe->dst_decoder, pipe->dsd_pool,
                                           source, decoded, count);
-    dsdpipe_end_activity(pipe->dst_activity, start, count);
+    dsdpipe_end_activity(pipe->dst_activity, start, dsdpipe_count_track_frames(source, count));
     if (result != DSDPIPE_OK) {
         return result;
     }
 
     size_t damaged = 0;
-    size_t first = 0;
+    uint64_t first = 0;
+    uint64_t frame = pipe->progress.frames_done;
     for (size_t i = 0; i < count; i++) {
+        const bool in_track = (source[i]->role == DSDPIPE_FRAME_TRACK);
         if (decoded[i]->size == 0) {
             decoded[i]->size = dsdpipe_dsd_frame_bytes(&decoded[i]->format);
             memset(decoded[i]->data, DSDPIPE_DSD_SILENCE, decoded[i]->size);
-            if (damaged++ == 0) {
-                first = i;
+            if (in_track) {
+                if (damaged++ == 0) {
+                    first = frame;
+                }
+                dsdpipe_damage_add(&pipe->track_log->undecodable, frame);
             }
-            dsdpipe_damage_add(&pipe->track_log->undecodable, pipe->progress.frames_done + i);
         }
+        frame += in_track;
     }
 
     if (damaged > 0) {
         sa_log(NULL, SA_LOG_WARNING,
                "Track %u: %zu damaged DST frames replaced with silence, the first is frame %llu\n",
-               pipe->progress.track_number, damaged,
-               (unsigned long long)(pipe->progress.frames_done + first));
+               pipe->progress.track_number, damaged, (unsigned long long)first);
     }
     return DSDPIPE_OK;
+}
+
+/**
+ * @brief Set the volume of converted frames and write them
+ */
+static int dsdpipe_write_pcm(dsdpipe_t *pipe, dsdpipe_buffer_t *const *pcm, size_t count)
+{
+    const double gain = pow(10.0, pipe->pcm_volume / 20.0);
+    const double lfe_gain = pow(10.0, pipe->pcm_lfe_volume / 20.0);
+
+    for (size_t i = 0; i < count; i++) {
+        if (pipe->pcm_lfe_volume != 0.0) {
+            dsdpipe_pcm_amplify_lfe(pcm[i], lfe_gain);
+        }
+        dsdpipe_pcm_amplify(pcm[i], gain, &pipe->track_log->level);
+        if (pipe->loudness && dsdpipe_loudness_add(pipe->loudness, pcm[i]) != DSDPIPE_OK) {
+            dsdpipe_set_error(pipe, DSDPIPE_ERROR_OUT_OF_MEMORY, NULL);
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
+    }
+    return dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, pcm, count);
 }
 
 /**
@@ -1466,7 +1618,7 @@ static int dsdpipe_process_step(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
                                           dsd, pcm, count);
         dsdpipe_end_activity(pipe->pcm_activity, start, count);
         if (result == DSDPIPE_OK) {
-            result = dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, pcm, count);
+            result = dsdpipe_write_pcm(pipe, pcm, count);
         }
         dsdpipe_buffers_unref(pcm, count);
     }
@@ -1480,27 +1632,29 @@ static int dsdpipe_process_step(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
     return result;
 }
 
+static int dsdpipe_start_pcm(dsdpipe_t *pipe, const dsdpipe_buffer_t *before)
+{
+    int result = pipe->dsd2pcm->ops->start_track(pipe->dsd2pcm->ctx, before);
+    if (result != DSDPIPE_OK) {
+        dsdpipe_set_error(pipe, result, NULL);
+    }
+    return result;
+}
+
 /**
  * @brief Write what the PCM converter still holds at the end of a track
  */
-static int dsdpipe_flush_pcm(dsdpipe_t *pipe)
+static int dsdpipe_end_pcm(dsdpipe_t *pipe, const dsdpipe_buffer_t *after)
 {
-    dsdpipe_buffer_t *tail = dsdpipe_buffer_alloc(pipe->pcm_pool);
-    if (!tail) {
-        dsdpipe_set_error(pipe, DSDPIPE_ERROR_OUT_OF_MEMORY, NULL);
-        return DSDPIPE_ERROR_OUT_OF_MEMORY;
-    }
-    tail->format = pipe->dsd2pcm->output_format;
+    dsdpipe_buffer_t tail = {0};
+    dsdpipe_buffer_t *const tails[] = {&tail};
 
-    int result = pipe->dsd2pcm->ops->flush(pipe->dsd2pcm->ctx, tail);
+    int result = pipe->dsd2pcm->ops->end_track(pipe->dsd2pcm->ctx, after, &tail);
     if (result != DSDPIPE_OK) {
         dsdpipe_set_error(pipe, result, NULL);
-    } else {
-        result = dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, &tail, 1);
+        return result;
     }
-
-    dsdpipe_buffer_unref(tail);
-    return result;
+    return dsdpipe_write_pcm(pipe, tails, 1);
 }
 
 /**
@@ -1534,6 +1688,8 @@ static bool dsdpipe_advance_progress(dsdpipe_t *pipe, size_t frames)
 /**
  * @brief Decode a batch if needed and take it to the sinks in steps
  *
+ * The frames around the track only go to the PCM converter.
+ *
  * @param decoded Room for count buffers
  */
 static int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
@@ -1548,9 +1704,18 @@ static int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *sourc
         dsd = decoded;
     }
 
-    for (size_t done = 0; done < count && result == DSDPIPE_OK &&
-                          !atomic_load(&pipe->cancelled); ) {
-        size_t step = count - done;
+    size_t done = 0;
+    size_t end = count;
+    if (result == DSDPIPE_OK && source[0]->role == DSDPIPE_FRAME_BEFORE) {
+        result = dsdpipe_start_pcm(pipe, dsd[0]);
+        done = 1;
+    }
+    if (source[count - 1]->role == DSDPIPE_FRAME_AFTER) {
+        end--;
+    }
+
+    while (done < end && result == DSDPIPE_OK && !atomic_load(&pipe->cancelled)) {
+        size_t step = end - done;
         if (step > DSDPIPE_STEP_SIZE) {
             step = DSDPIPE_STEP_SIZE;
         }
@@ -1560,6 +1725,10 @@ static int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *sourc
             dsdpipe_cancel(pipe);
         }
         done += step;
+    }
+
+    if (end < count && result == DSDPIPE_OK && !atomic_load(&pipe->cancelled)) {
+        result = dsdpipe_end_pcm(pipe, dsd[end]);
     }
 
     if (pipe->dst_decoder) {
@@ -1598,7 +1767,8 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
     while (result == DSDPIPE_OK && !atomic_load(&pipe->cancelled)) {
         const int64_t start = sa_gettime_relative();
         size_t count = dsdpipe_frame_queue_pop_batch(queue, frames, batch_size);
-        dsdpipe_end_activity(pipe->source_activity, start, count);
+        dsdpipe_end_activity(pipe->source_activity, start,
+                             dsdpipe_count_track_frames(frames, count));
 
         if (count == 0) {
             result = dsdpipe_reader_thread_get_error(reader);
@@ -1623,14 +1793,32 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
         result = DSDPIPE_ERROR_DST_DECODE;
         dsdpipe_set_error(pipe, result, "No frame of track %u can be decoded", track_number);
     }
-    if (result == DSDPIPE_OK && pipe->dsd2pcm) {
-        result = dsdpipe_flush_pcm(pipe);
-    }
 
     dsdpipe_reader_thread_destroy(reader);
     dsdpipe_frame_queue_destroy(queue);
     sa_free(frames);
     return result;
+}
+
+/**
+ * @brief Warn if the current track is cut off in one of the outputs
+ */
+static void dsdpipe_warn_if_loud(const dsdpipe_t *pipe)
+{
+    const dsdpipe_pcm_level_t *level = &pipe->track_log->level;
+    bool is_cut_off = false;
+
+    for (int i = 0; i < pipe->sink_count; i++) {
+        const dsdpipe_sink_t *sink = pipe->sinks[i];
+        is_cut_off |= sink->type == DSDPIPE_SINK_FLAC ||
+                      (sink->type == DSDPIPE_SINK_WAV && sink->config.opts.wav.bit_depth != 32);
+    }
+    if (is_cut_off && level->loud_samples > 0) {
+        sa_log(NULL, SA_LOG_WARNING,
+               "Track %u is too loud: %llu samples are cut off, the volume should be %.1f dB lower\n",
+               pipe->track_log->track_number, (unsigned long long)level->loud_samples,
+               ceil(dsdpipe_peak_db(level) * 10.0) / 10.0);
+    }
 }
 
 static int dsdpipe_process_track(dsdpipe_t *pipe, dsdpipe_track_log_t *track_log)
@@ -1671,7 +1859,14 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, dsdpipe_track_log_t *track_log
     }
 
     if (result == DSDPIPE_OK) {
+        if (pipe->loudness) {
+            dsdpipe_loudness_start_track(pipe->loudness);
+        }
         result = dsdpipe_stream_track(pipe, track_number);
+        dsdpipe_warn_if_loud(pipe);
+        if (pipe->loudness) {
+            track_log->loudness = dsdpipe_loudness_of_track(pipe->loudness);
+        }
     }
 
     for (int i = 0; i < started; i++) {
@@ -1691,6 +1886,45 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, dsdpipe_track_log_t *track_log
     pipe->earlier_frames += pipe->progress.frames_total;
     pipe->progress.track_title = NULL;
     dsdpipe_metadata_free(&track_meta);
+    return result;
+}
+
+/**
+ * @brief Give the loudness of all tracks to the sinks that write ReplayGain values
+ */
+static int dsdpipe_write_gains(dsdpipe_t *pipe)
+{
+    const size_t count = pipe->track_log_count;
+    dsdpipe_gain_t *tracks = (dsdpipe_gain_t *)sa_calloc(count, sizeof(*tracks));
+    dsdpipe_gain_t album = {.loudness = dsdpipe_loudness_of_album(pipe->loudness)};
+    uint8_t source_tracks = 0;
+
+    if (!tracks) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_OUT_OF_MEMORY, NULL);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++) {
+        tracks[i].loudness = pipe->track_logs[i].loudness;
+        tracks[i].peak = pipe->track_logs[i].level.peak;
+        album.peak = fmax(album.peak, tracks[i].peak);
+    }
+
+    /* A source with one track can be a part of an album, as DSF files are */
+    pipe->source.ops->get_track_count(pipe->source.ctx, &source_tracks);
+    const bool is_album = count > 1 && count == source_tracks;
+
+    int result = DSDPIPE_OK;
+    for (int i = 0; i < pipe->sink_count && result == DSDPIPE_OK; i++) {
+        dsdpipe_sink_t *sink = pipe->sinks[i];
+        if (sink->ops->write_gains) {
+            result = sink->ops->write_gains(sink->ctx, tracks, count, is_album ? &album : NULL);
+            if (result != DSDPIPE_OK) {
+                dsdpipe_set_error(pipe, result, "Failed to write ReplayGain values to sink: %s",
+                                  dsdpipe_sink_name(sink));
+            }
+        }
+    }
+    sa_free(tracks);
     return result;
 }
 
@@ -1714,6 +1948,10 @@ static int dsdpipe_run_tracks(dsdpipe_t *pipe, const dsdpipe_metadata_t *album_m
     for (size_t i = 0; i < pipe->tracks.count && result == DSDPIPE_OK; i++) {
         pipe->tracks.current_idx = i;
         result = dsdpipe_process_track(pipe, &pipe->track_logs[i]);
+    }
+
+    if (result == DSDPIPE_OK && pipe->loudness) {
+        result = dsdpipe_write_gains(pipe);
     }
 
     /* After an error too, so that what was written stays readable */
@@ -1777,8 +2015,11 @@ static void dsdpipe_log_start(const dsdpipe_t *pipe)
     sa_log(NULL, SA_LOG_VERBOSE, "Conversion of %zu tracks started, pauses %s\n",
            pipe->tracks.count, pipe->keep_pauses ? "kept" : "left out");
     if (pipe->dsd2pcm) {
-        sa_log(NULL, SA_LOG_VERBOSE, "PCM: %u Hz, quality %d\n",
-               pipe->dsd2pcm->output_format.sample_rate, (int)pipe->pcm_quality);
+        AVBPrint text;
+        sa_bprint_init(&text, 0, SA_BPRINT_SIZE_AUTOMATIC);
+        dsdpipe_describe_pcm(&text, pipe);
+        sa_log(NULL, SA_LOG_VERBOSE, "PCM: %s, quality %d, ReplayGain %s\n", text.str,
+               (int)pipe->pcm_quality, pipe->loudness ? "on" : "off");
     }
     for (int i = 0; i < pipe->sink_count; i++) {
         AVBPrint text;
@@ -1880,6 +2121,8 @@ int dsdpipe_get_track_result(dsdpipe_t *pipe, uint8_t track_number,
             result->frames_total = track->frames_total;
             result->unreadable_frames = track->unreadable.frames;
             result->undecodable_frames = track->undecodable.frames;
+            result->loud_samples = track->level.loud_samples;
+            result->peak = track->level.peak;
             return DSDPIPE_OK;
         }
     }

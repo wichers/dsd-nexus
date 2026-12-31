@@ -12,8 +12,12 @@
 #include "outputoptionswidget.h"
 #include "services/constants.h"
 
+#include <libdsdpipe/dsdpipe.h>
+
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QSettings>
 #include <QVBoxLayout>
@@ -21,6 +25,7 @@
 OptionsDialog::OptionsDialog(QWidget *parent)
     : QDialog(parent)
     , m_chkAutoStart(new QCheckBox(tr("Start conversion automatically after adding files"), this))
+    , m_cboArea(new QComboBox(this))
     , m_options(new OutputOptionsWidget(this))
 {
     setWindowTitle(tr("Options"));
@@ -28,6 +33,11 @@ OptionsDialog::OptionsDialog(QWidget *parent)
     m_chkAutoStart->setChecked(
         QSettings().value("options/auto_start_conversion",
                           Constants::getBool("AutoStartConversion")).toBool());
+    m_cboArea->setObjectName("area");
+    m_cboArea->addItem(tr("Stereo"), int(DSDPIPE_CHANNEL_STEREO));
+    m_cboArea->addItem(tr("Multichannel"), int(DSDPIPE_CHANNEL_MULTICHANNEL));
+    m_cboArea->setToolTip(tr("For discs that have both"));
+    m_cboArea->setCurrentIndex(qMax(0, m_cboArea->findData(preferredChannelType())));
     m_options->setParameters(OutputOptionsWidget::defaults());
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -37,6 +47,11 @@ OptionsDialog::OptionsDialog(QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(m_chkAutoStart);
     layout->addWidget(new QLabel(tr("Settings for new tasks:"), this));
+    auto *area = new QHBoxLayout();
+    area->addWidget(new QLabel(tr("Preferred area:"), this));
+    area->addWidget(m_cboArea);
+    area->addStretch();
+    layout->addLayout(area);
     layout->addWidget(m_options);
     layout->addWidget(buttons);
 }
@@ -44,6 +59,13 @@ OptionsDialog::OptionsDialog(QWidget *parent)
 void OptionsDialog::accept()
 {
     QSettings().setValue("options/auto_start_conversion", m_chkAutoStart->isChecked());
+    QSettings().setValue("options/default_channel_type", m_cboArea->currentData());
     OutputOptionsWidget::saveDefaults(m_options->parameters());
     QDialog::accept();
+}
+
+int OptionsDialog::preferredChannelType()
+{
+    return QSettings().value("options/default_channel_type",
+                             int(DSDPIPE_CHANNEL_STEREO)).toInt();
 }

@@ -59,6 +59,18 @@ typedef struct dsdiff_track_info_s {
     char *title;                /**< Track title from marker text (may be NULL) */
 } dsdiff_track_info_t;
 
+/**
+ * @brief A DST frame as it is in the file
+ */
+typedef struct dst_frame_s {
+    uint8_t *data;
+    uint32_t size;
+    uint64_t end;                       /**< Number of the frame behind this one, 0 if unused */
+} dst_frame_t;
+
+/** The frames on both sides of the end of a track are read again for the next track */
+#define DSDIFF_SOURCE_RECENT_FRAMES 2
+
 /*============================================================================
  * DSDIFF Source Context
  *============================================================================*/
@@ -82,6 +94,7 @@ typedef struct dsdpipe_source_dsdiff_ctx_s {
     uint64_t track_end_sample;          /**< End sample of current track */
     uint64_t current_sample;            /**< Current sample position */
     uint64_t dst_position;              /**< Frame the next sequential DST read returns */
+    dst_frame_t recent[DSDIFF_SOURCE_RECENT_FRAMES]; /**< Last DST frames that were read */
 
     /* State flags */
     bool is_open;                       /**< Whether source is open */
@@ -311,6 +324,10 @@ static void dsdiff_source_close(void *ctx)
     }
 
     free_tracks(dsdiff_ctx);
+    for (int i = 0; i < DSDIFF_SOURCE_RECENT_FRAMES; i++) {
+        sa_freep(&dsdiff_ctx->recent[i].data);
+        dsdiff_ctx->recent[i].end = 0;
+    }
 
     if (dsdiff_ctx->dsdiff) {
         dsdiff_close(dsdiff_ctx->dsdiff);
@@ -439,6 +456,62 @@ static int seek_dst_frame(dsdpipe_source_dsdiff_ctx_t *ctx, uint64_t frame_index
     return result;
 }
 
+/**
+ * @brief Read any DST frame
+ *
+ * The last ones come from memory, because going back in a file without an
+ * index means reading it from the start.
+ */
+static int read_dst_frame(dsdpipe_source_dsdiff_ctx_t *ctx, uint64_t frame_index,
+                          dsdpipe_buffer_t *buffer)
+{
+    dst_frame_t *recent = &ctx->recent[frame_index % DSDIFF_SOURCE_RECENT_FRAMES];
+
+    if (recent->end != frame_index + 1) {
+        int result = seek_dst_frame(ctx, frame_index);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
+
+        const size_t capacity = dsdpipe_dst_frame_capacity(&ctx->format);
+        if (!recent->data) {
+            recent->data = (uint8_t *)sa_malloc(capacity);
+            if (!recent->data) {
+                return DSDPIPE_ERROR_OUT_OF_MEMORY;
+            }
+        }
+        recent->end = 0;
+        if (dsdiff_read_dst_frame(ctx->dsdiff, recent->data, (uint32_t)capacity,
+                                  &recent->size) != DSDIFF_SUCCESS) {
+            return DSDPIPE_ERROR_READ;
+        }
+        recent->end = frame_index + 1;
+        ctx->dst_position++;
+    }
+
+    if (recent->size > buffer->capacity) {
+        return DSDPIPE_ERROR_INTERNAL;
+    }
+    memcpy(buffer->data, recent->data, recent->size);
+    buffer->size = recent->size;
+    return DSDPIPE_OK;
+}
+
+static int seek_dsd_sample(dsdpipe_source_dsdiff_ctx_t *ctx, uint64_t sample)
+{
+    return dsdiff_seek_dsd_data(ctx->dsdiff, (int64_t)(sample / 8), DSDIFF_SEEK_SET) ==
+                   DSDIFF_SUCCESS
+               ? DSDPIPE_OK : DSDPIPE_ERROR_READ;
+}
+
+static int read_dsd_bytes(dsdpipe_source_dsdiff_ctx_t *ctx, uint8_t *data, size_t size)
+{
+    uint32_t bytes_read = 0;
+    int result = dsdiff_read_dsd_data(ctx->dsdiff, data, (uint32_t)size, &bytes_read);
+
+    return result == DSDIFF_SUCCESS && bytes_read == size ? DSDPIPE_OK : DSDPIPE_ERROR_READ;
+}
+
 static int dsdiff_source_seek_track(void *ctx, uint8_t track_number)
 {
     dsdpipe_source_dsdiff_ctx_t *dsdiff_ctx = (dsdpipe_source_dsdiff_ctx_t *)ctx;
@@ -458,16 +531,10 @@ static int dsdiff_source_seek_track(void *ctx, uint8_t track_number)
     const dsdiff_track_info_t *track = &dsdiff_ctx->tracks[track_number - 1];
     uint64_t end_sample = get_track_end(dsdiff_ctx, track_number);
 
-    if (track->start_sample < end_sample) {
-        if (dsdiff_ctx->format.type == DSDPIPE_FORMAT_DST) {
-            int result = seek_dst_frame(dsdiff_ctx,
-                                        track->start_sample / dsdiff_ctx->samples_per_frame);
-            if (result != DSDPIPE_OK) {
-                return result;
-            }
-        } else if (dsdiff_seek_dsd_data(dsdiff_ctx->dsdiff, (int64_t)(track->start_sample / 8),
-                                        DSDIFF_SEEK_SET) != DSDIFF_SUCCESS) {
-            return DSDPIPE_ERROR_READ;
+    if (track->start_sample < end_sample && dsdiff_ctx->format.type != DSDPIPE_FORMAT_DST) {
+        int result = seek_dsd_sample(dsdiff_ctx, track->start_sample);
+        if (result != DSDPIPE_OK) {
+            return result;
         }
     }
 
@@ -500,18 +567,12 @@ static int dsdiff_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
     }
 
     if (dsdiff_ctx->format.type == DSDPIPE_FORMAT_DST) {
-        /* Read DST frame */
-        uint32_t frame_size = 0;
-        result = dsdiff_read_dst_frame(dsdiff_ctx->dsdiff,
-                                       buffer->data,
-                                       (uint32_t)buffer->capacity,
-                                       &frame_size);
-        if (result != DSDIFF_SUCCESS) {
-            return DSDPIPE_ERROR_READ;
+        result = read_dst_frame(dsdiff_ctx,
+                                dsdiff_ctx->current_sample / dsdiff_ctx->samples_per_frame,
+                                buffer);
+        if (result != DSDPIPE_OK) {
+            return result;
         }
-
-        buffer->size = frame_size;
-        dsdiff_ctx->dst_position++;
         dsdiff_ctx->current_sample += dsdiff_ctx->samples_per_frame;
     } else {
         uint64_t samples = dsdiff_ctx->track_end_sample - dsdiff_ctx->current_sample;
@@ -524,19 +585,75 @@ static int dsdiff_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
             return DSDPIPE_ERROR_INTERNAL;
         }
 
-        uint32_t bytes_read = 0;
-        result = dsdiff_read_dsd_data(dsdiff_ctx->dsdiff, buffer->data,
-                                      (uint32_t)byte_count, &bytes_read);
-        if (result != DSDIFF_SUCCESS || bytes_read != byte_count) {
-            return DSDPIPE_ERROR_READ;
+        result = read_dsd_bytes(dsdiff_ctx, buffer->data, byte_count);
+        if (result != DSDPIPE_OK) {
+            return result;
         }
-
-        buffer->size = bytes_read;
+        buffer->size = byte_count;
         dsdiff_ctx->current_sample += samples;
     }
 
     buffer->format = dsdiff_ctx->format;
     return DSDPIPE_OK;
+}
+
+/**
+ * @brief Read the frame from a sample on, with silence outside the audio of the file
+ */
+static int read_dsd_around(dsdpipe_source_dsdiff_ctx_t *ctx, int64_t first_sample,
+                           dsdpipe_buffer_t *buffer)
+{
+    const int64_t total = (int64_t)ctx->total_samples;
+    const size_t channels = ctx->format.channel_count;
+    int64_t end = first_sample + ctx->samples_per_frame;
+    int64_t start = first_sample < 0 ? 0 : first_sample;
+
+    if (end > total) {
+        end = total;
+    }
+    if (start >= end) {
+        return DSDPIPE_OK;
+    }
+
+    memset(buffer->data, DSDPIPE_DSD_SILENCE, ctx->samples_per_frame / 8 * channels);
+    int result = seek_dsd_sample(ctx, (uint64_t)start);
+    if (result == DSDPIPE_OK) {
+        result = read_dsd_bytes(ctx, buffer->data + (size_t)(start - first_sample) / 8 * channels,
+                                (size_t)(end - start) / 8 * channels);
+    }
+    if (result == DSDPIPE_OK) {
+        buffer->size = ctx->samples_per_frame / 8 * channels;
+    }
+    return result;
+}
+
+static int dsdiff_source_read_outside(void *ctx, dsdpipe_frame_role_t role,
+                                      dsdpipe_buffer_t *buffer)
+{
+    dsdpipe_source_dsdiff_ctx_t *dsdiff_ctx = (dsdpipe_source_dsdiff_ctx_t *)ctx;
+    const uint32_t frame = dsdiff_ctx->samples_per_frame;
+    const uint64_t position = dsdiff_ctx->current_sample;
+    int result = DSDPIPE_OK;
+
+    if (dsdiff_ctx->format.type != DSDPIPE_FORMAT_DST) {
+        const int64_t first = (int64_t)position - (role == DSDPIPE_FRAME_BEFORE ? frame : 0);
+        result = read_dsd_around(dsdiff_ctx, first, buffer);
+    } else if (role == DSDPIPE_FRAME_BEFORE && position >= frame) {
+        result = read_dst_frame(dsdiff_ctx, position / frame - 1, buffer);
+    } else if (role == DSDPIPE_FRAME_AFTER && position < dsdiff_ctx->total_samples) {
+        result = read_dst_frame(dsdiff_ctx, position / frame, buffer);
+    }
+
+    /* The track does not depend on audio that is not in it */
+    if (result == DSDPIPE_ERROR_READ) {
+        buffer->size = 0;
+        result = DSDPIPE_OK;
+    }
+    if (result == DSDPIPE_OK && role == DSDPIPE_FRAME_BEFORE &&
+        dsdiff_ctx->format.type != DSDPIPE_FORMAT_DST) {
+        result = seek_dsd_sample(dsdiff_ctx, position);
+    }
+    return result;
 }
 
 static int dsdiff_source_get_album_metadata(void *ctx, dsdpipe_metadata_t *metadata)
@@ -731,6 +848,7 @@ static const dsdpipe_source_ops_t s_dsdiff_source_ops = {
     .get_format = dsdiff_source_get_format,
     .seek_track = dsdiff_source_seek_track,
     .read_frame = dsdiff_source_read_frame,
+    .read_outside = dsdiff_source_read_outside,
     .get_album_metadata = dsdiff_source_get_album_metadata,
     .get_track_metadata = dsdiff_source_get_track_metadata,
     .get_track_frames = dsdiff_source_get_track_frames,

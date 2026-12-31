@@ -16,8 +16,26 @@
 - libdsdpipe: the times in a CUE sheet no longer come from `start_frame`, which is still the position on the
   disc.
 
+### Changed
+
+- **Louder WAV and FLAC files:** the volume is raised by 6 dB, so that an SACD has the level of a CD. For the
+  level of earlier versions, use `dsdctl convert --volume 0`, set *Volume* to 0 dB in *File > Options* of Nexus
+  Forge, or call `dsdpipe_set_pcm_volume()`.
+
 ### Added
 
+- **Volume:** `dsdctl convert --volume <dB>`, *Volume* in Nexus Forge and `dsdpipe_set_pcm_volume()` change the
+  volume of WAV and FLAC files. The disc log shows the peak of each track and names those that are too loud.
+- **ReplayGain:** `dsdctl convert --replaygain`, a choice in Nexus Forge and `dsdpipe_set_replaygain()` write
+  the loudness of the tracks and the album into FLAC files, so that players can play everything equally loud.
+- **Subwoofer channel:** `dsdctl convert --lfe <dB>`, *Subwoofer (LFE)* in Nexus Forge and
+  `dsdpipe_set_pcm_lfe_volume()` make it up to 10 dB louder or quieter in WAV and FLAC files.
+- **Own filters:** `dsdctl convert --filter <file>`, *Filter* in Nexus Forge and `dsdpipe_set_pcm_filter()`
+  convert to WAV and FLAC with a low-pass filter from a file. It has the format of the filters for the SACD
+  plugin of foobar2000.
+- **Sample rates in Nexus Forge:** 44.1, 48, 96, 192 and 352.8 kHz can be chosen too.
+- **Preferred area in Nexus Forge:** *File > Options* sets whether a disc with both areas starts with stereo or
+  multichannel.
 - **Converting while copying:** a disc in a PS3 drive or on a network server can be converted while it is
   still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
   extract window is available during the copy.
@@ -54,6 +72,16 @@
 - **Names of tracks in Nexus Forge:** the choice under *Track* had no effect, and files were always named
   "number - title". The default, "number - artist - title", is the same as in `dsdctl`. For the old names,
   choose *Number - Title* in *File > Options*.
+- **WAV and FLAC:** the audio was up to 1 ms late, and the end of the last track was missing for as long. A
+  track that was converted on its own also had a wrong start. It is now the same as when the whole album is
+  converted.
+- **ReplayGain values** in the tag of a DSF or DSDIFF file are no longer copied to FLAC files, which have
+  another volume.
+- **Quality "High":** it was the same as "Normal". It now converts with double precision, which takes longer.
+- **WAV and FLAC with 16 or 24 bits:** samples were cut off instead of rounded, and 16-bit files had no
+  dither, which distorts quiet passages.
+- **WAV with more than two channels:** the file did not say which speaker a channel belongs to, so that
+  players had to guess.
 - **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3

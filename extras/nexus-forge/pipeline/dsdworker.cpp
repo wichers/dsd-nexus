@@ -314,6 +314,20 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     rc = dsdpipe_set_pcm_sample_rate(m_pipe, param.pcmSampleRate);
     if (rc != DSDPIPE_OK) return rc;
 
+    rc = dsdpipe_set_pcm_volume(m_pipe, param.pcmVolume);
+    if (rc != DSDPIPE_OK) return rc;
+
+    rc = dsdpipe_set_pcm_lfe_volume(m_pipe, param.pcmLfeVolume);
+    if (rc != DSDPIPE_OK) return rc;
+
+    if ((param.outputFormats & (DSD_FORMAT_WAV | DSD_FORMAT_FLAC)) && !param.pcmFilter.isEmpty()) {
+        rc = dsdpipe_set_pcm_filter(m_pipe, param.pcmFilter.toUtf8().constData());
+        if (rc != DSDPIPE_OK) return rc;
+    }
+
+    rc = dsdpipe_set_replaygain(m_pipe, param.replayGain);
+    if (rc != DSDPIPE_OK) return rc;
+
     /* === Set progress callback === */
     rc = dsdpipe_set_progress_callback(m_pipe,
         &DsdWorker::progressCallback,

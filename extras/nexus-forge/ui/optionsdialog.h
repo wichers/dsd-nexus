@@ -15,6 +15,7 @@
 
 class OutputOptionsWidget;
 class QCheckBox;
+class QComboBox;
 
 /** @brief The options of the program; saves them when it is accepted */
 class OptionsDialog : public QDialog
@@ -25,8 +26,12 @@ public:
 
     void accept() override;
 
+    /** @brief Channel type that a new task starts with if the disc has both areas */
+    static int preferredChannelType();
+
 private:
     QCheckBox *m_chkAutoStart;
+    QComboBox *m_cboArea;
     OutputOptionsWidget *m_options;
 };
 
