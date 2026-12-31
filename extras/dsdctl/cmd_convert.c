@@ -36,6 +36,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <dsd-nexus/version.h>
 #include <libdsdpipe/dsdpipe.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
@@ -63,6 +64,7 @@ typedef struct {
     int id3_version;            /* 3 for ID3v2.3 or 4 for ID3v2.4 */
     int keep_pauses;
     int dsf_no_padding;
+    int disc_log;
     int artist_flag;
     dsdpipe_track_format_t track_format;
     int list_only;
@@ -96,6 +98,7 @@ enum {
     OPT_ARTIST,
     OPT_TRACK_FORMAT,
     OPT_SAVE_ISO,
+    OPT_DISC_LOG,
     OPT_NO_PROGRESS
 };
 
@@ -136,6 +139,7 @@ static struct option long_options[] = {
     {"artist",      no_argument,       NULL, 'A'},
     {"track-format", required_argument, NULL, OPT_TRACK_FORMAT},
     {"save-iso",    required_argument, NULL, OPT_SAVE_ISO},
+    {"disc-log",    no_argument,       NULL, OPT_DISC_LOG},
     /* Behavior */
     {"no-progress", no_argument,       NULL, OPT_NO_PROGRESS},
     {"list",        no_argument,       NULL, 'l'},
@@ -207,7 +211,9 @@ static void print_convert_help(void)
     printf("  --track-format <fmt>    Track filename format (default: artist)\n");
     printf("                          number: 01, 02, ...\n");
     printf("                          title:  01 - Track Title\n");
-    printf("                          artist: 01 - Artist - Track Title\n\n");
+    printf("                          artist: 01 - Artist - Track Title\n");
+    printf("  --disc-log              Write <album>.log, which names the tracks that are damaged\n");
+    printf("                          or missing\n\n");
 
     printf("Other Options:\n");
     printf("  -l, --list              List tracks only, don't convert\n");
@@ -646,6 +652,17 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
         }
     }
 
+    if (opts->disc_log && result == DSDPIPE_OK) {
+        char *log_path = sa_make_path(final_output, NULL, album_base_name, "log");
+        result = log_path ? dsdpipe_set_disc_log(pipe, log_path,
+                                                 "dsdctl " DSD_NEXUS_VERSION_STRING)
+                          : DSDPIPE_ERROR_OUT_OF_MEMORY;
+        if (result != DSDPIPE_OK)
+            cli_error("Failed to configure the disc log: %s",
+                      dsdpipe_error_string((dsdpipe_error_t)result));
+        sa_free(log_path);
+    }
+
     if (result != DSDPIPE_OK) {
         sa_free(album_output_path);
         destroy_pipe(pipe);
@@ -691,6 +708,8 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
             printf("  %s.xml\n", album_base_name);
         if (opts->out_formats & CLI_FORMAT_CUE)
             printf("  %s.cue\n", album_base_name);
+        if (opts->disc_log)
+            printf("  %s.log\n", album_base_name);
     }
 
     /* Set up progress context */
@@ -958,6 +977,10 @@ int cmd_convert(int argc, char *argv[])
                 cli_error("Invalid ID3 version: %s (use 2.3 or 2.4)", optarg);
                 return 1;
             }
+            break;
+
+        case OPT_DISC_LOG:
+            opts.disc_log = 1;
             break;
 
         case OPT_SAVE_ISO:

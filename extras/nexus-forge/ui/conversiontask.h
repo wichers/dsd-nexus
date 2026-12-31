@@ -28,6 +28,7 @@ struct ConversionTask {
     ProgressStats stats;        ///< Of the current or last run
     QString outputPath;         ///< Folder the last run wrote to, empty before that
     QString error;              ///< Why the task failed
+    QList<int> damagedTracks;   ///< Tracks with silent spots, of a finished task
     quint64 outputBytes = 0;    ///< Size of a finished task's files, 0 if unknown
 
     /** @brief Running tasks cannot be changed or removed */

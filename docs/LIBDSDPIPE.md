@@ -116,7 +116,7 @@ dsdpipe_run():
 
 A batch is `DSDPIPE_STEP_SIZE` frames, or with a DST decoder `DST_FRAMES_PER_THREAD` frames for each of its threads, so that they decode in groups. Up to three batches are in memory at a time: queued, being decoded, and decoded.
 
-A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning tells how many frames of a track this concerns. A track without any readable frame fails the run.
+A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning and the [result of the track](#results-and-disc-log) tell how many frames this concerns. A track without any readable frame fails the run.
 
 A source that is gone is not damage: after a lost network connection, or a [copy](architecture.md#libsacd-converting-a-disc-while-it-is-copied) that failed or was cancelled, the run fails with `DSDPIPE_ERROR_READ`.
 
@@ -149,6 +149,16 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 - Functions return `DSDPIPE_OK` (0) on success, negative error codes on failure
 - `dsdpipe_get_error_message(pipe)` returns detailed error string
 - `dsdpipe_error_string(code)` converts error code to string
+
+## Results and Disc Log
+
+`dsdpipe_get_track_result()` tells after a run, also a failed one, how far each selected track came and how many of its frames are silent. The results stay until the next run or `dsdpipe_reset()`.
+
+`dsdpipe_set_disc_log()` has `dsdpipe_run()` write them to a [text file](features.md#disc-log) when it ends, whatever its result is. If only the log cannot be written, the run fails with `DSDPIPE_ERROR_FILE_CREATE` or `DSDPIPE_ERROR_FILE_WRITE`; the audio is complete then.
+
+- `reader_thread.c` counts the frames that cannot be read, `dsdpipe.c` those that cannot be decoded. Each has a `dsdpipe_damage_t` of its own in the `dsdpipe_track_log_t`, so the two threads share nothing.
+- An unreadable DST frame becomes a valid silent frame, so it is not counted as undecodable too.
+- A failed run is logged with `dsdpipe_error_string()`, because `dsdpipe_get_error_message()` can contain a path.
 
 ## Metadata
 
@@ -274,6 +284,8 @@ int dsdpipe_set_pcm_sample_rate(pipe, sample_rate);   // 0 = automatic
 int dsdpipe_set_progress_callback(pipe, callback, userdata);
 int dsdpipe_run(pipe);
 void dsdpipe_cancel(pipe);
+int dsdpipe_get_track_result(pipe, track_number, result);  // After a run
+int dsdpipe_set_disc_log(pipe, path, program);        // NULL = none
 
 // Metadata
 int dsdpipe_get_album_metadata(pipe, metadata);
@@ -319,6 +331,7 @@ libs/libdsdpipe/
     ├── metadata.c          # Metadata utilities
     ├── metadata_tags.c     # Metadata tag storage
     ├── cover_file.c        # Cover in a file next to the source
+    ├── disc_log.c          # Results of the tracks as a text file
     ├── id3_parser.c        # ID3v2 tag to metadata
     ├── id3_render.c        # Metadata to ID3v2 tag
     ├── source_sacd.c       # SACD ISO source

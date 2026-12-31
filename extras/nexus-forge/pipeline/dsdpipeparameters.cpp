@@ -26,6 +26,7 @@ DsdPipeParameters::DsdPipeParameters()
     , id3Version(4)
     , trackFormat(2)         // DSDPIPE_TRACK_NUM_ARTIST_TITLE
     , albumFormat(1)         // DSDPIPE_ALBUM_ARTIST_TITLE
+    , discLog(false)
 {
 }
 
@@ -43,6 +44,7 @@ void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
     id3Version = other.id3Version;
     trackFormat = other.trackFormat;
     albumFormat = other.albumFormat;
+    discLog = other.discLog;
     outputDir = other.outputDir;
 }
 

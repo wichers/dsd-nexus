@@ -12,6 +12,7 @@
 #include "disccopy.h"
 
 extern "C" {
+#include <dsd-nexus/version.h>
 #include <libdsdpipe/dsdpipe.h>
 #include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
@@ -64,11 +65,13 @@ void DsdWorker::cancel()
 void DsdWorker::run(DsdPipeParameters param)
 {
     QString errMsg;
+    QList<int> damaged;
     int rc = DSDPIPE_ERROR_INTERNAL;
 
     /* An exception must not leave a slot, Qt would end the application */
     try {
         rc = convert(param, errMsg);
+        damaged = damagedTracks();
     } catch (const std::exception &e) {
         errMsg = tr("Conversion failed: %1").arg(QString::fromUtf8(e.what()));
     } catch (...) {
@@ -76,7 +79,20 @@ void DsdWorker::run(DsdPipeParameters param)
     }
 
     destroyPipeline();
-    emit finished(rc, errMsg);
+    emit finished(rc, errMsg, damaged);
+}
+
+QList<int> DsdWorker::damagedTracks() const
+{
+    QList<int> numbers;
+    for (int i = 1; m_pipe && i <= UINT8_MAX; ++i) {
+        dsdpipe_track_result_t result;
+        if (dsdpipe_get_track_result(m_pipe, static_cast<uint8_t>(i), &result) == DSDPIPE_OK
+            && result.unreadable_frames + result.undecodable_frames > 0) {
+            numbers << i;
+        }
+    }
+    return numbers;
 }
 
 int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)
@@ -153,7 +169,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
     /* === Generate album output directory from metadata === */
     QString finalOutputDir = param.outputDir;
-    QByteArray albumName = "album"; /* base name of the XML and CUE files */
+    QByteArray albumName = "album"; /* base name of the XML, CUE and log files */
     {
         dsdpipe_metadata_t album_meta;
         dsdpipe_metadata_init(&album_meta);
@@ -260,6 +276,15 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
                  ? dsdpipe_add_sink_cue_tracks(m_pipe, cuePath, trackExtension)
                  : dsdpipe_add_sink_cue(m_pipe, cuePath, (albumName + ".dff").constData());
         sa_free(cuePath);
+        if (rc != DSDPIPE_OK) return rc;
+    }
+
+    if (param.discLog) {
+        char *logPath = sa_make_path(outDir.constData(), nullptr,
+                                     albumName.constData(), "log");
+        if (!logPath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        rc = dsdpipe_set_disc_log(m_pipe, logPath, "Nexus Forge " DSD_NEXUS_VERSION_STRING);
+        sa_free(logPath);
         if (rc != DSDPIPE_OK) return rc;
     }
 

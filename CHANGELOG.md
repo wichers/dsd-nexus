@@ -24,6 +24,10 @@
 - **Network input:** `dsdctl convert` accepts the address of a PS3 server, such as `192.168.1.10:2002`.
 - **ID3v2.3 tags:** `dsdctl convert --id3-version 2.3`, a choice next to *Write ID3 tags* in Nexus Forge and
   `dsdpipe_set_id3_version()` are for players that cannot read ID3v2.4, which stays the default.
+- **Disc log:** `dsdctl convert --disc-log`, *Write a disc log* in Nexus Forge and `dsdpipe_set_disc_log()`
+  write a text file next to the tracks that names the damaged and missing ones.
+- **Damaged tracks:** Nexus Forge shows which tracks of a finished task have silent spots.
+  `dsdpipe_get_track_result()` tells the same to other programs.
 - **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and
   `dsdpipe_set_keep_pauses()` keep what is between two tracks, such as applause. It becomes the end of the
   track before it. In an Edit Master the track markers leave the pause out.

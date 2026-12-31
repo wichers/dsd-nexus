@@ -46,7 +46,8 @@ signals:
     void outputDirChosen(const QString &path);
     /** @brief Sent a few times per second */
     void progressUpdated(const ConversionProgress &progress);
-    void finished(int resultCode, const QString &errorMessage);
+    /** @param damagedTracks Numbers of the tracks with silent spots */
+    void finished(int resultCode, const QString &errorMessage, const QList<int> &damagedTracks);
 
 public slots:
     void run(DsdPipeParameters param);
@@ -63,6 +64,7 @@ private:
     int convert(const DsdPipeParameters &param, QString &errorMessage);
     void destroyPipeline();
     int configurePipeline(const DsdPipeParameters &param);
+    QList<int> damagedTracks() const;
 
     static int progressCallback(const struct dsdpipe_progress_s *progress,
                                     void *userdata);

@@ -64,6 +64,7 @@ private:
     QCheckBox *m_chkWriteDst;
     QCheckBox *m_chkKeepPauses;
     QCheckBox *m_chkDsfNoPadding;
+    QCheckBox *m_chkDiscLog;
     QComboBox *m_cboTrackFormat;
     QComboBox *m_cboAlbumFormat;
     QLineEdit *m_editOutputDir;

@@ -113,6 +113,7 @@ add_unit_test(test_dsdpipe dsdpipe_fixtures.c iso_builder.c dst_encoder.c dsf_ex
 add_unit_test(test_dsdpipe_errors dsdpipe_fixtures.c)
 add_unit_test(test_dsdpipe_copy
     dsdpipe_fixtures.c dsf_expected.c dst_encoder.c gated_input.c iso_builder.c)
+add_unit_test(test_disc_log dsdpipe_fixtures.c iso_builder.c)
 add_unit_test(test_sacd_tags dsdpipe_fixtures.c gated_input.c iso_builder.c)
 add_unit_test(test_sautil)
 

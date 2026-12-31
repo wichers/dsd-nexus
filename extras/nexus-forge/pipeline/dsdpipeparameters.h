@@ -76,6 +76,8 @@ struct DsdPipeParameters {
     int trackFormat;            ///< DSDPIPE_TRACK_NUM_ONLY/NUM_TITLE/NUM_ARTIST_TITLE
     int albumFormat;            ///< DSDPIPE_ALBUM_TITLE_ONLY/ARTIST_TITLE
 
+    bool discLog;               ///< Write a file that names the damaged tracks
+
     DiscInfo disc;              ///< Contents of the source when it was added
 
     DsdPipeParameters();

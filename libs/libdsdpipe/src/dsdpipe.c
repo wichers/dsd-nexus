@@ -20,6 +20,7 @@
 
 
 #include "dsdpipe_internal.h"
+#include "disc_log.h"
 #include "frame_queue.h"
 #include "reader_thread.h"
 #include <libdsdpipe/version.h>
@@ -181,6 +182,16 @@ static void dsdpipe_drop_source(dsdpipe_t *pipe)
     pipe->cover_searched = false;
 }
 
+/**
+ * @brief Forget the results of the last run
+ */
+static void dsdpipe_drop_track_logs(dsdpipe_t *pipe)
+{
+    sa_freep(&pipe->track_logs);
+    pipe->track_log_count = 0;
+    pipe->track_log = NULL;
+}
+
 /*============================================================================
  * Pipeline Lifecycle
  *============================================================================*/
@@ -222,6 +233,9 @@ void dsdpipe_destroy(dsdpipe_t *pipe)
     /* Free track selection */
     dsdpipe_track_selection_free(&pipe->tracks);
 
+    dsdpipe_drop_track_logs(pipe);
+    sa_free(pipe->disc_log_path);
+    sa_free(pipe->disc_log_program);
     sa_free(pipe);
 }
 
@@ -239,6 +253,10 @@ int dsdpipe_reset(dsdpipe_t *pipe)
 
     /* Clear track selection */
     dsdpipe_track_selection_clear(&pipe->tracks);
+
+    dsdpipe_drop_track_logs(pipe);
+    sa_freep(&pipe->disc_log_path);
+    sa_freep(&pipe->disc_log_program);
 
     /* Reset state */
     pipe->state = (pipe->source.type != DSDPIPE_SOURCE_NONE)
@@ -941,6 +959,32 @@ int dsdpipe_set_id3_version(dsdpipe_t *pipe, int version)
     return DSDPIPE_OK;
 }
 
+int dsdpipe_set_disc_log(dsdpipe_t *pipe, const char *path, const char *program)
+{
+    if (!pipe || (path && !program)) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (pipe->state == DSDPIPE_STATE_RUNNING) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_ALREADY_RUNNING, NULL);
+        return DSDPIPE_ERROR_ALREADY_RUNNING;
+    }
+
+    char *new_path = path ? dsdpipe_strdup(path) : NULL;
+    char *new_program = path ? dsdpipe_strdup(program) : NULL;
+    if (path && (!new_path || !new_program)) {
+        sa_free(new_path);
+        sa_free(new_program);
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_OUT_OF_MEMORY, NULL);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
+    sa_free(pipe->disc_log_path);
+    sa_free(pipe->disc_log_program);
+    pipe->disc_log_path = new_path;
+    pipe->disc_log_program = new_program;
+    return DSDPIPE_OK;
+}
+
 int dsdpipe_set_track_filename_format(dsdpipe_t *pipe,
                                        dsdpipe_track_format_t format)
 {
@@ -1383,10 +1427,10 @@ static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
             if (damaged++ == 0) {
                 first = i;
             }
+            dsdpipe_damage_add(&pipe->track_log->undecodable, pipe->progress.frames_done + i);
         }
     }
 
-    pipe->damaged_frames += damaged;
     if (damaged > 0) {
         sa_log(NULL, SA_LOG_WARNING,
                "Track %u: %zu damaged DST frames replaced with silence, the first is frame %llu\n",
@@ -1569,8 +1613,8 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
         dsdpipe_set_error(pipe, result, NULL);
     }
     /* Not a damaged spot but audio that is no DST */
-    if (result == DSDPIPE_OK && pipe->damaged_frames > 0 &&
-        pipe->damaged_frames == pipe->progress.frames_done) {
+    const uint64_t undecodable = pipe->track_log->undecodable.frames;
+    if (result == DSDPIPE_OK && undecodable > 0 && undecodable == pipe->progress.frames_done) {
         result = DSDPIPE_ERROR_DST_DECODE;
         dsdpipe_set_error(pipe, result, "No frame of track %u can be decoded", track_number);
     }
@@ -1584,8 +1628,9 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
     return result;
 }
 
-static int dsdpipe_process_track(dsdpipe_t *pipe, uint8_t track_number)
+static int dsdpipe_process_track(dsdpipe_t *pipe, dsdpipe_track_log_t *track_log)
 {
+    const uint8_t track_number = track_log->track_number;
     dsdpipe_metadata_t track_meta;
     dsdpipe_metadata_init(&track_meta);
 
@@ -1602,9 +1647,11 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, uint8_t track_number)
     pipe->progress.track_percent = 0.0f;
     pipe->progress.frames_done = 0;
     pipe->progress.frames_total = 0;
-    pipe->damaged_frames = 0;
     pipe->source.ops->get_track_frames(pipe->source.ctx, track_number,
                                        &pipe->progress.frames_total);
+    pipe->track_log = track_log;
+    track_log->started = true;
+    track_log->frames_total = pipe->progress.frames_total;
 
     int started = 0;
     while (started < pipe->sink_count) {
@@ -1634,6 +1681,8 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, uint8_t track_number)
         }
     }
 
+    track_log->frames_done = pipe->progress.frames_done;
+    track_log->complete = (result == DSDPIPE_OK);
     pipe->earlier_frames += pipe->progress.frames_total;
     pipe->progress.track_title = NULL;
     dsdpipe_metadata_free(&track_meta);
@@ -1659,13 +1708,60 @@ static int dsdpipe_run_tracks(dsdpipe_t *pipe, const dsdpipe_metadata_t *album_m
 
     for (size_t i = 0; i < pipe->tracks.count && result == DSDPIPE_OK; i++) {
         pipe->tracks.current_idx = i;
-        result = dsdpipe_process_track(pipe, pipe->tracks.tracks[i]);
+        result = dsdpipe_process_track(pipe, &pipe->track_logs[i]);
     }
 
     /* After an error too, so that what was written stays readable */
     result = dsdpipe_finalize_sinks(pipe, result);
     dsdpipe_close_sinks(pipe);
     return result;
+}
+
+/**
+ * @brief Make an empty result for every selected track
+ */
+static int dsdpipe_init_track_logs(dsdpipe_t *pipe)
+{
+    dsdpipe_drop_track_logs(pipe);
+    pipe->track_logs =
+        (dsdpipe_track_log_t *)sa_calloc(pipe->tracks.count, sizeof(*pipe->track_logs));
+    if (!pipe->track_logs) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_OUT_OF_MEMORY, NULL);
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
+    pipe->track_log_count = pipe->tracks.count;
+    for (size_t i = 0; i < pipe->tracks.count; i++) {
+        pipe->track_logs[i].track_number = pipe->tracks.tracks[i];
+    }
+    return DSDPIPE_OK;
+}
+
+/**
+ * @brief Write the disc log if there has to be one
+ * @return The result of the run, or that of the log if the run succeeded
+ */
+static int dsdpipe_finish_disc_log(dsdpipe_t *pipe, const dsdpipe_metadata_t *album_meta,
+                                   int result)
+{
+    if (!pipe->disc_log_path) {
+        return result;
+    }
+
+    int log_result = dsdpipe_make_parent_dir(pipe->disc_log_path);
+    if (log_result == DSDPIPE_OK) {
+        log_result = dsdpipe_disc_log_write(pipe, album_meta, result);
+    }
+    if (log_result == DSDPIPE_OK) {
+        return result;
+    }
+
+    if (result != DSDPIPE_OK) {
+        sa_log(NULL, SA_LOG_WARNING, "Cannot write the disc log: %s\n", pipe->disc_log_path);
+        return result;
+    }
+    dsdpipe_set_error(pipe, log_result, "Cannot write the disc log: %s", pipe->disc_log_path);
+    return log_result;
 }
 
 int dsdpipe_run(dsdpipe_t *pipe)
@@ -1710,7 +1806,10 @@ int dsdpipe_run(dsdpipe_t *pipe)
     dsdpipe_metadata_t album_meta;
     dsdpipe_metadata_init(&album_meta);
 
-    int result = dsdpipe_setup_run(pipe);
+    int result = dsdpipe_init_track_logs(pipe);
+    if (result == DSDPIPE_OK) {
+        result = dsdpipe_setup_run(pipe);
+    }
     if (result == DSDPIPE_OK) {
         result = dsdpipe_read_metadata(pipe, 0, &album_meta);
         if (result != DSDPIPE_OK) {
@@ -1720,6 +1819,7 @@ int dsdpipe_run(dsdpipe_t *pipe)
     if (result == DSDPIPE_OK) {
         result = dsdpipe_run_tracks(pipe, &album_meta);
     }
+    result = dsdpipe_finish_disc_log(pipe, &album_meta, result);
 
     dsdpipe_metadata_free(&album_meta);
     dsdpipe_release_run(pipe);
@@ -1730,6 +1830,30 @@ int dsdpipe_run(dsdpipe_t *pipe)
     pipe->state = (result == DSDPIPE_OK) ? DSDPIPE_STATE_FINISHED
                                           : DSDPIPE_STATE_ERROR;
     return result;
+}
+
+int dsdpipe_get_track_result(dsdpipe_t *pipe, uint8_t track_number,
+                             dsdpipe_track_result_t *result)
+{
+    if (!pipe || !result) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (pipe->state == DSDPIPE_STATE_RUNNING) {
+        return DSDPIPE_ERROR_ALREADY_RUNNING;
+    }
+
+    for (size_t i = 0; i < pipe->track_log_count; i++) {
+        const dsdpipe_track_log_t *track = &pipe->track_logs[i];
+        if (track->track_number == track_number) {
+            result->is_complete = track->complete;
+            result->frames_done = track->frames_done;
+            result->frames_total = track->frames_total;
+            result->unreadable_frames = track->unreadable.frames;
+            result->undecodable_frames = track->undecodable.frames;
+            return DSDPIPE_OK;
+        }
+    }
+    return DSDPIPE_ERROR_TRACK_NOT_FOUND;
 }
 
 /*============================================================================

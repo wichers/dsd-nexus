@@ -479,7 +479,13 @@ struct dsdpipe_s {
     void *progress_userdata;        /**< Progress callback userdata */
     dsdpipe_progress_t progress;   /**< Current progress state */
     uint64_t earlier_frames;        /**< Length of the tracks before the current one */
-    uint64_t damaged_frames;        /**< Frames of the current track that cannot be decoded */
+
+    /* Results of the last run, one entry per selected track */
+    struct dsdpipe_track_log_s *track_logs;
+    size_t track_log_count;
+    struct dsdpipe_track_log_s *track_log;  /**< Current track */
+    char *disc_log_path;            /**< NULL for no disc log */
+    char *disc_log_program;
 
     /* Activities, in progress.activities */
     dsdpipe_activity_t activities[DSDPIPE_MAX_ACTIVITIES];

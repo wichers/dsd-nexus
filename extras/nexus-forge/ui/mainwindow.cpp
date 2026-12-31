@@ -91,7 +91,8 @@ void MainWindow::conversion_stopped(bool by_user)
     if (by_user)
         return;
 
-    const bool failed = m_list->countWithStatus(ConversionTask::Failed) > 0;
+    const bool failed = m_list->countWithStatus(ConversionTask::Failed) > 0
+                        || m_list->damagedCount() > 0;
     Notification::send(this, QStringLiteral(APP_NAME), tr("Conversion ended: %1.").arg(queue_summary()),
                        failed ? NotifyLevel::WARNING : NotifyLevel::INFO);
     QApplication::alert(this);
@@ -375,6 +376,8 @@ QString MainWindow::queue_summary() const
         parts << tr("%1 finished").arg(n);
     if (const int n = m_list->countWithStatus(ConversionTask::Failed))
         parts << tr("%1 failed").arg(n);
+    if (const int n = m_list->damagedCount())
+        parts << tr("%1 with silent spots").arg(n);
     return parts.join(QStringLiteral(", "));
 }
 
