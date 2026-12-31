@@ -120,6 +120,12 @@ int cli_count_formats(uint32_t formats);
 int cli_parse_pcm_quality(const char *str, dsdpipe_pcm_quality_t *quality);
 
 /**
+ * Parse a volume in dB.
+ * @return 0 on success, -1 if it is no number or out of range
+ */
+int cli_parse_volume(const char *str, double *volume);
+
+/**
  * Get display name for PCM quality.
  */
 const char *cli_pcm_quality_name(dsdpipe_pcm_quality_t quality);

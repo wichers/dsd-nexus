@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief From converted PCM to the samples of an integer format
+ * @brief Volume of converted PCM, and its conversion to integer samples
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -38,9 +38,22 @@ typedef struct dsdpipe_dither_s {
 } dsdpipe_dither_t;
 
 /**
+ * @brief How loud a track is; 1.0 is full scale
+ */
+typedef struct dsdpipe_pcm_level_s {
+    double peak;                    /**< Largest absolute value */
+    uint64_t loud_samples;          /**< Above full scale, which integer formats cannot hold */
+} dsdpipe_pcm_level_t;
+
+/**
  * @brief Number of samples in a buffer from the PCM converter, all channels
  */
 size_t dsdpipe_pcm_sample_count(const dsdpipe_buffer_t *pcm);
+
+/**
+ * @brief Change the volume and add the result to the level of the track
+ */
+void dsdpipe_pcm_amplify(dsdpipe_buffer_t *pcm, double gain, dsdpipe_pcm_level_t *level);
 
 /**
  * @brief Round samples to integers and limit them to the range of the format

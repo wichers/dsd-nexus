@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief PCM output of libdsdpipe: integer samples, precision and WAV headers
+ * @brief PCM output of libdsdpipe: volume, integer samples, precision and WAV headers
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -25,6 +25,7 @@
 #include <libdsdpcm/dsdpcm.h>
 #include <libdsdpipe/dsdpipe.h>
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -52,6 +53,7 @@ static dsdpipe_t *open_noise(uint16_t channels, uint32_t frames)
     dsdpipe_t *pipe = dsdpipe_create();
     assert_non_null(pipe);
     dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
+    dsdpipe_set_pcm_volume(pipe, 0.0);
     assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
     return pipe;
 }
@@ -223,6 +225,119 @@ static void test_high_quality_has_double_precision(void **state)
     free(expected);
 }
 
+static float largest_sample(const char *path)
+{
+    float largest = 0.0f;
+    wav_file_t wav = read_wav(path);
+
+    assert_int_equal(wav.bits, 32);
+    for (size_t i = 0; i < wav.size / sizeof(float); i++) {
+        float value;
+        memcpy(&value, wav.data + i * sizeof(value), sizeof(value));
+        largest = fabsf(value) > largest ? fabsf(value) : largest;
+    }
+    free_wav(&wav);
+    return largest;
+}
+
+/** Without a setting the reference level of an SACD becomes that of a CD */
+static void test_volume(void **state)
+{
+    static const dsdpipe_pcm_quality_t qualities[] = {
+        DSDPIPE_PCM_QUALITY_NORMAL, DSDPIPE_PCM_QUALITY_HIGH
+    };
+    (void)state;
+
+    for (int i = 0; i < 2; i++) {
+        dsdpipe_track_result_t result;
+        dsdpipe_t *pipe = open_noise(2, 2);
+        assert_int_equal(dsdpipe_set_pcm_quality(pipe, qualities[i]), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, 0), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+        const float original = largest_sample("out/01.wav");
+        assert_int_equal(dsdpipe_get_track_result(pipe, 1, &result), DSDPIPE_OK);
+        assert_float_equal(result.peak, original, 1e-6);
+
+        assert_int_equal(dsdpipe_set_pcm_volume(pipe, -12.0), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+        assert_float_equal(largest_sample("out/01.wav"), original * 0.251189, 1e-6);
+        assert_int_equal(dsdpipe_get_track_result(pipe, 1, &result), DSDPIPE_OK);
+        assert_float_equal(result.peak, original * 0.251189, 1e-6);
+        dsdpipe_destroy(pipe);
+
+        pipe = dsdpipe_create();
+        dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
+        assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_set_pcm_quality(pipe, qualities[i]), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, 0), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+        assert_float_equal(largest_sample("out/01.wav"), original * 1.995262, 1e-5);
+        dsdpipe_destroy(pipe);
+    }
+}
+
+static void test_volume_out_of_range(void **state)
+{
+    (void)state;
+    dsdpipe_t *pipe = dsdpipe_create();
+    assert_int_equal(dsdpipe_set_pcm_volume(pipe, DSDPIPE_PCM_MIN_VOLUME), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_pcm_volume(pipe, DSDPIPE_PCM_MAX_VOLUME), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_pcm_volume(pipe, DSDPIPE_PCM_MIN_VOLUME - 0.1),
+                     DSDPIPE_ERROR_INVALID_ARG);
+    assert_int_equal(dsdpipe_set_pcm_volume(pipe, DSDPIPE_PCM_MAX_VOLUME + 0.1),
+                     DSDPIPE_ERROR_INVALID_ARG);
+    assert_int_equal(dsdpipe_set_pcm_volume(pipe, NAN), DSDPIPE_ERROR_INVALID_ARG);
+    dsdpipe_destroy(pipe);
+}
+
+/** The first track is above full scale, the second is silent */
+static void test_tracks_that_are_too_loud(void **state)
+{
+    (void)state;
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    const marker_t markers[] = {
+        {MARK_TRACK_START, 0}, {MARK_TRACK_START, 6 * DSD64_RATE / FRAME_RATE}
+    };
+    dsdpipe_track_result_t loud, quiet;
+    uint8_t *dsd = malloc(12 * frame_bytes);
+    assert_non_null(dsd);
+    memset(dsd, 0xDB, 4 * frame_bytes);                         /* three quarters ones */
+    memset(dsd + 4 * frame_bytes, 0x69, 8 * frame_bytes);
+    write_dff_audio("in.dff", DSD64_RATE, 2, false, dsd, 12, markers, 2);
+    free(dsd);
+
+    dsdpipe_t *pipe = dsdpipe_create();
+    dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "in.dff"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_pcm_volume(pipe, 12.0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_disc_log(pipe, "disc.log", "Test"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 16, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_get_track_result(pipe, 1, &loud), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_get_track_result(pipe, 2, &quiet), DSDPIPE_OK);
+    dsdpipe_destroy(pipe);
+
+    /* The edges ring, so that the count is not exact */
+    const uint64_t samples = 4 * PCM_RATE / FRAME_RATE * 2;
+    assert_uint_in_range(loud.loud_samples, samples - 200, samples + 200);
+    assert_true(loud.is_complete);
+    assert_true(loud.peak > 1.5);
+    assert_int_equal(quiet.loud_samples, 0);
+    assert_true(quiet.peak < 0.01);
+
+    size_t size;
+    uint8_t *data = read_file("disc.log", &size);
+    char *log = malloc(size + 1);
+    assert_non_null(log);
+    memcpy(log, data, size);
+    log[size] = '\0';
+    assert_non_null(strstr(log, "volume +12.0 dB\n"));
+    assert_non_null(strstr(log, " samples too loud; peak +"));
+    assert_non_null(strstr(log, "all tracks complete, 1 of 2 tracks too loud\n"));
+    free(log);
+    free(data);
+}
+
 static void check_wav_format(uint16_t channels, int bits, uint32_t mask)
 {
     static const uint8_t guid_end[] = {
@@ -280,6 +395,9 @@ int main(void)
         pcm_test(test_16_bit_samples_have_dither),
         pcm_test(test_every_bit_depth_has_the_same_level),
         pcm_test(test_high_quality_has_double_precision),
+        pcm_test(test_volume),
+        pcm_test(test_volume_out_of_range),
+        pcm_test(test_tracks_that_are_too_loud),
         pcm_test(test_wav_names_the_speakers),
     };
 

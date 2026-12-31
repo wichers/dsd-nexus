@@ -42,6 +42,7 @@ private slots:
     void movesPadding();
     void writesId3Version();
     void writesDiscLog();
+    void convertsToPcmAsChosen();
     void namesTracksAsChosen();
     void showsDamagedTracks();
     void convertsWhileCopying();
@@ -179,6 +180,20 @@ void TestConvertList::writesDiscLog()
     /* With the album, not next to its folder */
     QCOMPARE(QFileInfo(logs.first()).path(),
              QFileInfo(filesIn(m_dir->filePath("with"), "dsf").first()).path());
+}
+
+void TestConvertList::convertsToPcmAsChosen()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_WAV, "chosen");
+    param.discLog = true;
+    param.pcmSampleRate = 96000;
+    param.pcmVolume = -4.5;
+    sizesWithSavedOptions(param);
+
+    const QStringList logs = filesIn(m_dir->filePath("chosen"), "log");
+    QCOMPARE(logs.size(), 1);
+    QVERIFY(contents(logs.first()).contains("96000 Hz, volume -4.5 dB"));
 }
 
 void TestConvertList::namesTracksAsChosen()

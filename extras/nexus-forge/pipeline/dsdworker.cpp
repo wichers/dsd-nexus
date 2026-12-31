@@ -314,6 +314,9 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     rc = dsdpipe_set_pcm_sample_rate(m_pipe, param.pcmSampleRate);
     if (rc != DSDPIPE_OK) return rc;
 
+    rc = dsdpipe_set_pcm_volume(m_pipe, param.pcmVolume);
+    if (rc != DSDPIPE_OK) return rc;
+
     /* === Set progress callback === */
     rc = dsdpipe_set_progress_callback(m_pipe,
         &DsdWorker::progressCallback,

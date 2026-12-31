@@ -16,8 +16,19 @@
 - libdsdpipe: the times in a CUE sheet no longer come from `start_frame`, which is still the position on the
   disc.
 
+### Changed
+
+- **Louder WAV and FLAC files:** the volume is raised by 6 dB, so that an SACD has the level of a CD. For the
+  level of earlier versions, use `dsdctl convert --volume 0`, set *Volume* to 0 dB in *File > Options* of Nexus
+  Forge, or call `dsdpipe_set_pcm_volume()`.
+
 ### Added
 
+- **Volume:** `dsdctl convert --volume <dB>`, *Volume* in Nexus Forge and `dsdpipe_set_pcm_volume()` change the
+  volume of WAV and FLAC files. The disc log shows the peak of each track and names those that are too loud.
+- **Sample rates in Nexus Forge:** 44.1, 48, 96, 192 and 352.8 kHz can be chosen too.
+- **Preferred area in Nexus Forge:** *File > Options* sets whether a disc with both areas starts with stereo or
+  multichannel.
 - **Converting while copying:** a disc in a PS3 drive or on a network server can be converted while it is
   still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
   extract window is available during the copy.

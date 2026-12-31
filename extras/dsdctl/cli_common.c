@@ -207,6 +207,19 @@ int cli_parse_pcm_quality(const char *str, dsdpipe_pcm_quality_t *quality)
     return -1;
 }
 
+int cli_parse_volume(const char *str, double *volume)
+{
+    char *end = NULL;
+    const double value = strtod(str, &end);
+
+    if (end == str || *end != '\0' ||
+        !(value >= DSDPIPE_PCM_MIN_VOLUME && value <= DSDPIPE_PCM_MAX_VOLUME)) {
+        return -1;
+    }
+    *volume = value;
+    return 0;
+}
+
 const char *cli_pcm_quality_name(dsdpipe_pcm_quality_t quality)
 {
     switch (quality) {

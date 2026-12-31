@@ -10,6 +10,8 @@
 
 #include "outputoptionswidget.h"
 
+#include <libdsdpipe/dsdpipe.h>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
@@ -122,15 +124,28 @@ QWidget *OutputOptionsWidget::createPcmOptions()
     m_cboQuality->addItem(tr("Fast"), 0);
     m_cboQuality->addItem(tr("Normal"), 1);
     m_cboQuality->addItem(tr("High"), 2);
+    m_cboQuality->setItemData(2, tr("Converts with double precision, which takes longer"),
+                              Qt::ToolTipRole);
     form->addRow(tr("Quality:"), m_cboQuality);
 
     m_cboSampleRate = new QComboBox(m_grpPcm);
     m_cboSampleRate->addItem(tr("Automatic"), 0);
-    m_cboSampleRate->addItem(tr("88.2 kHz"), 88200);
-    m_cboSampleRate->addItem(tr("176.4 kHz"), 176400);
+    m_cboSampleRate->setObjectName("sampleRate");
+    for (const int rate : {44100, 48000, 88200, 96000, 176400, 192000, 352800})
+        m_cboSampleRate->addItem(tr("%1 kHz").arg(rate / 1000.0), rate);
     m_cboSampleRate->setItemData(0, tr("88.2 kHz for DSD64, twice that for DSD128, and so on"),
                                  Qt::ToolTipRole);
     form->addRow(tr("Sample Rate:"), m_cboSampleRate);
+
+    m_spinVolume = new QDoubleSpinBox(m_grpPcm);
+    m_spinVolume->setObjectName("volume");
+    m_spinVolume->setRange(DSDPIPE_PCM_MIN_VOLUME, DSDPIPE_PCM_MAX_VOLUME);
+    m_spinVolume->setDecimals(1);
+    m_spinVolume->setSingleStep(0.5);
+    m_spinVolume->setSuffix(tr(" dB"));
+    m_spinVolume->setToolTip(tr("+6 dB gives an SACD the level of a CD, 0 dB keeps the level of the "
+                                "source. The disc log names the tracks that become too loud."));
+    form->addRow(tr("Volume:"), m_spinVolume);
 
     m_spinFlacCompression = new QSpinBox(m_grpPcm);
     m_spinFlacCompression->setRange(0, 8);
@@ -215,6 +230,7 @@ void OutputOptionsWidget::setParameters(const DsdPipeParameters &param)
     select(m_cboBitDepth, param.pcmBitDepth);
     select(m_cboQuality, param.pcmQuality);
     select(m_cboSampleRate, param.pcmSampleRate);
+    m_spinVolume->setValue(param.pcmVolume);
     m_spinFlacCompression->setValue(param.flacCompression);
     m_chkWriteId3->setChecked(param.writeId3);
     select(m_cboId3Version, param.id3Version);
@@ -235,6 +251,7 @@ DsdPipeParameters OutputOptionsWidget::parameters() const
     param.pcmBitDepth = m_cboBitDepth->currentData().toInt();
     param.pcmQuality = m_cboQuality->currentData().toInt();
     param.pcmSampleRate = m_cboSampleRate->currentData().toInt();
+    param.pcmVolume = m_spinVolume->value();
     param.flacCompression = m_spinFlacCompression->value();
     param.writeId3 = m_chkWriteId3->isChecked();
     param.id3Version = m_cboId3Version->currentData().toInt();
@@ -293,6 +310,7 @@ DsdPipeParameters OutputOptionsWidget::defaults()
     param.pcmQuality = settings.value("options/default_pcm_quality", param.pcmQuality).toInt();
     param.pcmSampleRate = settings.value("options/default_pcm_samplerate",
                                          param.pcmSampleRate).toInt();
+    param.pcmVolume = settings.value("options/default_pcm_volume", param.pcmVolume).toDouble();
     param.flacCompression = settings.value("options/default_flac_compression",
                                            param.flacCompression).toInt();
     param.writeId3 = settings.value("options/default_write_id3", param.writeId3).toBool();
@@ -318,6 +336,7 @@ void OutputOptionsWidget::saveDefaults(const DsdPipeParameters &param)
     settings.setValue("options/default_pcm_bitdepth", param.pcmBitDepth);
     settings.setValue("options/default_pcm_quality", param.pcmQuality);
     settings.setValue("options/default_pcm_samplerate", param.pcmSampleRate);
+    settings.setValue("options/default_pcm_volume", param.pcmVolume);
     settings.setValue("options/default_flac_compression", param.flacCompression);
     settings.setValue("options/default_write_id3", param.writeId3);
     settings.setValue("options/default_id3_version", param.id3Version);

@@ -27,6 +27,7 @@
 #include <libsautil/time_internal.h>
 
 #include <inttypes.h>
+#include <math.h>
 #include <time.h>
 
 void dsdpipe_damage_add(dsdpipe_damage_t *damage, uint64_t frame)
@@ -39,6 +40,11 @@ void dsdpipe_damage_add(dsdpipe_damage_t *damage, uint64_t frame)
     }
     damage->frames++;
     damage->next_frame = frame + 1;
+}
+
+double dsdpipe_peak_db(const dsdpipe_pcm_level_t *level)
+{
+    return 20.0 * log10(level->peak);
 }
 
 /** @brief Minutes, seconds and hundredths */
@@ -171,6 +177,17 @@ static void print_damage(FILE *file, const dsdpipe_damage_t *damage, const char 
     }
 }
 
+static void print_level(FILE *file, const dsdpipe_pcm_level_t *level)
+{
+    if (level->loud_samples > 0) {
+        sa_fprintf(file, "; %" PRIu64 " sample%s too loud", level->loud_samples,
+                   level->loud_samples == 1 ? "" : "s");
+    }
+    if (level->peak > 0.0) {
+        sa_fprintf(file, "; peak %+.2f dB", dsdpipe_peak_db(level));
+    }
+}
+
 static bool is_damaged(const dsdpipe_track_log_t *track)
 {
     return track->unreadable.frames > 0 || track->undecodable.frames > 0;
@@ -202,18 +219,31 @@ static void print_track(FILE *file, const dsdpipe_track_log_t *track, uint32_t f
     sa_fprintf(file, "%s", track->unreadable.frames > 0 && track->undecodable.frames > 0
                                ? "; " : "");
     print_damage(file, &track->undecodable, "decoded", frame_rate);
+    print_level(file, &track->level);
     sa_fprintf(file, "\n");
+}
+
+static bool has_loud_track(const dsdpipe_t *pipe)
+{
+    for (size_t i = 0; i < pipe->track_log_count; i++) {
+        if (pipe->track_logs[i].level.loud_samples > 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void print_result(FILE *file, const dsdpipe_t *pipe, int result)
 {
     size_t damaged = 0;
     size_t shorter = 0;
+    size_t loud = 0;
 
     for (size_t i = 0; i < pipe->track_log_count; i++) {
         const dsdpipe_track_log_t *track = &pipe->track_logs[i];
         damaged += is_damaged(track);
         shorter += track->complete && track->frames_done < track->frames_total;
+        loud += track->level.loud_samples > 0;
     }
 
     if (result == DSDPIPE_ERROR_CANCELLED) {
@@ -232,6 +262,9 @@ static void print_result(FILE *file, const dsdpipe_t *pipe, int result)
     }
     if (result == DSDPIPE_OK && damaged == 0 && shorter == 0) {
         sa_fprintf(file, ", all tracks complete");
+    }
+    if (loud > 0) {
+        sa_fprintf(file, ", %zu of %zu tracks too loud", loud, pipe->track_log_count);
     }
     sa_fprintf(file, "\n");
 }
@@ -255,6 +288,10 @@ int dsdpipe_disc_log_write(const dsdpipe_t *pipe, const dsdpipe_metadata_t *albu
     print_source(file, pipe);
     print_album(file, album);
     print_outputs(file, pipe);
+    if (pipe->dsd2pcm) {
+        sa_fprintf(file, "PCM:      %u Hz, volume %+.1f dB\n",
+                   pipe->dsd2pcm->output_format.sample_rate, pipe->pcm_volume);
+    }
     if (pipe->keep_pauses && pipe->source.ops->set_keep_pauses) {
         sa_fprintf(file, "Pauses:   kept at the end of the track before\n");
     }
@@ -270,5 +307,9 @@ int dsdpipe_disc_log_write(const dsdpipe_t *pipe, const dsdpipe_metadata_t *albu
 
     sa_fprintf(file, "\n");
     print_result(file, pipe, result);
+    if (has_loud_track(pipe)) {
+        sa_fprintf(file, "\nWhat is too loud is cut off in 16-bit and 24-bit files. A lower volume "
+                         "avoids that.\n");
+    }
     return dsdpipe_close_written_file(file);
 }

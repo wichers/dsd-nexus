@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief From converted PCM to the samples of an integer format
+ * @brief Volume of converted PCM, and its conversion to integer samples
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -19,6 +19,8 @@
  */
 
 #include "pcm_samples.h"
+
+#include <math.h>
 
 /** @brief Triangular noise between -1 and 1; the generator is SplitMix64 */
 static double next_noise(dsdpipe_dither_t *dither)
@@ -45,6 +47,36 @@ static int32_t round_and_limit(double value, double maximum)
 size_t dsdpipe_pcm_sample_count(const dsdpipe_buffer_t *pcm)
 {
     return pcm->size / (pcm->format.bits_per_sample / 8);
+}
+
+void dsdpipe_pcm_amplify(dsdpipe_buffer_t *pcm, double gain, dsdpipe_pcm_level_t *level)
+{
+    const size_t count = dsdpipe_pcm_sample_count(pcm);
+    uint64_t loud = 0;
+
+    if (pcm->format.type == DSDPIPE_FORMAT_PCM_FLOAT64) {
+        double *samples = (double *)pcm->data;
+        double peak = level->peak;
+        for (size_t i = 0; i < count; i++) {
+            samples[i] *= gain;
+            const double size = fabs(samples[i]);
+            peak = size > peak ? size : peak;
+            loud += size > 1.0;
+        }
+        level->peak = peak;
+    } else {
+        float *samples = (float *)pcm->data;
+        const float factor = (float)gain;
+        float peak = (float)level->peak;
+        for (size_t i = 0; i < count; i++) {
+            samples[i] *= factor;
+            const float size = fabsf(samples[i]);
+            peak = size > peak ? size : peak;
+            loud += size > 1.0f;
+        }
+        level->peak = peak;
+    }
+    level->loud_samples += loud;
 }
 
 void dsdpipe_pcm_to_integers(const dsdpipe_buffer_t *pcm, int32_t *out, int bit_depth,

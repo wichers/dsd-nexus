@@ -10,6 +10,8 @@
 
 #include "dsdpipeparameters.h"
 
+#include <libdsdpipe/dsdpipe.h>
+
 DsdPipeParameters::DsdPipeParameters()
     : sourceType(0)          // auto-detect
     , outputFormats(DSD_FORMAT_NONE)
@@ -20,6 +22,7 @@ DsdPipeParameters::DsdPipeParameters()
     , pcmBitDepth(24)
     , pcmSampleRate(0)       // auto
     , pcmQuality(1)          // DSDPIPE_PCM_QUALITY_NORMAL
+    , pcmVolume(DSDPIPE_PCM_DEFAULT_VOLUME)
     , flacCompression(5)
     , writeDst(false)
     , writeId3(true)
@@ -38,6 +41,7 @@ void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
     pcmBitDepth = other.pcmBitDepth;
     pcmSampleRate = other.pcmSampleRate;
     pcmQuality = other.pcmQuality;
+    pcmVolume = other.pcmVolume;
     flacCompression = other.flacCompression;
     writeDst = other.writeDst;
     writeId3 = other.writeId3;

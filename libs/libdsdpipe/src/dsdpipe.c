@@ -25,6 +25,7 @@
 #include "reader_thread.h"
 #include <libdsdpipe/version.h>
 
+#include <math.h>
 #include <string.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -207,6 +208,7 @@ dsdpipe_t *dsdpipe_create(void)
     atomic_init(&pipe->cancelled, false);
     atomic_init(&pipe->reader_stopped, false);
     pipe->pcm_quality = DSDPIPE_PCM_QUALITY_NORMAL;
+    pipe->pcm_volume = DSDPIPE_PCM_DEFAULT_VOLUME;
     pipe->pcm_use_fp64 = false;
     pipe->track_filename_format = DSDPIPE_TRACK_NUM_TITLE;  /* Default format */
     pipe->id3_version = 4;
@@ -934,6 +936,20 @@ int dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate)
     return DSDPIPE_OK;
 }
 
+int dsdpipe_set_pcm_volume(dsdpipe_t *pipe, double volume)
+{
+    if (!pipe) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (!(volume >= DSDPIPE_PCM_MIN_VOLUME && volume <= DSDPIPE_PCM_MAX_VOLUME)) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_INVALID_ARG, "Invalid volume %g dB", volume);
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    pipe->pcm_volume = volume;
+    return DSDPIPE_OK;
+}
+
 int dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64)
 {
     if (!pipe) {
@@ -1463,6 +1479,19 @@ static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
 }
 
 /**
+ * @brief Set the volume of converted frames and write them
+ */
+static int dsdpipe_write_pcm(dsdpipe_t *pipe, dsdpipe_buffer_t *const *pcm, size_t count)
+{
+    const double gain = pow(10.0, pipe->pcm_volume / 20.0);
+
+    for (size_t i = 0; i < count; i++) {
+        dsdpipe_pcm_amplify(pcm[i], gain, &pipe->track_log->level);
+    }
+    return dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, pcm, count);
+}
+
+/**
  * @brief Convert and write up to DSDPIPE_STEP_SIZE frames
  *
  * @param source Frames as read
@@ -1483,7 +1512,7 @@ static int dsdpipe_process_step(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
                                           dsd, pcm, count);
         dsdpipe_end_activity(pipe->pcm_activity, start, count);
         if (result == DSDPIPE_OK) {
-            result = dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, pcm, count);
+            result = dsdpipe_write_pcm(pipe, pcm, count);
         }
         dsdpipe_buffers_unref(pcm, count);
     }
@@ -1519,7 +1548,7 @@ static int dsdpipe_end_pcm(dsdpipe_t *pipe, const dsdpipe_buffer_t *after)
         dsdpipe_set_error(pipe, result, NULL);
         return result;
     }
-    return dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, tails, 1);
+    return dsdpipe_write_pcm(pipe, tails, 1);
 }
 
 /**
@@ -1665,6 +1694,27 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
     return result;
 }
 
+/**
+ * @brief Warn if the current track is cut off in one of the outputs
+ */
+static void dsdpipe_warn_if_loud(const dsdpipe_t *pipe)
+{
+    const dsdpipe_pcm_level_t *level = &pipe->track_log->level;
+    bool is_cut_off = false;
+
+    for (int i = 0; i < pipe->sink_count; i++) {
+        const dsdpipe_sink_t *sink = pipe->sinks[i];
+        is_cut_off |= sink->type == DSDPIPE_SINK_FLAC ||
+                      (sink->type == DSDPIPE_SINK_WAV && sink->config.opts.wav.bit_depth != 32);
+    }
+    if (is_cut_off && level->loud_samples > 0) {
+        sa_log(NULL, SA_LOG_WARNING,
+               "Track %u is too loud: %llu samples are cut off, the volume should be %.1f dB lower\n",
+               pipe->track_log->track_number, (unsigned long long)level->loud_samples,
+               ceil(dsdpipe_peak_db(level) * 10.0) / 10.0);
+    }
+}
+
 static int dsdpipe_process_track(dsdpipe_t *pipe, dsdpipe_track_log_t *track_log)
 {
     const uint8_t track_number = track_log->track_number;
@@ -1704,6 +1754,7 @@ static int dsdpipe_process_track(dsdpipe_t *pipe, dsdpipe_track_log_t *track_log
 
     if (result == DSDPIPE_OK) {
         result = dsdpipe_stream_track(pipe, track_number);
+        dsdpipe_warn_if_loud(pipe);
     }
 
     for (int i = 0; i < started; i++) {
@@ -1809,8 +1860,9 @@ static void dsdpipe_log_start(const dsdpipe_t *pipe)
     sa_log(NULL, SA_LOG_VERBOSE, "Conversion of %zu tracks started, pauses %s\n",
            pipe->tracks.count, pipe->keep_pauses ? "kept" : "left out");
     if (pipe->dsd2pcm) {
-        sa_log(NULL, SA_LOG_VERBOSE, "PCM: %u Hz, quality %d\n",
-               pipe->dsd2pcm->output_format.sample_rate, (int)pipe->pcm_quality);
+        sa_log(NULL, SA_LOG_VERBOSE, "PCM: %u Hz, quality %d, volume %+.1f dB\n",
+               pipe->dsd2pcm->output_format.sample_rate, (int)pipe->pcm_quality,
+               pipe->pcm_volume);
     }
     for (int i = 0; i < pipe->sink_count; i++) {
         AVBPrint text;
@@ -1912,6 +1964,8 @@ int dsdpipe_get_track_result(dsdpipe_t *pipe, uint8_t track_number,
             result->frames_total = track->frames_total;
             result->unreadable_frames = track->unreadable.frames;
             result->undecodable_frames = track->undecodable.frames;
+            result->loud_samples = track->level.loud_samples;
+            result->peak = track->level.peak;
             return DSDPIPE_OK;
         }
     }

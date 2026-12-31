@@ -20,6 +20,7 @@ class QCheckBox;
 class QComboBox;
 class QGroupBox;
 class QLineEdit;
+class QDoubleSpinBox;
 class QSpinBox;
 QT_END_NAMESPACE
 
@@ -58,6 +59,7 @@ private:
     QComboBox *m_cboBitDepth;
     QComboBox *m_cboQuality;
     QComboBox *m_cboSampleRate;
+    QDoubleSpinBox *m_spinVolume;
     QSpinBox *m_spinFlacCompression;
     QCheckBox *m_chkWriteId3;
     QComboBox *m_cboId3Version;

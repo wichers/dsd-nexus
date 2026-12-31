@@ -501,6 +501,7 @@ struct dsdpipe_s {
     dsdpipe_pcm_quality_t pcm_quality;  /**< PCM conversion quality */
     bool pcm_use_fp64;              /**< Use double precision for PCM */
     int pcm_sample_rate;            /**< Rate of all PCM sinks, 0 = not set */
+    double pcm_volume;              /**< In dB */
 
     /* Filename generation settings */
     dsdpipe_track_format_t track_filename_format;  /**< Track filename format */

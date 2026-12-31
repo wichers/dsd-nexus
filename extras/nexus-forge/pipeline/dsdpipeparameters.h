@@ -65,6 +65,7 @@ struct DsdPipeParameters {
     int pcmBitDepth;            ///< 16, 24, or 32
     int pcmSampleRate;          ///< 0 = auto
     int pcmQuality;             ///< DSDPIPE_PCM_QUALITY_FAST/NORMAL/HIGH
+    double pcmVolume;           ///< Change of the volume in dB
     int flacCompression;        ///< 0-8
 
     // DSD options

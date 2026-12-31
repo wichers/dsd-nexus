@@ -45,6 +45,7 @@ static dsdpipe_t *create_pipe(void)
     dsdpipe_t *pipe = dsdpipe_create();
     assert_non_null(pipe);
     dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
+    dsdpipe_set_pcm_volume(pipe, 0.0);  /* As libdsdpcm converts */
     return pipe;
 }
 

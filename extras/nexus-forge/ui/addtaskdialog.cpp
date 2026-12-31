@@ -10,6 +10,7 @@
 
 #include "addtaskdialog.h"
 #include "discinfowidget.h"
+#include "optionsdialog.h"
 #include "outputoptionswidget.h"
 #include "services/extensions.h"
 #include "services/formatting.h"
@@ -255,8 +256,11 @@ void AddTaskDialog::fileRead(const QString &path, const DiscInfo &disc, const QS
         file.disc = disc;
         file.error = error;
         file.state = disc.isValid() ? SourceFile::Ready : SourceFile::Unreadable;
-        if (disc.isValid())
-            file.channelType = disc.areas.first().channelType;
+        if (disc.isValid()) {
+            const int preferred = OptionsDialog::preferredChannelType();
+            file.channelType = disc.area(preferred) ? preferred
+                                                    : disc.areas.first().channelType;
+        }
         updateFileItem(i);
         if (i == m_fileList->currentRow())
             showSelectedFile();

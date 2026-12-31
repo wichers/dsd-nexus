@@ -23,6 +23,7 @@
 #define LIBDSDPIPE_DISC_LOG_H
 
 #include "dsdpipe_internal.h"
+#include "pcm_samples.h"
 
 #include <libsautil/bprint.h>
 
@@ -57,12 +58,18 @@ typedef struct dsdpipe_track_log_s {
     uint64_t frames_total;
     dsdpipe_damage_t unreadable;
     dsdpipe_damage_t undecodable;
+    dsdpipe_pcm_level_t level;      /**< Of the PCM outputs; the peak is 0 without them */
 } dsdpipe_track_log_t;
 
 /**
  * @brief Count a damaged frame; its number is higher than that of the one before
  */
 void dsdpipe_damage_add(dsdpipe_damage_t *damage, uint64_t frame);
+
+/**
+ * @brief Peak of a track in dB, 0 at full scale
+ */
+double dsdpipe_peak_db(const dsdpipe_pcm_level_t *level);
 
 /**
  * @brief Append a description such as "SACD, stereo, DSD64, DST"

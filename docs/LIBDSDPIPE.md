@@ -70,6 +70,7 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 - The converter supports DSD rates of the 44.1 kHz family. Others fail with `DSDPIPE_ERROR_UNSUPPORTED`, see `dsdpcm_init()` for the exact limits
 - The converter gets the frame in front of the track first and the one behind it last (`dsdpipe_frame_role_t`), or silence where there is none. That fills its filters and takes their delay out, so a track has the same samples alone as in an album, is in time, and joins the next one without a gap. No sink gets these frames, and they do not count in the progress or as damage
 - `DSDPIPE_PCM_QUALITY_HIGH` converts with double precision, the others with single precision unless `dsdpipe_set_pcm_use_fp64()` asks for double. High takes longer
+- `dsdpipe_set_pcm_volume()` changes the volume of all PCM sinks, by `DSDPIPE_PCM_DEFAULT_VOLUME` if it is not called. `peak` and `loud_samples` of the [result of a track](#results-and-disc-log) are measured after that, before samples are limited
 - `pcm_samples.c` rounds samples to 24 bits, and to 16 bits with triangular dither. The dither starts the same way in every track, so a conversion can be repeated
 - A WAV file with more than two channels names its speakers (`WAVE_FORMAT_EXTENSIBLE`, see `speaker_mask()`)
 - A WAV file that would not fit in the 32-bit sizes of RIFF is written as RF64. The sink decides this from `duration_seconds` when the track starts, see `WAV_SINK_MAX_RIFF_AUDIO`
@@ -282,6 +283,7 @@ int dsdpipe_add_sink_cue_tracks(pipe, path, extension);     // One file per trac
 // PCM conversion
 int dsdpipe_set_pcm_quality(pipe, quality);
 int dsdpipe_set_pcm_sample_rate(pipe, sample_rate);   // 0 = automatic
+int dsdpipe_set_pcm_volume(pipe, volume);             // In dB, 0 = as the source
 
 // Execution
 int dsdpipe_set_progress_callback(pipe, callback, userdata);

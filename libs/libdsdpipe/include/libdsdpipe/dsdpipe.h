@@ -693,6 +693,25 @@ int DSDPIPE_API dsdpipe_set_pcm_quality(dsdpipe_t *pipe, dsdpipe_pcm_quality_t q
  */
 int DSDPIPE_API dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate);
 
+/** Range and default of dsdpipe_set_pcm_volume(), in dB */
+#define DSDPIPE_PCM_MIN_VOLUME     (-20.0)
+#define DSDPIPE_PCM_MAX_VOLUME     20.0
+#define DSDPIPE_PCM_DEFAULT_VOLUME 6.0
+
+/**
+ * @brief Set the volume of all PCM sinks (WAV, FLAC)
+ *
+ * The reference level of an SACD is 6 dB below the largest signal that DSD can
+ * hold. Without a change of volume, PCM files are therefore quieter than those
+ * of a CD. A track that gets too loud is cut off, which shows in its
+ * dsdpipe_track_result_t, in the disc log and as a warning.
+ *
+ * @param pipe Pipeline handle
+ * @param volume Change in dB, 0 to keep the level of the source
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_pcm_volume(dsdpipe_t *pipe, double volume);
+
 /**
  * @brief Enable/disable double precision for DSD-to-PCM conversion
  *
@@ -811,6 +830,9 @@ typedef struct dsdpipe_track_result_s {
     uint64_t frames_total;          /**< Frames the source announces */
     uint64_t unreadable_frames;     /**< Missing or damaged in the source */
     uint64_t undecodable_frames;    /**< Read, but with damaged DST data */
+    uint64_t loud_samples;          /**< PCM samples above full scale, which are cut off in all but
+                                         32-bit files; see dsdpipe_set_pcm_volume() */
+    double peak;                    /**< Largest PCM sample, 1.0 is full scale; 0 without PCM output */
 } dsdpipe_track_result_t;
 
 /**
