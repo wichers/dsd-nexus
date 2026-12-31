@@ -166,6 +166,14 @@ typedef struct dsdpipe_source_ops_s {
     int (*seek_track)(void *ctx, uint8_t track_number);
 
     /**
+     * @brief Choose the frame of the current track that is read next
+     * @param ctx Source context
+     * @param frame Frames from the start of the track, at most its length
+     * @return DSDPIPE_OK on success
+     */
+    int (*seek_frame)(void *ctx, uint64_t frame);
+
+    /**
      * @brief Read next frame
      * @param ctx Source context
      * @param buffer Output buffer
@@ -483,6 +491,9 @@ typedef enum dsdpipe_state_e {
     DSDPIPE_STATE_ERROR            /**< Finished with error */
 } dsdpipe_state_t;
 
+/** State of playback, see play.c */
+typedef struct dsdpipe_play_s dsdpipe_play_t;
+
 /**
  * @brief Main pipeline structure
  */
@@ -517,6 +528,8 @@ struct dsdpipe_s {
     dsdpipe_transform_t *dsd2pcm;       /**< DSD-to-PCM converter (auto-inserted) */
     sa_buffer_pool_t *dsd_pool;     /**< Pool for DSD/DST buffers */
     sa_buffer_pool_t *pcm_pool;     /**< Pool for PCM buffers */
+
+    dsdpipe_play_t *play;           /**< Present during playback, which is a run without an end */
 
     /* Conversion settings */
     dsdpipe_pcm_quality_t pcm_quality;  /**< PCM conversion quality */
@@ -590,6 +603,39 @@ dsdpipe_buffer_t *dsdpipe_buffer_alloc(sa_buffer_pool_t *pool);
  * @brief Decrement buffer reference count (returns to pool when zero)
  */
 void dsdpipe_buffer_unref(dsdpipe_buffer_t *buffer);
+
+/** Entries can be NULL */
+void dsdpipe_buffers_unref(dsdpipe_buffer_t *const *buffers, size_t count);
+
+/*============================================================================
+ * Steps of a Run
+ *============================================================================*/
+
+/**
+ * @brief Choose where each sink taps the pipeline and create what that needs
+ */
+int dsdpipe_setup_run(dsdpipe_t *pipe);
+
+/**
+ * @brief Start the progress of a run, after its transforms and sinks were set up
+ */
+void dsdpipe_init_progress(dsdpipe_t *pipe);
+
+/**
+ * @brief Decode a batch if needed and take it to the sinks in steps
+ *
+ * The frames around the track only go to the PCM converter. Needs a track_log.
+ *
+ * @param source Frames as read; those around the track are the first and the last
+ * @param decoded Room for count buffers
+ */
+int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
+                          dsdpipe_buffer_t **decoded, size_t count);
+
+/**
+ * @brief Release the transforms and pools of a run
+ */
+void dsdpipe_release_run(dsdpipe_t *pipe);
 
 /*============================================================================
  * Track Selection Functions

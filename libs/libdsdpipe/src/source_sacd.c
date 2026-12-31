@@ -540,6 +540,17 @@ static int sacd_source_seek_track(void *ctx, uint8_t track_number)
     return DSDPIPE_OK;
 }
 
+static int sacd_source_seek_frame(void *ctx, uint64_t frame)
+{
+    dsdpipe_source_sacd_ctx_t *sacd_ctx = (dsdpipe_source_sacd_ctx_t *)ctx;
+
+    if (frame > sacd_ctx->track_frame_length) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    sacd_ctx->current_frame = (uint32_t)frame;
+    return DSDPIPE_OK;
+}
+
 /**
  * @brief Read a frame of the area; the buffer stays empty if it is missing or damaged
  */
@@ -894,6 +905,7 @@ static const dsdpipe_source_ops_t s_sacd_source_ops = {
     .get_track_count = sacd_source_get_track_count,
     .get_format = sacd_source_get_format,
     .seek_track = sacd_source_seek_track,
+    .seek_frame = sacd_source_seek_frame,
     .read_frame = sacd_source_read_frame,
     .read_outside = sacd_source_read_outside,
     .get_album_metadata = sacd_source_get_album_metadata,

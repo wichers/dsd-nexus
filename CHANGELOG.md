@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- libdsdpipe: `dsdpipe_play_start()` and the functions that go with it read a source as PCM from any position,
+  for players.
+
 ## 0.4.1
 
 ### Added

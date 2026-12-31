@@ -25,6 +25,7 @@ set(DSDPIPE_SOURCES
     src/id3_parser.c
     src/frame_queue.c
     src/reader_thread.c
+    src/play.c
     src/source_sacd.c
     src/source_dsdiff.c
     src/source_dsf.c
