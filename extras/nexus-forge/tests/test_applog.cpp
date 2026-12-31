@@ -49,7 +49,8 @@ private:
     static QByteArray contents(const QString &path)
     {
         QFile file(path);
-        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        /* As text, because the lines end with a carriage return too on Windows */
+        return file.open(QIODevice::ReadOnly | QIODevice::Text) ? file.readAll() : QByteArray();
     }
 
     static void write(const QString &path, const QByteArray &data)

@@ -82,19 +82,6 @@ static dsdpipe_t *open_source(const char *log_path)
     return pipe;
 }
 
-static char *read_log(const char *path)
-{
-    size_t size;
-    uint8_t *data = read_file(path, &size);
-    char *text = malloc(size + 1);
-
-    assert_non_null(text);
-    memcpy(text, data, size);
-    text[size] = '\0';
-    free(data);
-    return text;
-}
-
 static void assert_contains(const char *text, const char *expected)
 {
     if (!strstr(text, expected)) {
@@ -142,7 +129,7 @@ static void test_complete_disc(void **state)
     assert_int_equal(result.undecodable_frames, 0);
     dsdpipe_destroy(pipe);
 
-    char *log = read_log("new/disc.log");
+    char *log = read_text("new/disc.log");
     assert_int_equal(strncmp(log, PROGRAM ", ", strlen(PROGRAM ", ")), 0);
     assert_contains(log, "disc.iso (SACD, stereo, DSD64)\n");
     assert_contains(log, "Test artist - Test album");
@@ -182,7 +169,7 @@ static void test_damaged_frames(void **state)
     assert_int_equal(result.undecodable_frames, 1);
     dsdpipe_destroy(pipe);
 
-    char *log = read_log("out/album.log");
+    char *log = read_text("out/album.log");
     assert_contains(log, "album.dff (DSDIFF, stereo, DSD64, DST)\n");
     assert_contains(log, " 01     00:01.20  90       3 frames silent, cannot be read: "
                          "00:00.13, 00:00.53; 1 frame silent, cannot be decoded: 00:01.06\n");
@@ -206,7 +193,7 @@ static void test_many_spots_are_counted(void **state)
     assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
     dsdpipe_destroy(pipe);
 
-    char *log = read_log("album.log");
+    char *log = read_text("album.log");
     assert_contains(log, "20 frames silent, cannot be read: 00:00.01, ");
     assert_contains(log, ", 00:00.20 and 12 more\n");
     free(log);
@@ -227,7 +214,7 @@ static void test_copied_dst_is_mentioned(void **state)
     assert_int_equal(result.undecodable_frames, 0);
     dsdpipe_destroy(pipe);
 
-    char *log = read_log("album.log");
+    char *log = read_text("album.log");
     assert_contains(log, "DSDIFF with DST\n");
     assert_contains(log, "without decoding");
     free(log);
@@ -262,7 +249,7 @@ static void test_cancelled_run(void **state)
     assert_int_equal(result.frames_done, 0);
     dsdpipe_destroy(pipe);
 
-    char *log = read_log("album.log");
+    char *log = read_text("album.log");
     assert_contains(log, "incomplete, ends at 00:00.");
     assert_contains(log, " 02     -         -        not converted\n");
     assert_contains(log, "Result: cancelled\n");
@@ -282,7 +269,7 @@ static void test_failed_run(void **state)
     assert_int_not_equal(result, DSDPIPE_OK);
     dsdpipe_destroy(pipe);
 
-    char *log = read_log("album.log");
+    char *log = read_text("album.log");
     assert_contains(log, "Result: failed, ");
     assert_contains(log, dsdpipe_error_string((dsdpipe_error_t)result));
     assert_null(strstr(log, "blocker"));
