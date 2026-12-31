@@ -1,0 +1,327 @@
+/*
+ * This file is part of DSD-Nexus.
+ * Copyright (c) 2026 Alexander Wichers
+ * Copyright (c) 2020, 2026 Val Doroshchuk <valbok@gmail.com>
+ *
+ * Based on QtAVPlayer, whose licence is in LICENSE.QtAVPlayer.
+ *
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include "playercontroller.h"
+#include "coverprovider.h"
+#include "player/source.h"
+
+#include <QCollator>
+#include <QDirIterator>
+#include <QFileInfo>
+#include <QLocale>
+
+#include <algorithm>
+
+namespace {
+
+/** Files, and those in folders, in the order of their names */
+QStringList playableFiles(const QStringList &paths)
+{
+    QStringList patterns;
+    for (const QString &extension : Source::extensions())
+        patterns << QStringLiteral("*.") + extension;
+
+    QStringList files;
+    for (const QString &path : paths) {
+        if (!QFileInfo(path).isDir()) {
+            files << path;
+            continue;
+        }
+        QDirIterator it(path, patterns, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext())
+            files << it.next();
+    }
+
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(files.begin(), files.end(), collator);
+    return files;
+}
+
+QString headingOf(const Album &album)
+{
+    return album.artist.isEmpty() ? album.title
+                                  : album.artist + QStringLiteral(" – ") + album.title;
+}
+
+qint64 toMs(double seconds)
+{
+    return qRound64(seconds * 1000.0);
+}
+
+} // namespace
+
+PlayerController::PlayerController(Player &player, CoverProvider &covers, QObject *parent)
+    : QObject(parent)
+    , m_player(player)
+    , m_covers(covers)
+    , m_usedDevice(QMediaDevices::defaultAudioOutput())
+{
+    m_reader.setMaxThreadCount(1);
+
+    connect(&m_player, &Player::stateChanged, this, &PlayerController::playingChanged);
+    connect(&m_player, &Player::positionChanged, this, &PlayerController::positionChanged);
+    connect(&m_player, &Player::formatChanged, this, &PlayerController::outputChanged);
+    connect(&m_player, &Player::stateChanged, this, &PlayerController::outputChanged);
+    connect(&m_player, &Player::indexChanged, this, [this] {
+        updateAlbum();
+        emit trackChanged();
+    });
+    connect(&m_player, &Player::failed, this, [this](int index, const QString &message) {
+        const QString name = QFileInfo(m_player.items().at(index).path).fileName();
+        emit errorOccurred(QStringLiteral("%1: %2").arg(name, message));
+    });
+    connect(&m_devices, &QMediaDevices::audioOutputsChanged, this, &PlayerController::updateDevices);
+}
+
+PlayerController::~PlayerController()
+{
+    m_reader.waitForDone();
+}
+
+/* === Files === */
+
+void PlayerController::openFiles(const QList<QUrl> &files)
+{
+    QStringList paths;
+    for (const QUrl &url : files) {
+        if (url.isLocalFile())
+            paths << url.toLocalFile();
+    }
+    if (paths.isEmpty())
+        return;
+
+    m_isLoading = true;
+    emit loadingChanged();
+    m_reader.start([this, paths, number = ++m_readNumber] {
+        QList<Album> albums;
+        QStringList errors;
+        const QStringList names = playableFiles(paths);
+        for (const QString &name : names) {
+            QString error;
+            const Album album = Album::read(name, &error);
+            if (album.isValid())
+                albums << album;
+            else
+                errors << QStringLiteral("%1: %2").arg(QFileInfo(name).fileName(), error);
+        }
+        if (names.isEmpty())
+            errors << tr("There are no SACD images, DSF or DSDIFF files in this folder.");
+
+        QMetaObject::invokeMethod(this, [this, albums, errors, number] {
+            if (number != m_readNumber)
+                return;     /* Other files were opened since */
+            m_isLoading = false;
+            emit loadingChanged();
+            if (!albums.isEmpty())
+                setAlbums(albums);
+            if (errors.size() == 1)
+                emit errorOccurred(errors.first());
+            else if (!errors.isEmpty())
+                emit errorOccurred(tr("%1 files cannot be played. The first is %2")
+                                       .arg(errors.size()).arg(errors.first()));
+        });
+    });
+}
+
+QStringList PlayerController::nameFilters() const
+{
+    QStringList patterns;
+    for (const QString &extension : Source::extensions())
+        patterns << QStringLiteral("*.") + extension;
+    return {tr("DSD audio (%1)").arg(patterns.join(QLatin1Char(' '))), tr("All files (*)")};
+}
+
+void PlayerController::setAlbums(const QList<Album> &albums)
+{
+    m_player.stop();
+    m_albums = albums;
+    fillPlaylist(0, 0.0);
+    m_player.play();
+}
+
+/** Make the playlist of the chosen area */
+void PlayerController::fillPlaylist(int index, double position)
+{
+    QList<PlaylistItem> items;
+    QList<TrackModel::Row> rows;
+    m_entries.clear();
+    for (int i = 0; i < m_albums.size(); ++i) {
+        const Album &album = m_albums.at(i);
+        const Area &area = areaOf(album);
+        for (int j = 0; j < area.tracks.size(); ++j) {
+            const Track &track = area.tracks.at(j);
+            m_entries << Entry{i, j};
+            items << PlaylistItem{album.path, area.type, track.position, track.seconds, track.frames};
+            rows << TrackModel::Row{headingOf(album), track.number, track.title, track.performer,
+                                    toMs(track.seconds)};
+        }
+    }
+    m_tracks.setRows(rows);
+    m_player.setItems(items, qMin(index, static_cast<int>(items.size()) - 1), position);
+    updateAlbum();
+    emit trackChanged();
+    emit playlistChanged();
+}
+
+/* === Album details === */
+
+void PlayerController::updateAlbum()
+{
+    const int index = m_player.index();
+    if (index < 0 || index >= m_entries.size())
+        return;
+    const Album &album = m_albums.at(m_entries.at(index).album);
+
+    /* The files of an album have the same cover */
+    if (album.cover != m_cover) {
+        m_cover = album.cover;
+        m_covers.setCover(m_cover);
+        ++m_coverNumber;
+    }
+
+    QStringList published;
+    if (!album.label.isEmpty())
+        published << album.label;
+    if (album.year > 0)
+        published << QString::number(album.year);
+
+    m_album = {
+        {QStringLiteral("title"), album.title},
+        {QStringLiteral("artist"), album.artist},
+        {QStringLiteral("published"), published.join(QStringLiteral(", "))},
+        {QStringLiteral("format"), album.formatText(areaOf(album))},
+        {QStringLiteral("cover"), m_cover.isEmpty()
+             ? QString() : QStringLiteral("image://cover/%1").arg(m_coverNumber)},
+    };
+    emit albumChanged();
+}
+
+bool PlayerController::hasAreaChoice() const
+{
+    return std::any_of(m_albums.begin(), m_albums.end(),
+                       [](const Album &album) { return album.areas.size() > 1; });
+}
+
+void PlayerController::setMultichannel(bool multichannel)
+{
+    if (multichannel == isMultichannel())
+        return;
+    const int index = m_player.index();
+    const Entry entry = index >= 0 ? m_entries.at(index) : Entry{0, 0};
+    m_area = multichannel ? DSDPIPE_CHANNEL_MULTICHANNEL : DSDPIPE_CHANNEL_STEREO;
+
+    /* Go on with the same track; an area can have fewer tracks than the other one */
+    int newIndex = 0;
+    for (int i = 0; i < m_albums.size(); ++i) {
+        const int count = static_cast<int>(areaOf(m_albums.at(i)).tracks.size());
+        if (i == entry.album) {
+            const bool hasTrack = entry.track < count;
+            newIndex += hasTrack ? entry.track : 0;
+            fillPlaylist(newIndex, hasTrack ? m_player.position() : 0.0);
+            return;
+        }
+        newIndex += count;
+    }
+    emit playlistChanged();
+}
+
+/* === Playing === */
+
+qint64 PlayerController::position() const
+{
+    return toMs(m_player.position());
+}
+
+qint64 PlayerController::duration() const
+{
+    return toMs(m_player.duration());
+}
+
+void PlayerController::seek(qint64 position)
+{
+    m_player.seek(static_cast<double>(position) / 1000.0);
+}
+
+void PlayerController::playTrack(int index)
+{
+    m_player.moveTo(index);
+    m_player.play();
+}
+
+void PlayerController::setVolume(qreal volume)
+{
+    volume = qBound(0.0, volume, 1.0);
+    if (qFuzzyCompare(volume, m_volume))
+        return;
+    m_volume = volume;
+    m_player.setVolume(volume);
+    emit volumeChanged();
+}
+
+QString PlayerController::output() const
+{
+    const QAudioFormat &format = m_player.format();
+    if (!isActive() || !format.isValid())
+        return QString();
+    const QString rate = tr("%1 kHz").arg(QLocale().toString(format.sampleRate() / 1000.0, 'g', 5));
+    if (m_player.isMixedDown())
+        return tr("%1, mixed down to stereo").arg(rate);
+    if (format.channelCount() == 2)
+        return tr("%1, stereo").arg(rate);
+    return tr("%1, %2 channels").arg(rate).arg(format.channelCount());
+}
+
+/* === Sound devices === */
+
+QStringList PlayerController::audioDevices() const
+{
+    QStringList names;
+    for (const QAudioDevice &device : QMediaDevices::audioOutputs())
+        names << device.description();
+    return names;
+}
+
+int PlayerController::audioDeviceIndex() const
+{
+    return static_cast<int>(QMediaDevices::audioOutputs().indexOf(m_device));
+}
+
+void PlayerController::setAudioDevice(int index)
+{
+    const QList<QAudioDevice> devices = QMediaDevices::audioOutputs();
+    m_device = (index >= 0 && index < devices.size()) ? devices.at(index) : QAudioDevice();
+    updateDevices();
+}
+
+/** Use the chosen device while it is there, and the default one otherwise */
+void PlayerController::updateDevices()
+{
+    if (!QMediaDevices::audioOutputs().contains(m_device))
+        m_device = QAudioDevice();
+    const QAudioDevice device = m_device.isNull() ? QMediaDevices::defaultAudioOutput() : m_device;
+    if (device != m_usedDevice) {
+        m_usedDevice = device;
+        m_player.setDevice(m_device);
+    }
+    emit audioDevicesChanged();
+}

@@ -42,7 +42,7 @@ function Check-Installed([string]$hive, [string]$dir) {
     Check "one installation is registered in $hive" ($entries.Count -eq 1 -and (Get-Entries $other).Count -eq 0)
     Check "its version is $version" ($entries[0].DisplayVersion -eq $version)
     Check "it is in $dir" ($entries[0].InstallLocation.TrimEnd('\') -eq $dir)
-    Check 'the programs are there' ((Test-Path "$dir\bin\nexus-forge.exe") -and (Test-Path "$dir\bin\sacd-vfs.exe"))
+    Check 'the programs are there' ((Test-Path "$dir\bin\nexus-forge.exe") -and (Test-Path "$dir\bin\nexus-player.exe") -and (Test-Path "$dir\bin\sacd-vfs.exe"))
     Check 'the runtime is there' (Test-Path "$dir\bin\vcruntime140.dll")
     Check 'the development files are not' (-not (Test-Path "$dir\include"))
     Check 'dsdctl runs' ((& "$dir\bin\dsdctl.exe" --version | Out-String) -match [regex]::Escape($version))

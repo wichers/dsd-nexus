@@ -38,6 +38,9 @@ else()
     if(TARGET nexus-forge)
         list(APPEND CPACK_COMPONENTS_ALL dsd_application)
     endif()
+    if(TARGET nexus-player)
+        list(APPEND CPACK_COMPONENTS_ALL dsd_player)
+    endif()
     if(TARGET sacd-vfs)
         list(APPEND CPACK_COMPONENTS_ALL sacd_vfs)
     endif()
@@ -111,6 +114,9 @@ if(WIN32)
         set(CPACK_CREATE_DESKTOP_LINKS "nexus-forge")
         set(CPACK_INNOSETUP_RUN_EXECUTABLES "nexus-forge")
     endif()
+    if(TARGET nexus-player)
+        list(APPEND CPACK_PACKAGE_EXECUTABLES "nexus-player" "Nexus Player")
+    endif()
 
     # Installing the runtime for the whole system needs administrator rights
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
@@ -143,6 +149,7 @@ endif()
 #
 #   dsd_library      libdsd             shared by the programs
 #   dsd_application  nexus-forge
+#   dsd_player       nexus-player
 #   dsd_clitools     dsd-nexus-tools    dsdctl, ps3drive-tool
 #   dsd_development  libdsd-dev(el)
 #   sacd_vfs         sacd-vfs           independent of the others
@@ -177,9 +184,8 @@ if(UNIX AND NOT APPLE)
         set(CPACK_RPM_${_c}_PACKAGE_SUMMARY "${description}" PARENT_SCOPE)
         set(CPACK_RPM_${_c}_PACKAGE_DESCRIPTION "${description}" PARENT_SCOPE)
         set(CPACK_RPM_${_c}_PACKAGE_LICENSE "${license}" PARENT_SCOPE)
-        if(license MATCHES "^GPL")
-            set(_copyright nexus-forge-copyright)
-        else()
+        set(_copyright ${deb_name}-copyright)
+        if(NOT EXISTS "${CMAKE_SOURCE_DIR}/packaging/linux/${_copyright}")
             set(_copyright copyright)
         endif()
         install(FILES "${CMAKE_SOURCE_DIR}/packaging/linux/${_copyright}"
@@ -192,13 +198,15 @@ if(UNIX AND NOT APPLE)
         "Library for DSD audio and SACD images")
     linux_package(dsd_application nexus-forge nexus-forge GPL-3.0-or-later
         "Desktop application for DSD audio conversion and SACD extraction")
+    linux_package(dsd_player nexus-player nexus-player LGPL-2.1-or-later
+        "Player for SACD images, DSF and DSDIFF files")
     linux_package(dsd_clitools dsd-nexus-tools dsd-nexus-tools LGPL-2.1-or-later
         "Command-line tools for DSD audio, SACD images and PS3 drives")
     linux_package(dsd_development libdsd-dev libdsd-devel LGPL-2.1-or-later
         "Development files for libdsd")
 
     # The library has no stable ABI, so everything needs the version it was built with
-    foreach(_c DSD_APPLICATION DSD_CLITOOLS DSD_DEVELOPMENT)
+    foreach(_c DSD_APPLICATION DSD_PLAYER DSD_CLITOOLS DSD_DEVELOPMENT)
         set(CPACK_DEBIAN_${_c}_PACKAGE_DEPENDS "libdsd (= ${CPACK_PACKAGE_VERSION})")
         set(CPACK_RPM_${_c}_PACKAGE_REQUIRES "libdsd = ${CPACK_PACKAGE_VERSION}")
     endforeach()
@@ -206,12 +214,19 @@ if(UNIX AND NOT APPLE)
     # Nothing links to the plugin that draws the icons
     string(APPEND CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_DEPENDS ", qt6-svg-plugins | libqt6svg6")
     string(APPEND CPACK_RPM_DSD_APPLICATION_PACKAGE_REQUIRES ", qt6-qtsvg")
+    # Nor to the QML modules that main.qml imports, and those that they import themselves
+    foreach(_module qtqml-workerscript qtquick qtquick-controls qtquick-dialogs qtquick-layouts
+            qtquick-shapes qtquick-templates qtquick-window qt-labs-folderlistmodel)
+        string(APPEND CPACK_DEBIAN_DSD_PLAYER_PACKAGE_DEPENDS ", qml6-module-${_module}")
+    endforeach()
+    string(APPEND CPACK_RPM_DSD_PLAYER_PACKAGE_REQUIRES ", qt6-qtdeclarative")
 
     set(CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_SECTION "sound")
+    set(CPACK_DEBIAN_DSD_PLAYER_PACKAGE_SECTION "sound")
     set(CPACK_DEBIAN_DSD_CLITOOLS_PACKAGE_SECTION "sound")
     set(CPACK_DEBIAN_DSD_LIBRARY_PACKAGE_SECTION "libs")
     set(CPACK_DEBIAN_DSD_DEVELOPMENT_PACKAGE_SECTION "libdevel")
-    foreach(_c DSD_LIBRARY DSD_APPLICATION DSD_CLITOOLS)
+    foreach(_c DSD_LIBRARY DSD_APPLICATION DSD_PLAYER DSD_CLITOOLS)
         set(CPACK_DEBIAN_${_c}_PACKAGE_SHLIBDEPS ON)
     endforeach()
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "${CMAKE_BINARY_DIR}/lib/Release")
@@ -301,8 +316,8 @@ endif()
 
 # Application component: GUI app + shared library + Qt runtime
 if(TARGET nexus-forge)
-    set(_app_display "Nexus Forge Application")
-    set(_app_desc "Nexus Forge desktop application with Qt runtime and shared libraries")
+    set(_app_display "Nexus Forge and Nexus Player")
+    set(_app_desc "Desktop applications with Qt runtime and shared libraries")
 else()
     set(_app_display "DSD Shared Library")
     set(_app_desc "DSD shared library (dsd.dll)")

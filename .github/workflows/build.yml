@@ -42,14 +42,19 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-              git ca-certificates dpkg-dev file libfuse3-dev qt6-base-dev libqt6svg6-dev
+              git ca-certificates dpkg-dev file libfuse3-dev qt6-base-dev libqt6svg6-dev \
+              qt6-declarative-dev qt6-multimedia-dev qml6-module-qtqml-workerscript \
+              qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts \
+              qml6-module-qtquick-shapes qml6-module-qtquick-templates qml6-module-qtquick-window \
+              qml6-module-qt-labs-folderlistmodel
       - name: Install dependencies (CentOS)
         if: matrix.distro.package == 'rpm'
         run: |
           dnf install -y dnf-plugins-core epel-release
           dnf config-manager --set-enabled crb
           dnf install -y gcc gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
-              meson file qt6-qtbase-devel qt6-qtsvg-devel
+              meson file qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel \
+              qt6-qtmultimedia-devel
       # Fedora has another version of the library than RHEL, and there is no static one to install
       - name: Build libfuse (CentOS)
         if: matrix.distro.package == 'rpm'
@@ -186,7 +191,7 @@ jobs:
           QEMU_CPU: cortex-a9,neon=off,vfp-d32=off
 
   # Without link-time optimization, which takes very much memory with these checks. There is no Qt, so
-  # Nexus Forge is not built.
+  # Nexus Forge and Nexus Player are not built.
   sanitizers:
     name: Memory and undefined behaviour
     runs-on: ubuntu-24.04
@@ -230,7 +235,8 @@ jobs:
       - name: Install Qt
         run: |
           pip install aqtinstall==$env:AQT_VERSION
-          python -m aqt install-qt ${{ matrix.qt_host }} desktop $env:QT_VERSION ${{ matrix.qt_arch }} -O C:\Qt
+          python -m aqt install-qt ${{ matrix.qt_host }} desktop $env:QT_VERSION ${{ matrix.qt_arch }} -O C:\Qt `
+              -m qtmultimedia qtshadertools
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install WinFsp
         env:
@@ -251,9 +257,10 @@ jobs:
 
       - name: Check that every program was built
         run: |
-          foreach ($name in 'nexus-forge', 'dsdctl', 'ps3drive-tool', 'sacd-vfs') {
+          foreach ($name in 'nexus-forge', 'nexus-player', 'dsdctl', 'ps3drive-tool', 'sacd-vfs') {
               Get-Item "build/bin/Release/$name.exe" -ErrorAction Stop
           }
+          if (Test-Path build/qt_deploy/av*.dll) { throw 'The installer would have FFmpeg' }
       - name: Package
         working-directory: build
         run: cpack -C Release
@@ -294,7 +301,8 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/aqt"
           "$RUNNER_TEMP/aqt/bin/pip" install "aqtinstall==$AQT_VERSION"
-          "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 -O "$HOME/Qt"
+          "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 -O "$HOME/Qt" \
+              -m qtmultimedia qtshadertools
           "$RUNNER_TEMP/aqt/bin/aqt" install-tool mac desktop tools_ifw -O "$HOME/Qt"
           echo "IFW_ROOT=$(echo "$HOME"/Qt/Tools/QtInstallerFramework/*)" >> "$GITHUB_ENV"
 
@@ -313,6 +321,8 @@ jobs:
         run: |
           lipo build/bin/Release/sacd-vfs -verify_arch arm64 x86_64
           lipo build/bin/Release/nexus-forge.app/Contents/MacOS/nexus-forge -verify_arch arm64 x86_64
+          lipo build/bin/Release/nexus-player.app/Contents/MacOS/nexus-player -verify_arch arm64 x86_64
+          test -z "$(find build/bin/Release/nexus-player.app -name 'libav*')"
           cd build
           cpack -G IFW -C Release
       - uses: actions/upload-artifact@v7

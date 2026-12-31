@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Nexus Player**, a new application that plays SACD images, DSF and DSDIFF files, in stereo and multichannel.
 - libdsdpipe: `dsdpipe_play_start()` and the functions that go with it read a source as PCM from any position,
   for players.
 

@@ -48,6 +48,43 @@ object library of the program, use discs from `tests/iso_builder.c`, and run wit
 (`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
 are not touched.
 
+## Nexus Player
+
+| Folder | Holds |
+|---|---|
+| `player/` | Reading albums, decoding and sound, without windows |
+| `ui/` | `main.qml` is the window; `PlayerController` is what it shows and can ask for |
+
+Based on the QML example and the audio output of [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
+that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
+
+### From file to sound
+
+`Decoder` reads PCM through the [playback functions of libdsdpipe](LIBDSDPIPE.md#playback) into the `AudioQueue`, and
+`DeviceOutput` lets a `QAudioSink` take it from there.
+
+| Thread | Does |
+|---|---|
+| Window | `Player` holds the playlist and the state. It never opens a file. |
+| Decoder | Keeps the queue filled, and goes to the next item without a gap |
+| Sound | Reads the queue. It never waits: without samples it gets silence, and the position stands still. |
+| Reader | `PlayerController` reads the files that are opened |
+
+- **Streams:** every seek, change of track and change of device starts a stream with a new number. Signals and samples
+  with an older number are ignored, so nobody has to wait for the decoder to stop.
+- **Position:** `AudioQueue` remembers which item was at which byte. What is audible is what the device has read, less
+  `AudioOutput::latency()`. The end of the list is found in the same way.
+- **Format:** one stream has one output format. An item that needs another one gets a stream of its own when
+  everything before it was heard (`Decoder::finished()`).
+- `Channels` is the only place that knows the speakers of the channels.
+- `main()` turns off the media backend of Qt Multimedia, because that loads FFmpeg. `QAudioSink` does not need it. The
+  installers leave it out.
+
+### Tests
+
+`extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fixtures.h` takes the place of the sound device, and the
+test decides how much it plays. `test_window` loads the real `main.qml`, without a screen.
+
 ## Log file
 
 `libs/libsautil/log_file.c` writes the messages of `sa_log()` to a file, next to the console or the callback of
@@ -200,12 +237,14 @@ To add an architecture: write a header with the operations listed in
 | `appimage` | Starts the AppImage on distributions without a package, old and new |
 | `linux-x86` | Builds and tests for 32-bit x86, without making packages |
 | `linux-arm32` | Compiles for 32-bit ARM on x64, without making packages; tests in QEMU, on a processor with NEON and one without |
-| `sanitizers` | Tests with AddressSanitizer, which also finds memory leaks, and UndefinedBehaviorSanitizer. Nexus Forge is not part of it. |
+| `sanitizers` | Tests with AddressSanitizer, which also finds memory leaks, and UndefinedBehaviorSanitizer. The Qt applications are not part of it. |
 | `windows` | Builds and tests natively on x64 and Arm64, makes the installers and tests them |
 | `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
 | `passed` | Succeeds when all of these did. A pull request to `main` requires it. |
 | `release` | Tags only: creates a draft release with all packages |
 
+- `QT_VERSION` is the Qt of both applications on Windows and macOS. They share its libraries in the Windows
+  installation, so `extras/CMakeLists.txt` refuses parts of Qt with another version.
 - The Linux jobs do not install the development packages of libraries that CMake can fetch, and set
   `FUSE_STATIC`. This builds the libraries in. Their versions differ between distributions and releases, so
   packages that depend on them install on one release only.

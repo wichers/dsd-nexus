@@ -1,0 +1,99 @@
+/*
+ * This file is part of DSD-Nexus.
+ * Copyright (c) 2026 Alexander Wichers
+ *
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
+ */
+
+#ifndef PLAYER_DECODER_H
+#define PLAYER_DECODER_H
+
+#include <QAudioFormat>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+
+#include "audiooutput.h"
+#include "source.h"
+
+struct PlaylistItem {
+    QString path;
+    dsdpipe_channel_type_t area = DSDPIPE_CHANNEL_STEREO;
+    int track = 0;                  ///< Position in the file, from 1
+    double seconds = 0.0;
+    quint32 frames = 0;             ///< Whole frames of 1/75 second
+};
+
+/**
+ * @brief Fills the queue of an output with the items of a playlist
+ *
+ * Runs on a thread of its own. Items with the same output format follow each other without a gap.
+ */
+class Decoder : public QObject
+{
+    Q_OBJECT
+
+public:
+    struct Request {
+        quint64 stream = 0;
+        QList<PlaylistItem> items;
+        int index = 0;
+        double seconds = 0.0;       ///< Start in the first item
+        OutputCapabilities output;
+    };
+
+    explicit Decoder(AudioQueue &queue);
+
+    /** @brief Start a stream. Does nothing if the queue has already gone on to another one. */
+    void start(const Request &request);
+    /** @brief Close the file */
+    void close();
+
+signals:
+    /** @brief The queue holds enough to start the output */
+    void ready(quint64 stream, const QAudioFormat &format, bool isMixedDown);
+    /**
+     * @brief No more samples follow
+     * @param next Item that needs a stream of its own because of its format, or -1 at the end
+     */
+    void finished(quint64 stream, int next);
+    void failed(quint64 stream, int item, const QString &message);
+
+private:
+    bool openItem(int index, QString *error);
+    bool startConversion(QString *error);
+    bool seek(int index, double seconds, QString *error);
+    void step();
+    void goToNextItem();
+    void setReady();
+
+    AudioQueue &m_queue;
+    QTimer m_timer;
+    Request m_request;
+    int m_index = 0;
+
+    Source::Pipe m_pipe;
+    QString m_path;
+    dsdpipe_channel_type_t m_area = DSDPIPE_CHANNEL_STEREO;
+    dsdpipe_format_t m_source = {};     ///< Samples from the pipe
+    QAudioFormat m_format;              ///< Samples for the queue
+    OutputCapabilities m_output;        ///< For which m_format was chosen
+
+    double m_start = 0.0;               ///< Position of the last seek
+    qint64 m_samples = 0;               ///< Read since then, for each channel
+    bool m_isReady = false;
+};
+
+#endif // PLAYER_DECODER_H
