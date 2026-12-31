@@ -200,6 +200,20 @@ The SACD source reads the tags in `<image>.xml`, the [sidecar file](LIBSACDVFS.m
 | FLAC | `PICTURE` block |
 | WAV, XML, CUE, print | None |
 
+## Edit Master
+
+`dsdpipe_add_sink_dsdiff()` with `edit_master` writes an Edited Master of the DSDIFF 1.5 specification, chapter 4, which SACD authoring software such as Sadie can load.
+
+| Chunk | Contents |
+|---|---|
+| `ABSS` | 0:00:00 |
+| `EMID` | 16 hexadecimal digits, made from the texts of the album, the audio format and the markers. The same contents give the same ID |
+| `MARK` | `ProgramStart` at 0, a `TrackStart` with the title for each track, and a `TrackStop` after the last one and before each kept pause |
+
+- A track without a pause after it has no `TrackStop`: the specification forbids two markers at the same time.
+- The time of a marker is one frame (1/75 s) late and its offset is minus one frame. The position is their sum. Sadie asks whether to go on with an "old" Edit Master if all offsets are 0.
+- The specification only allows DSD64 and tracks of at least one second. Other input is written too, but authoring software may refuse it.
+
 ## Pauses
 
 A pause is what lies between the end of a track and the start of the next one, on a disc or between the markers of a DSDIFF file. It is left out unless `dsdpipe_set_keep_pauses()` is on.
@@ -208,7 +222,7 @@ A pause is what lies between the end of a track and the start of the next one, o
 |---|---|
 | Track | Ends with the pause after it, also if the next track is not selected |
 | `duration_*`, progress | Include the pause; `pause_seconds` is its length |
-| Edit Master | `TRACK_STOP` comes before the pause, so converting the file again can keep or drop it |
+| [Edit Master](#edit-master) | `TRACK_STOP` comes before the pause, so converting the file again can keep or drop it |
 | CUE sheet | `INDEX 00` at the pause, `INDEX 01` at the track |
 | Before the first track, after the last | Never kept |
 
