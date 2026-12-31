@@ -126,7 +126,7 @@ target_include_directories(test_dsdctl PRIVATE ${DSDCTL_DIR} ${CMAKE_BINARY_DIR}
 
 # The images take a lot of space, so they are only there while the test runs
 set(SPEC_IMAGES_DIR ${CMAKE_BINARY_DIR}/tests/sacd-spec)
-add_unit_test(test_spec_images spec_images.c sha256.c dsdpipe_fixtures.c iso_builder.c
+add_unit_test(test_spec_images spec_images.c sha256.c virtual_files.c dsdpipe_fixtures.c iso_builder.c
     ${DSDCTL_DIR}/cli_common.c ${DSDCTL_DIR}/cli_copy.c ${DSDCTL_DIR}/cmd_convert.c)
 target_include_directories(test_spec_images PRIVATE ${DSDCTL_DIR} ${CMAKE_BINARY_DIR}/include)
 target_compile_definitions(test_spec_images PRIVATE SPEC_IMAGES_DIR="${SPEC_IMAGES_DIR}")
@@ -137,6 +137,18 @@ add_test(NAME remove_spec_images COMMAND ${CMAKE_COMMAND} -E rm -rf ${SPEC_IMAGE
 set_tests_properties(unpack_spec_images PROPERTIES FIXTURES_SETUP spec_images)
 set_tests_properties(remove_spec_images PROPERTIES FIXTURES_CLEANUP spec_images)
 set_tests_properties(test_spec_images PROPERTIES FIXTURES_REQUIRED spec_images)
+
+# Discs that authoring software made of our Edit Masters
+set(SADIE_IMAGES_DIR ${CMAKE_BINARY_DIR}/tests/sadie)
+add_unit_test(test_sadie_images virtual_files.c dsdpipe_fixtures.c dsf_expected.c dst_encoder.c)
+target_compile_definitions(test_sadie_images PRIVATE SADIE_IMAGES_DIR="${SADIE_IMAGES_DIR}")
+add_test(NAME unpack_sadie_images COMMAND ${CMAKE_COMMAND}
+    -DARCHIVE=${CMAKE_CURRENT_SOURCE_DIR}/sadie/images.tar.xz -DDESTINATION=${SADIE_IMAGES_DIR}
+    -P ${CMAKE_SOURCE_DIR}/cmake/unpack_test_images.cmake)
+add_test(NAME remove_sadie_images COMMAND ${CMAKE_COMMAND} -E rm -rf ${SADIE_IMAGES_DIR})
+set_tests_properties(unpack_sadie_images PROPERTIES FIXTURES_SETUP sadie_images)
+set_tests_properties(remove_sadie_images PROPERTIES FIXTURES_CLEANUP sadie_images)
+set_tests_properties(test_sadie_images PROPERTIES FIXTURES_REQUIRED sadie_images)
 
 # The simulated drive replaces the POSIX pass-through functions only
 if(BUILD_PS3DRIVE AND NOT WIN32)
@@ -163,9 +175,11 @@ if(BUILD_PS3DRIVE AND NOT WIN32)
     target_include_directories(test_network_input PRIVATE ${CMAKE_SOURCE_DIR}/libs/libsacd/proto)
     target_link_libraries(test_network_input PRIVATE nanopb tinycsocket)
 
-    target_sources(test_spec_images PRIVATE ripper_daemon.c)
-    target_compile_definitions(test_spec_images PRIVATE HAVE_RIPPER_DAEMON)
-    foreach(_test test_network_input test_spec_images)
+    foreach(_test test_sadie_images test_spec_images)
+        target_sources(${_test} PRIVATE ripper_daemon.c)
+        target_compile_definitions(${_test} PRIVATE HAVE_RIPPER_DAEMON)
+    endforeach()
+    foreach(_test test_network_input test_sadie_images test_spec_images)
         target_compile_definitions(${_test} PRIVATE
             RIPPER_DAEMON_PATH="$<TARGET_FILE:sacd_ripper_daemon>")
         add_dependencies(${_test} sacd_ripper_daemon)

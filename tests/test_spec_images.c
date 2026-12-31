@@ -28,13 +28,13 @@
 #include "dsdpipe_fixtures.h"
 #include "sha256.h"
 #include "spec_images.h"
+#include "virtual_files.h"
 
 #ifdef HAVE_RIPPER_DAEMON
 #include "ripper_daemon.h"
 #endif
 
 #include <libsacd/sacd.h>
-#include <libsacdvfs/sacd_vfs.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -190,57 +190,12 @@ static void assert_audio(const char *path, const track_t *track)
     free(dsd);
 }
 
-/* ---- Virtual files ---- */
-
-typedef struct {
-    int count;
-    char names[255][SACD_VFS_MAX_FILENAME];
-} names_t;
-
-static int collect(const sacd_vfs_entry_t *entry, void *userdata)
-{
-    names_t *names = userdata;
-
-    if (names->count == 255) {
-        return 1;
-    }
-    strcpy(names->names[names->count++], entry->name);
-    return 0;
-}
-
 static void assert_virtual_audio(sacd_vfs_ctx_t *vfs, const char *area, const track_t *tracks)
 {
-    names_t *names = calloc(1, sizeof(*names));
-    char folder[2 * SACD_VFS_MAX_FILENAME];
-
-    assert_non_null(names);
-    assert_int_equal(sacd_vfs_readdir(vfs, "/", collect, names), 1);
-    snprintf(folder, sizeof(folder), "/%s/%s", names->names[0], area);
-    names->count = 0;
-    assert_true(sacd_vfs_readdir(vfs, folder, collect, names) > 0);
-
     for (const track_t *track = tracks; track->number; track++) {
-        char path[3 * SACD_VFS_MAX_FILENAME];
-        sacd_vfs_file_t *file = NULL;
-        sacd_vfs_file_info_t info;
-        size_t size = 0;
-        uint8_t *data;
-
-        assert_true(track->number <= names->count);
-        snprintf(path, sizeof(path), "%s/%s", folder, names->names[track->number - 1]);
-        assert_int_equal(sacd_vfs_file_open(vfs, path, &file), SACD_VFS_OK);
-        assert_int_equal(sacd_vfs_file_get_info(file, &info), SACD_VFS_OK);
-        data = malloc((size_t)info.total_size);
-        assert_non_null(data);
-        assert_int_equal(sacd_vfs_file_pread(file, data, (size_t)info.total_size, 0, &size),
-                         SACD_VFS_OK);
-        assert_int_equal(size, info.total_size);
-        sacd_vfs_file_close(file);
-        write_file("virtual.dsf", data, size);
-        free(data);
+        copy_virtual_track(vfs, area, track->number, "virtual.dsf");
         assert_audio("virtual.dsf", track);
     }
-    free(names);
 }
 
 /* ---- Audio ---- */
@@ -423,14 +378,14 @@ static void read_virtual_files(const char *path)
     assert_non_null(names);
     assert_non_null(block);
     if (sacd_vfs_open(vfs, path) == SACD_VFS_OK) {
-        assert_int_equal(sacd_vfs_readdir(vfs, "/", collect, names), 1);
+        assert_int_equal(sacd_vfs_readdir(vfs, "/", collect_names, names), 1);
         strcpy(album, names->names[0]);
         for (int area = 0; area < 2; area++) {
             char folder[2 * SACD_VFS_MAX_FILENAME];
 
             snprintf(folder, sizeof(folder), "/%s/%s", album, areas[area]);
             names->count = 0;
-            sacd_vfs_readdir(vfs, folder, collect, names);
+            sacd_vfs_readdir(vfs, folder, collect_names, names);
             for (int i = 0; i < names->count; i++) {
                 char name[3 * SACD_VFS_MAX_FILENAME];
                 sacd_vfs_file_t *file = NULL;
