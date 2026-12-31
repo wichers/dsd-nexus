@@ -102,6 +102,7 @@ section[id] { padding-top: clamp(4.5rem, 10vw, 8rem); }
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+.shot figcaption { color: var(--soft); font-size: .95rem; margin-top: .75rem; }
 .pair {
   display: grid;
   grid-template-columns: 3fr 2fr;
@@ -111,13 +112,14 @@ section[id] { padding-top: clamp(4.5rem, 10vw, 8rem); }
 }
 .facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem; }
 .facts strong { display: block; }
+.wide { grid-template-columns: 1fr 1fr; gap: 1.5rem 3rem; margin-block: 2.5rem; }
 
 .listing {
   display: grid;
   grid-template-columns: 1fr 1fr;
   background: var(--panel);
   border-radius: 8px;
-  margin-bottom: 1.5rem;
+  margin-bottom: 2.5rem;
 }
 .listing > div { padding: 1.5rem 1.75rem; min-width: 0; }
 .listing > div + div { border-left: 1px solid var(--line); }
@@ -133,6 +135,8 @@ section[id] { padding-top: clamp(4.5rem, 10vw, 8rem); }
   border-bottom: 1px solid var(--line);
 }
 .commands dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.after { margin-top: 1.5rem; }
 
 .note { margin-top: 2.5rem; padding-left: 1.5rem; border-left: 4px solid var(--wave); }
 .note p { margin-top: .5rem; }
@@ -156,7 +160,7 @@ footer {
 .coffee img { display: block; }
 
 @media (max-width: 48rem) {
-  .pair, .listing, .commands > div, .systems { grid-template-columns: 1fr; }
+  .pair, .wide, .listing, .commands > div, .systems { grid-template-columns: 1fr; }
   pre { font-size: .75em; }
   .listing > div + div { border-left: 0; border-top: 1px solid var(--line); }
 }

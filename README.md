@@ -1,24 +1,59 @@
 # DSD Nexus
 
-Play, convert and copy SACDs and other DSD music on Windows, macOS and Linux.
-
-![Nexus Forge converts a queue of albums](docs/images/nexus-forge.png)
+Play SACD images straight from your music player, without converting them. Or convert them, and other DSD
+music, to DSF, DSDIFF, WAV and FLAC. For Windows, macOS and Linux.
 
 **[Download](https://github.com/wichers/dsd-nexus/releases/latest)** ·
 [Installation guide](docs/installation.md) ·
 [Features](docs/features.md) ·
-[Changelog](CHANGELOG.md)
+[Changelog](CHANGELOG.md) ·
+[Website](https://wichers.github.io/dsd-nexus/)
 
 | Application | Use it to |
 |---|---|
+| [sacd-vfs](#sacd-vfs) | Play SACD images in Roon or any other player that reads DSF, without converting them |
 | [Nexus Forge](#nexus-forge) | Convert albums and copy discs in a window |
-| [sacd-vfs](#sacd-vfs) | Play SACD images in any player, without converting them |
 | [dsdctl](#dsdctl) | Convert, copy and inspect on the command line |
 | [ps3drive-tool](#ps3drive-tool) | Prepare a PS3 Blu-ray drive for reading SACDs |
+
+## sacd-vfs
+
+Shows every SACD image in a folder as a folder of DSF files. Point Roon, another music server or any player
+that reads DSF at it, and press play.
+
+![Three SACD images, opened through sacd-vfs in a music player](docs/images/sacd-vfs.png)
+
+- **Nothing to convert:** the tracks are made while your player reads them, and take no disk space.
+- **The images stay as they are.** Tags can be edited in your usual tag editor; the changes are kept in a
+  small file next to the image.
+- **Stereo and multichannel:** each disc shows both areas, or only the one you want.
+- **Always there:** on Linux it can [run as a service](docs/installation.md#sacd-vfs-as-a-service), for
+  example on a music server.
+
+```bash
+sacd-vfs /media/sacd /mnt/sacd      # Linux and macOS
+sacd-vfs D:\SACD S:                 # Windows
+```
+
+```
+/media/sacd                      /mnt/sacd
+└── Evening Light.iso     →      └── Evening Light
+                                     └── Evening Light
+                                         ├── Stereo
+                                         │   ├── 01. Evening Light.dsf
+                                         │   └── 02. Paper Boats.dsf
+                                         └── Multi-channel
+                                             └── …
+```
+
+It needs WinFsp on Windows and macFUSE on macOS. So far it has only been tested on Linux;
+[reports](https://github.com/wichers/dsd-nexus/issues) about Windows and macOS are welcome.
 
 ## Nexus Forge
 
 The desktop application. Drop your files on it, choose the formats, and let the queue do the rest.
+
+![Nexus Forge converts a queue of albums](docs/images/nexus-forge.png)
 
 - Converts SACD images, DSF and DSDIFF to **DSF, DSDIFF, WAV and FLAC**, to several of them at once.
 - Reads the stereo and the multichannel area, also when they are compressed with DST.
@@ -36,31 +71,6 @@ One window for all files, with the tracks and the output of each.
 From a PS3 Blu-ray drive or a network player to an ISO file.
 
 ![Copying an SACD to an ISO file](docs/images/extract-sacd.png)
-
-## sacd-vfs
-
-Shows every SACD image in a folder as a folder of DSF files, for music servers such as Roon and for any
-player that reads DSF. The images stay as they are, and no disk space is needed.
-
-```
-/media/sacd                      /mnt/sacd
-└── Evening Light.iso     →      └── Evening Light
-                                     └── Evening Light
-                                         ├── Stereo
-                                         │   ├── 01. Evening Light.dsf
-                                         │   └── 02. Paper Boats.dsf
-                                         └── Multi-channel
-                                             └── …
-```
-
-```bash
-sacd-vfs /media/sacd /mnt/sacd      # Linux and macOS
-sacd-vfs D:\SACD S:                 # Windows
-```
-
-- Tags can be edited in your usual tag editor. The changes are kept in a small file next to the image.
-- On Linux it can [run as a service](docs/installation.md#sacd-vfs-as-a-service).
-- It needs WinFsp on Windows and macFUSE on macOS.
 
 ## dsdctl
 
