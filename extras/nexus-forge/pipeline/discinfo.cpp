@@ -9,6 +9,7 @@
  */
 
 #include "discinfo.h"
+#include "discsource.h"
 #include "services/formatting.h"
 
 #include <libdsdpipe/dsdpipe.h>
@@ -191,6 +192,23 @@ DiscInfo readSacdImage(const QString &path, QString *error)
     return info;
 }
 
+/** Read what is in a drive or on a server now */
+DiscInfo readDisc(const QString &source, QString *error)
+{
+    const DiscSource::Claim claim(source);
+    *error = claim.refusal();
+    if (!error->isEmpty())
+        return DiscInfo();
+    DiscSource::Reader reader;
+    *error = DiscSource::open(source, reader);
+    if (!error->isEmpty())
+        return DiscInfo();
+    const DiscInfo info = DiscInfo::read(reader.get());
+    if (!info.isValid())
+        *error = Text::tr("The disc has no readable tracks.");
+    return info;
+}
+
 /* === DSF and DSDIFF === */
 
 DiscInfo readAudioFile(const QString &path, dsdpipe_source_type_t type, QString *error)
@@ -325,6 +343,8 @@ DiscInfo DiscInfo::read(const QString &path, QString *error)
     const QString extension = QFileInfo(path).suffix().toLower();
     DiscInfo info;
 
+    if (DiscSource::isDisc(path))
+        return readDisc(path, error);
     if (!QFileInfo::exists(path)) {
         *error = Text::tr("The file does not exist.");
         return info;

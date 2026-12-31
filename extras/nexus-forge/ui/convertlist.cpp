@@ -22,6 +22,7 @@
 #include "convertlistdelegate.h"
 #include "dsdparamdialog.h"
 #include "pipeline/disccopy.h"
+#include "pipeline/discsource.h"
 #include "services/constants.h"
 #include "services/formatting.h"
 
@@ -267,7 +268,16 @@ int ConvertList::damagedCount() const
     int count = 0;
     const QList<ConversionTask *> all = tasks();
     for (const ConversionTask *task : all)
-        count += !task->damagedTracks.isEmpty();
+        count += !task->problems.damaged.isEmpty();
+    return count;
+}
+
+int ConvertList::loudCount() const
+{
+    int count = 0;
+    const QList<ConversionTask *> all = tasks();
+    for (const ConversionTask *task : all)
+        count += !task->problems.loud.isEmpty();
     return count;
 }
 
@@ -317,7 +327,7 @@ void ConvertList::updateTask(ConversionTask *task)
     const DsdPipeParameters &param = task->param;
     QTreeWidgetItem *item = task->item;
 
-    item->setText(COL_SOURCE, QFileInfo(param.source).fileName());
+    item->setText(COL_SOURCE, DiscSource::name(param.source));
     item->setText(COL_ALBUM, param.disc.title);
     item->setText(COL_ARTIST, param.disc.artist);
     item->setText(COL_TRACKS, trackSummary(param));
@@ -347,7 +357,11 @@ void ConvertList::updateTask(ConversionTask *task)
         break;
     case ConversionTask::Finished:
         percent = 100.0;
-        text = task->damagedTracks.isEmpty() ? tr("Finished") : tr("Finished, silent spots");
+        text = tr("Finished");
+        if (!task->problems.damaged.isEmpty())
+            text += tr(", silent spots");
+        if (!task->problems.loud.isEmpty())
+            text += tr(", too loud");
         break;
     case ConversionTask::Failed:
         text = tr("Failed");
@@ -412,7 +426,7 @@ void ConvertList::slotProgress(const ConversionProgress &progress)
 }
 
 void ConvertList::slotFinished(DsdConverter::Result result, const QString &errorMessage,
-                               const QList<int> &damagedTracks)
+                               const AudioProblems &problems)
 {
     ConversionTask *task = m_running;
     /* A task that finished or failed just before it would stop keeps its result */
@@ -422,7 +436,7 @@ void ConvertList::slotFinished(DsdConverter::Result result, const QString &error
     switch (result) {
     case DsdConverter::Succeeded:
         task->status = ConversionTask::Finished;
-        task->damagedTracks = damagedTracks;
+        task->problems = problems;
         /* An album has a new folder of its own; the base folder also holds other files */
         if (task->outputPath != task->param.outputDir)
             task->outputBytes = folderSize(task->outputPath);
@@ -452,7 +466,7 @@ void ConvertList::resetTask(ConversionTask *task)
 {
     task->status = ConversionTask::Queued;
     task->error.clear();
-    task->damagedTracks.clear();
+    task->problems = AudioProblems();
     task->stats.reset();
     updateTask(task);
 }

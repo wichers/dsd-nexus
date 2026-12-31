@@ -10,7 +10,7 @@
 
 #include "extractdialog.h"
 #include "discinfowidget.h"
-#include "services/constants.h"
+#include "pipeline/discsource.h"
 #include "services/formatting.h"
 #ifndef SACD_NO_PS3DRIVE
 #include "pipeline/ps3driveworker.h"
@@ -97,13 +97,10 @@ QWidget *ExtractDialog::createSource()
     m_cboSource = new QComboBox(group);
     m_cboSource->setEditable(true);
     m_cboSource->setInsertPolicy(QComboBox::NoInsert);
-    m_cboSource->addItems(QSettings().value("extract/recent_sources").toStringList());
+    m_cboSource->addItems(DiscSource::recent());
     m_cboSource->setCurrentIndex(m_cboSource->count() > 0 ? 0 : -1);
-#ifdef Q_OS_WIN
-    m_cboSource->lineEdit()->setPlaceholderText(tr("D:, 192.168.1.100:2002 or disc.iso"));
-#else
-    m_cboSource->lineEdit()->setPlaceholderText(tr("/dev/sr0, 192.168.1.100:2002 or disc.iso"));
-#endif
+    m_cboSource->lineEdit()->setPlaceholderText(tr("%1, 192.168.1.100:2002 or disc.iso")
+                                                    .arg(DiscSource::exampleDrive()));
     m_cboSource->setToolTip(tr("A drive, the network address of a player, or a disc image"));
     m_btnBrowseSource = new QPushButton(tr("Browse..."), group);
     m_btnConnect = new QPushButton(tr("Connect"), group);
@@ -234,17 +231,11 @@ bool ExtractDialog::mayOverwrite(const QString &path)
 /** Put a source that works at the top of the list */
 void ExtractDialog::rememberSource()
 {
-    const QString current = source();
-    QSettings settings;
-    QStringList recent = settings.value("extract/recent_sources").toStringList();
-    recent.removeAll(current);
-    recent.prepend(current);
-    recent = recent.mid(0, Constants::getInteger("NumRecentPaths"));
-    settings.setValue("extract/recent_sources", recent);
+    DiscSource::remember(source());
 
     const QSignalBlocker blocker(m_cboSource); /* the source stays the same */
     m_cboSource->clear();
-    m_cboSource->addItems(recent);
+    m_cboSource->addItems(DiscSource::recent());
     m_cboSource->setCurrentIndex(0);
 }
 

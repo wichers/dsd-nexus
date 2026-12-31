@@ -264,47 +264,19 @@ const char *cli_track_format_name(dsdpipe_track_format_t format)
  * Input source detection
  * ========================================================================== */
 
-static bool is_device_path(const char *path)
-{
-#ifdef _WIN32
-    if (strncmp(path, "\\\\.\\", 4) == 0) {
-        return true;
-    }
-    /* Bare drive: "D:" or "D:\" */
-    return path[0] != '\0' && path[1] == ':' &&
-           (path[2] == '\0' || (sa_is_path_separator(path[2]) && path[3] == '\0'));
-#else
-    return strncmp(path, "/dev/", 5) == 0;
-#endif
-}
-
 cli_input_type_t cli_detect_input_type(const char *path)
 {
     if (!path) {
         return CLI_INPUT_SACD;
     }
 
-    if (is_device_path(path)) {
+    switch (sacd_get_source_type(path)) {
+    case SACD_SOURCE_DRIVE:
         return CLI_INPUT_PS3_DEVICE;
-    }
-
-    /* Check for network address pattern: host:port
-     * Look for a colon followed by digits (but not a Windows drive letter) */
-    const char *colon = strchr(path, ':');
-    if (colon && colon != path) {
-        /* Looks like host:port */
-        const char *p = colon + 1;
-        bool all_digits = (*p != '\0');
-        while (*p) {
-            if (*p < '0' || *p > '9') {
-                all_digits = false;
-                break;
-            }
-            p++;
-        }
-        if (all_digits) {
-            return CLI_INPUT_NETWORK;
-        }
+    case SACD_SOURCE_NETWORK:
+        return CLI_INPUT_NETWORK;
+    case SACD_SOURCE_FILE:
+        break;
     }
 
     /* Detect file type from extension */

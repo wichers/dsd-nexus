@@ -47,7 +47,22 @@ endfunction()
 
 add_forge_test(test_applog)
 add_forge_test(test_discinfo)
+add_forge_test(test_discsource)
 add_forge_test(test_progressstats)
 add_forge_test(test_convertlist)
 add_forge_test(test_addtaskdialog)
 add_forge_test(test_extractdialog)
+
+# The original server, see tests/sacd_ripper
+if(TARGET sacd_ripper_daemon)
+    target_sources(test_discsource PRIVATE ${CMAKE_SOURCE_DIR}/tests/ripper_daemon.c)
+    target_include_directories(test_discsource PRIVATE ${cmocka_SOURCE_DIR}/include)
+    target_link_libraries(test_discsource PRIVATE cmocka)
+    target_compile_definitions(test_discsource PRIVATE HAVE_RIPPER_DAEMON
+        RIPPER_DAEMON_PATH="$<TARGET_FILE:sacd_ripper_daemon>")
+    if(CMAKE_CROSSCOMPILING_EMULATOR)
+        target_compile_definitions(test_discsource PRIVATE
+            RIPPER_DAEMON_EMULATOR="${CMAKE_CROSSCOMPILING_EMULATOR}")
+    endif()
+    add_dependencies(test_discsource sacd_ripper_daemon)
+endif()

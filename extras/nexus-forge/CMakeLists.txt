@@ -30,6 +30,7 @@ set(NEXUS_PIPELINE_SOURCES
     pipeline/dsdworker.cpp
     pipeline/disccopy.cpp
     pipeline/discinfo.cpp
+    pipeline/discsource.cpp
     pipeline/progressstats.cpp
     pipeline/extractworker.cpp
 )

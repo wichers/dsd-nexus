@@ -48,6 +48,8 @@ public:
     int countWithStatus(ConversionTask::Status status) const;
     /** @brief Finished tasks with silent spots in a track */
     int damagedCount() const;
+    /** @brief Finished tasks that cut off a track because it was too loud */
+    int loudCount() const;
     int selectedCount() const;
 
     /** @brief Whether a selected task can be changed or removed, so is not running */
@@ -99,7 +101,7 @@ public slots:
 
 private slots:
     void slotFinished(DsdConverter::Result result, const QString &errorMessage,
-                      const QList<int> &damagedTracks);
+                      const AudioProblems &problems);
     void slotProgress(const ConversionProgress &progress);
     void slotDoubleClick(const QModelIndex &index);
     void slotHeaderContextMenu(const QPoint &point);

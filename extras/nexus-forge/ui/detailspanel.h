@@ -59,7 +59,7 @@ private:
     QPushButton *m_btnRetry;
     QPushButton *m_btnOpenFolder;
     DiscInfoWidget *m_disc;     ///< For a task that is not running
-    QString m_shownDisc;        ///< Source of the disc in m_disc
+    QString m_shownDisc;        ///< Source and title of the disc in m_disc
     QLabel *m_lblOutput;
 
     QWidget *createProgress();

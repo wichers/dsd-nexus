@@ -143,6 +143,23 @@ one window for all files.
 - **Add to Queue** is available when nothing is missing; the line at the bottom says what is. That
   line also shows the expected size of the output. With FLAC this is an upper limit.
 
+### Converting straight from a drive or server
+
+*File > Add Disc*, or **Add Disc...** next to the file list, converts the disc in a PS3 drive or on a network
+player without making an ISO file. `dsdctl convert` accepts the same sources.
+
+| Source | Example |
+|---|---|
+| Network player | `192.168.1.100:2002`; the port is needed |
+| PS3 drive | `D:` on Windows, `/dev/sr0` on Linux |
+
+- The sources that worked are remembered, together with those of *Extract SACD*.
+- Leave the disc in until its tasks have finished. A task converts the disc that is there when it
+  starts, also with **Retry**.
+- A drive or player does one thing at a time. While a conversion or a copy uses it, adding its disc is
+  refused, and a task that needs it then fails; **Retry** it afterwards.
+- A source that cannot be read stays in the list with the reason. Add it again to try once more.
+
 ### Both areas of a disc
 
 **Both** adds a task for each area. `dsdctl convert --area both` converts one after the other.
@@ -169,9 +186,11 @@ For an SACD image with edited tags, these are the edited texts.
 
 - Tasks are converted from top to bottom. Drag a task to give it another place.
 - A failed task does not hold up the others. One notification at the end tells how many tasks
-  finished, failed and have silent spots.
+  finished, failed, have silent spots and are too loud.
 - **Finished, silent spots** means that a part of the source is damaged. That part is silent in the
   output, and everything behind it keeps its place.
+- **Finished, too loud** means that peaks were cut off in a FLAC file, or in a WAV file of 16 or 24 bits.
+  The details panel tells how much lower the volume has to be.
 - **Retry** converts the selected tasks again, **Retry Failed** all failed ones.
 - **Stop** ends the running conversion and puts its task back in the queue. A copy of its disc goes on.
 - A task whose disc is still being copied is as fast as the copy, and says so. If the copy fails or is
@@ -191,7 +210,7 @@ when nothing is selected.
 |---|---|
 | Queued | Disc information and output settings |
 | Converting | Track, progress of the track and the album, speed, amount read per second, elapsed and remaining time, and the steps below |
-| Finished | Duration, average speed, size and folder of the output, and the tracks with silent spots |
+| Finished | Duration, average speed, size and folder of the output, and the tracks with silent spots or that are too loud |
 | Failed | The reason |
 
 For each step of a conversion the panel shows its part of the time, and how fast it would be on its

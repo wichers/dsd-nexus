@@ -15,6 +15,7 @@
 #include <QMutex>
 #include <QObject>
 #include <atomic>
+#include "audioproblems.h"
 #include "dsdpipeparameters.h"
 #include "progressstats.h"
 
@@ -46,8 +47,7 @@ signals:
     void outputDirChosen(const QString &path);
     /** @brief Sent a few times per second */
     void progressUpdated(const ConversionProgress &progress);
-    /** @param damagedTracks Numbers of the tracks with silent spots */
-    void finished(int resultCode, const QString &errorMessage, const QList<int> &damagedTracks);
+    void finished(int resultCode, const QString &errorMessage, const AudioProblems &problems);
 
 public slots:
     void run(DsdPipeParameters param);
@@ -64,7 +64,7 @@ private:
     int convert(const DsdPipeParameters &param, QString &errorMessage);
     void destroyPipeline();
     int configurePipeline(const DsdPipeParameters &param);
-    QList<int> damagedTracks() const;
+    AudioProblems audioProblems(const DsdPipeParameters &param) const;
 
     static int progressCallback(const struct dsdpipe_progress_s *progress,
                                     void *userdata);

@@ -93,7 +93,7 @@ void MainWindow::conversion_stopped(bool by_user)
         return;
 
     const bool failed = m_list->countWithStatus(ConversionTask::Failed) > 0
-                        || m_list->damagedCount() > 0;
+                        || m_list->damagedCount() > 0 || m_list->loudCount() > 0;
     Notification::send(this, QStringLiteral(APP_NAME), tr("Conversion ended: %1.").arg(queue_summary()),
                        failed ? NotifyLevel::WARNING : NotifyLevel::INFO);
     QApplication::alert(this);
@@ -110,8 +110,8 @@ void MainWindow::slotExtractSacd()
         connect(m_extractDialog, &ExtractDialog::addCopyToQueueRequested, this,
                 [this](const QString &path, const DiscInfo &disc,
                        const std::shared_ptr<DiscCopy> &copy) {
-                    AddTaskDialog dialog(this);
-                    dialog.addCopy(path, disc, copy);
+                    auto *dialog = new AddTaskDialog(this);
+                    dialog->addCopy(path, disc, copy);
                     add_tasks_of(dialog);
                 });
         connect(m_extractDialog, &ExtractDialog::copyFinished, this, [this](bool succeeded) {
@@ -191,15 +191,27 @@ void MainWindow::add_files(const QStringList &files)
 {
     if (files.isEmpty())
         return;
-    AddTaskDialog dialog(this);
-    dialog.addPaths(files);
+    auto *dialog = new AddTaskDialog(this);
+    dialog->addPaths(files);
     add_tasks_of(dialog);
 }
 
-void MainWindow::add_tasks_of(AddTaskDialog &dialog)
+void MainWindow::add_disc()
 {
-    if (dialog.exec() == QDialog::Accepted)
-        m_list->addTasks(dialog.parameters());
+    const QString source = AddTaskDialog::chooseDisc(this);
+    if (source.isEmpty())
+        return;
+    auto *dialog = new AddTaskDialog(this);
+    dialog->addDisc(source);
+    add_tasks_of(dialog);
+}
+
+/** Show the dialog, and delete it */
+void MainWindow::add_tasks_of(AddTaskDialog *dialog)
+{
+    if (dialog->exec() == QDialog::Accepted)
+        m_list->addTasks(dialog->parameters());
+    dialog->deleteWhenRead();
 }
 
 void MainWindow::setup_widgets()
@@ -228,6 +240,10 @@ void MainWindow::setup_menus()
     // File
     connect(ui->actionAddFiles, &QAction::triggered, this,
             [this]() { add_files(AddTaskDialog::chooseFiles(this)); });
+    connect(ui->actionAddDisc, &QAction::triggered, this, &MainWindow::add_disc);
+#ifdef SACD_NO_PS3DRIVE
+    ui->actionAddDisc->setVisible(false);
+#endif
     connect(ui->actionExtractSacd, &QAction::triggered, this, &MainWindow::slotExtractSacd);
     connect(ui->actionOptions, &QAction::triggered, this, [this]() { OptionsDialog(this).exec(); });
     connect(ui->actionExit, &QAction::triggered, this, &MainWindow::close);
@@ -270,6 +286,7 @@ void MainWindow::setup_toolbar(const QStringList &entries)
     QMap<QString, QAction*> toolbar_table;
 #define ADD_ACTION(name) toolbar_table[QString(#name).toUpper()] = ui->action ## name
     ADD_ACTION(AddFiles);
+    ADD_ACTION(AddDisc);
     ADD_ACTION(ExtractSacd);
     ADD_ACTION(Options);
     ADD_ACTION(Exit);
@@ -382,6 +399,8 @@ QString MainWindow::queue_summary() const
         parts << tr("%1 failed").arg(n);
     if (const int n = m_list->damagedCount())
         parts << tr("%1 with silent spots").arg(n);
+    if (const int n = m_list->loudCount())
+        parts << tr("%1 too loud").arg(n);
     return parts.join(QStringLiteral(", "));
 }
 

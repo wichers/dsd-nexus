@@ -9,6 +9,7 @@
  */
 
 #include "ps3driveworker.h"
+#include "discsource.h"
 #include "services/applog.h"
 
 #include <libps3drive/ps3drive.h>
@@ -61,7 +62,10 @@ void Ps3DriveWorker::runOperation(
 
     /* An exception must not leave a slot, Qt would end the application */
     try {
-        result = (this->*operation)(devicePath, message);
+        const DiscSource::Claim claim(devicePath);
+        message = claim.refusal();
+        if (message.isEmpty())
+            result = (this->*operation)(devicePath, message);
     } catch (const std::exception &e) {
         message = tr("Drive operation failed: %1").arg(QString::fromUtf8(e.what()));
     } catch (...) {

@@ -10,6 +10,7 @@
 
 #include "dsdworker.h"
 #include "disccopy.h"
+#include "discsource.h"
 #include "services/applog.h"
 
 extern "C" {
@@ -23,6 +24,7 @@ extern "C" {
 #include <QDir>
 #include <QMutexLocker>
 
+#include <cmath>
 #include <exception>
 
 namespace {
@@ -77,13 +79,17 @@ void DsdWorker::cancel()
 void DsdWorker::run(DsdPipeParameters param)
 {
     QString errMsg;
-    QList<int> damaged;
+    AudioProblems problems;
     int rc = DSDPIPE_ERROR_INTERNAL;
+
+    const DiscSource::Claim claim(param.source);
 
     /* An exception must not leave a slot, Qt would end the application */
     try {
-        rc = convert(param, errMsg);
-        damaged = damagedTracks();
+        errMsg = claim.refusal();
+        if (errMsg.isEmpty())
+            rc = convert(param, errMsg);
+        problems = audioProblems(param);
     } catch (const std::exception &e) {
         errMsg = tr("Conversion failed: %1").arg(QString::fromUtf8(e.what()));
     } catch (...) {
@@ -93,20 +99,27 @@ void DsdWorker::run(DsdPipeParameters param)
     destroyPipeline();
     if (!errMsg.isEmpty())
         AppLog::error(QStringLiteral("Conversion of %1 failed: %2").arg(param.source, errMsg));
-    emit finished(rc, errMsg, damaged);
+    emit finished(rc, errMsg, problems);
 }
 
-QList<int> DsdWorker::damagedTracks() const
+AudioProblems DsdWorker::audioProblems(const DsdPipeParameters &param) const
 {
-    QList<int> numbers;
+    AudioProblems problems;
+    double peak = 1.0;
     for (int i = 1; m_pipe && i <= UINT8_MAX; ++i) {
         dsdpipe_track_result_t result;
-        if (dsdpipe_get_track_result(m_pipe, static_cast<uint8_t>(i), &result) == DSDPIPE_OK
-            && result.unreadable_frames + result.undecodable_frames > 0) {
-            numbers << i;
+        if (dsdpipe_get_track_result(m_pipe, static_cast<uint8_t>(i), &result) != DSDPIPE_OK)
+            continue;
+        if (result.unreadable_frames + result.undecodable_frames > 0)
+            problems.damaged << i;
+        if (result.loud_samples > 0 && param.cutsOffLoudAudio()) {
+            problems.loud << i;
+            peak = qMax(peak, result.peak);
         }
     }
-    return numbers;
+    /* Rounded up to the step of the volume */
+    problems.excessDb = std::ceil(20.0 * std::log10(peak) * 10.0) / 10.0;
+    return problems;
 }
 
 int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)

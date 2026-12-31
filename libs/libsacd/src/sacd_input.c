@@ -26,6 +26,9 @@
 #include <string.h>
 
 #include <libsautil/log.h>
+#include <libsautil/sa_path.h>
+
+#define MAX_HOST_SIZE 256
 
 /* Splits "host:port". A name without a dot is a host too, a single letter is a drive. */
 static bool parse_network_path(const char *path, char *host, size_t host_size, uint16_t *port)
@@ -66,7 +69,8 @@ static bool parse_network_path(const char *path, char *host, size_t host_size, u
 static bool is_device_path(const char *path)
 {
 #ifdef _WIN32
-    if (isalpha((unsigned char)path[0]) && path[1] == ':' && path[2] == '\0') {
+    if (isalpha((unsigned char)path[0]) && path[1] == ':' &&
+        (path[2] == '\0' || (sa_is_path_separator(path[2]) && path[3] == '\0'))) {
         return true;
     }
     return strncmp(path, "\\\\.\\", 4) == 0 || strncmp(path, "//./", 4) == 0;
@@ -75,9 +79,23 @@ static bool is_device_path(const char *path)
 #endif
 }
 
+sacd_source_type_t sacd_get_source_type(const char *path)
+{
+    char host[MAX_HOST_SIZE];
+    uint16_t port;
+
+    if (path && is_device_path(path)) {
+        return SACD_SOURCE_DRIVE;
+    }
+    if (path && parse_network_path(path, host, sizeof(host), &port)) {
+        return SACD_SOURCE_NETWORK;
+    }
+    return SACD_SOURCE_FILE;
+}
+
 int sacd_input_open(const char *path, sacd_input_t **out)
 {
-    char host[256];
+    char host[MAX_HOST_SIZE];
     uint16_t port;
 
     if (!path || !out) {

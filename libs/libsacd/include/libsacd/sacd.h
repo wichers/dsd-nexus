@@ -336,6 +336,20 @@ SACD_API sacd_t* sacd_create(void);
  */
 SACD_API void sacd_destroy(sacd_t* ctx);
 
+/** What a path refers to */
+typedef enum {
+    SACD_SOURCE_FILE,       /**< A disc image, or anything that is not one of the others */
+    SACD_SOURCE_DRIVE,      /**< A PS3 drive: "/dev/..." or on Windows "D:", "D:\\" or "\\\\.\\..." */
+    SACD_SOURCE_NETWORK     /**< A PS3 server: "host:port" */
+} sacd_source_type_t;
+
+/**
+ * @brief Tells what sacd_init() would open, without opening it.
+ *
+ * A drive or a server can only be used by one reader at a time.
+ */
+SACD_API sacd_source_type_t sacd_get_source_type(const char *path);
+
 /**
  * @brief Initializes the SACD reader by opening a disc and reading TOC structures.
  *
@@ -346,7 +360,8 @@ SACD_API void sacd_destroy(sacd_t* ctx);
  * 4. Sets up audio data readers based on detected frame format
  *
  * @param[in,out] ctx            Pointer to the sacd_t context (must be created first)
- * @param[in]     filename       Path to the SACD disc image file
+ * @param[in]     filename       Path of a disc image or drive, or address of a server; see
+ *                               sacd_get_source_type()
  * @param[in]     master_toc_nr  Master TOC copy to try first (1, 2 or 3)
  * @param[in]     area_toc_nr    Area TOC copy to try first (1 or 2)
  *
