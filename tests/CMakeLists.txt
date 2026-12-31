@@ -169,6 +169,10 @@ if(BUILD_PS3DRIVE AND NOT WIN32)
         target_compile_definitions(${_test} PRIVATE
             RIPPER_DAEMON_PATH="$<TARGET_FILE:sacd_ripper_daemon>")
         add_dependencies(${_test} sacd_ripper_daemon)
+        if(CMAKE_CROSSCOMPILING_EMULATOR)
+            target_compile_definitions(${_test} PRIVATE
+                RIPPER_DAEMON_EMULATOR="${CMAKE_CROSSCOMPILING_EMULATOR}")
+        endif()
     endforeach()
 endif()
 

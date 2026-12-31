@@ -42,7 +42,12 @@ void start_ripper_daemon(ripper_daemon_t *daemon, const char *image_path)
         dup2(output[1], STDOUT_FILENO);
         close(output[0]);
         close(output[1]);
+#ifdef RIPPER_DAEMON_EMULATOR
+        execlp(RIPPER_DAEMON_EMULATOR, RIPPER_DAEMON_EMULATOR, RIPPER_DAEMON_PATH, image_path,
+               (char *)NULL);
+#else
         execl(RIPPER_DAEMON_PATH, RIPPER_DAEMON_PATH, image_path, (char *)NULL);
+#endif
         _exit(127);
     }
     close(output[1]);
