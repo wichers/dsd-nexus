@@ -3,11 +3,18 @@
 # =============================================================================
 include(FetchContent)
 
+# Files of an extracted archive get the time of extraction, so that a new version is built again
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+
+# CMake tries the addresses in this order. Both must have the same archive, on different servers.
 FetchContent_Declare(
     cmocka
-    GIT_REPOSITORY https://git.cryptomilk.org/projects/cmocka.git
-    GIT_TAG cmocka-2.0.1
-    GIT_SHALLOW TRUE
+    URL https://cmocka.org/files/2.0/cmocka-2.0.1.tar.xz
+        https://sources.buildroot.net/cmocka/cmocka-2.0.1.tar.xz
+    URL_HASH SHA256=3f3533382ba29ab3abf5c4f4b27b79d165f0df51ea587de749b11b68b4019180
+    INACTIVITY_TIMEOUT 30
 )
 
 # Disable cmocka examples and tests
