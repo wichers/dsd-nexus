@@ -1,3 +1,9 @@
+sacd-vfs (0.4.0-1) unstable; urgency=medium
+
+  * New release of DSD-Nexus, without changes to sacd-vfs
+
+ -- Alexander Wichers <sander.wichers@gmail.com>  Thu, 31 Dec 2026 00:00:00 +0000
+
 sacd-vfs (0.3.3-1) unstable; urgency=medium
 
   * Set a tag file that was cut off aside instead of overwriting it
