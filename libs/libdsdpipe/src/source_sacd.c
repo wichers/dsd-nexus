@@ -540,13 +540,37 @@ static int sacd_source_seek_track(void *ctx, uint8_t track_number)
     return DSDPIPE_OK;
 }
 
+/**
+ * @brief Read a frame of the area; the buffer stays empty if it is missing or damaged
+ */
+static int read_area_frame(dsdpipe_source_sacd_ctx_t *sacd_ctx, uint32_t frame,
+                           dsdpipe_buffer_t *buffer)
+{
+    uint32_t frames_to_read = 1;
+    uint16_t frame_size = 0;
+    int result = sacd_get_sound_data(sacd_ctx->sacd, sacd_ctx->frame_buffer, frame,
+                                     &frames_to_read, &frame_size);
+
+    if (result == SACD_SOURCE_LOST) {
+        return DSDPIPE_ERROR_READ;
+    }
+    if (result != SACD_OK || frames_to_read == 0) {
+        frame_size = 0;
+    }
+    if (frame_size > buffer->capacity) {
+        return DSDPIPE_ERROR_INTERNAL;
+    }
+
+    memcpy(buffer->data, sacd_ctx->frame_buffer, frame_size);
+    buffer->size = frame_size;
+    buffer->format = sacd_ctx->format;
+    return DSDPIPE_OK;
+}
+
 static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
 {
     dsdpipe_source_sacd_ctx_t *sacd_ctx = (dsdpipe_source_sacd_ctx_t *)ctx;
     int result;
-    uint32_t frames_to_read = 1;
-    uint16_t frame_size = 0;
-    uint32_t absolute_frame;
 
     if (!sacd_ctx || !buffer) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -564,39 +588,31 @@ static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
         return DSDPIPE_END_OF_TRACK;
     }
 
-    /* Calculate absolute frame number */
-    absolute_frame = sacd_ctx->track_index_start + sacd_ctx->current_frame;
-
-    /* Read one frame of audio data */
-    result = sacd_get_sound_data(sacd_ctx->sacd,
-                                        sacd_ctx->frame_buffer,
-                                        absolute_frame,
-                                        &frames_to_read,
-                                        &frame_size);
-
-    if (result == SACD_SOURCE_LOST) {
-        return DSDPIPE_ERROR_READ;
+    result = read_area_frame(sacd_ctx, sacd_ctx->track_index_start + sacd_ctx->current_frame,
+                             buffer);
+    if (result == DSDPIPE_OK) {
+        sacd_ctx->current_frame++;
     }
-    if (result != SACD_OK || frames_to_read == 0) {
-        frame_size = 0;
-    }
+    return result;
+}
 
-    /* Ensure frame fits in output buffer */
-    if (frame_size > buffer->capacity) {
-        return DSDPIPE_ERROR_INTERNAL;
+static int sacd_source_read_outside(void *ctx, dsdpipe_frame_role_t role,
+                                    dsdpipe_buffer_t *buffer)
+{
+    dsdpipe_source_sacd_ctx_t *sacd_ctx = (dsdpipe_source_sacd_ctx_t *)ctx;
+
+    if (role == DSDPIPE_FRAME_BEFORE) {
+        if (sacd_ctx->track_index_start == 0) {
+            return DSDPIPE_OK;
+        }
+        return read_area_frame(sacd_ctx, sacd_ctx->track_index_start - 1, buffer);
     }
 
-    /* Copy frame data to output buffer */
-#ifdef _MSC_VER
-    memcpy_s(buffer->data, buffer->capacity, sacd_ctx->frame_buffer, frame_size);
-#else
-    memcpy(buffer->data, sacd_ctx->frame_buffer, frame_size);
-#endif
-
-    buffer->size = frame_size;
-    buffer->format = sacd_ctx->format;
-    sacd_ctx->current_frame++;
-
+    /* The track itself is complete, whatever happens to the source now */
+    if (read_area_frame(sacd_ctx, sacd_ctx->track_index_start + sacd_ctx->track_frame_length,
+                        buffer) != DSDPIPE_OK) {
+        buffer->size = 0;
+    }
     return DSDPIPE_OK;
 }
 
@@ -879,6 +895,7 @@ static const dsdpipe_source_ops_t s_sacd_source_ops = {
     .get_format = sacd_source_get_format,
     .seek_track = sacd_source_seek_track,
     .read_frame = sacd_source_read_frame,
+    .read_outside = sacd_source_read_outside,
     .get_album_metadata = sacd_source_get_album_metadata,
     .get_track_metadata = sacd_source_get_track_metadata,
     .get_track_frames = sacd_source_get_track_frames,

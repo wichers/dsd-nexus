@@ -1352,6 +1352,18 @@ static void dsdpipe_close_sinks(dsdpipe_t *pipe)
  *============================================================================*/
 
 /**
+ * @brief Count the frames that are not around the track
+ */
+static size_t dsdpipe_count_track_frames(dsdpipe_buffer_t *const *source, size_t count)
+{
+    size_t frames = 0;
+    for (size_t i = 0; i < count; i++) {
+        frames += (source[i]->role == DSDPIPE_FRAME_TRACK);
+    }
+    return frames;
+}
+
+/**
  * @brief Write frames to the sinks that take their data from a stage
  */
 static int dsdpipe_write_to_sinks(dsdpipe_t *pipe, dsdpipe_stage_t stage,
@@ -1410,7 +1422,8 @@ static int dsdpipe_transform_frames(dsdpipe_t *pipe, dsdpipe_transform_t *transf
  * @brief Decode a batch of DST frames
  *
  * Damaged frames become silence, so that the audio behind them stays in place.
- * The caller releases the buffers in decoded, also on failure.
+ * Those around the track are no damage of it. The caller releases the buffers
+ * in decoded, also on failure.
  */
 static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
                                 dsdpipe_buffer_t **decoded, size_t count)
@@ -1418,29 +1431,33 @@ static int dsdpipe_decode_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
     const int64_t start = sa_gettime_relative();
     int result = dsdpipe_transform_frames(pipe, pipe->dst_decoder, pipe->dsd_pool,
                                           source, decoded, count);
-    dsdpipe_end_activity(pipe->dst_activity, start, count);
+    dsdpipe_end_activity(pipe->dst_activity, start, dsdpipe_count_track_frames(source, count));
     if (result != DSDPIPE_OK) {
         return result;
     }
 
     size_t damaged = 0;
-    size_t first = 0;
+    uint64_t first = 0;
+    uint64_t frame = pipe->progress.frames_done;
     for (size_t i = 0; i < count; i++) {
+        const bool in_track = (source[i]->role == DSDPIPE_FRAME_TRACK);
         if (decoded[i]->size == 0) {
             decoded[i]->size = dsdpipe_dsd_frame_bytes(&decoded[i]->format);
             memset(decoded[i]->data, DSDPIPE_DSD_SILENCE, decoded[i]->size);
-            if (damaged++ == 0) {
-                first = i;
+            if (in_track) {
+                if (damaged++ == 0) {
+                    first = frame;
+                }
+                dsdpipe_damage_add(&pipe->track_log->undecodable, frame);
             }
-            dsdpipe_damage_add(&pipe->track_log->undecodable, pipe->progress.frames_done + i);
         }
+        frame += in_track;
     }
 
     if (damaged > 0) {
         sa_log(NULL, SA_LOG_WARNING,
                "Track %u: %zu damaged DST frames replaced with silence, the first is frame %llu\n",
-               pipe->progress.track_number, damaged,
-               (unsigned long long)(pipe->progress.frames_done + first));
+               pipe->progress.track_number, damaged, (unsigned long long)first);
     }
     return DSDPIPE_OK;
 }
@@ -1480,27 +1497,29 @@ static int dsdpipe_process_step(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source
     return result;
 }
 
+static int dsdpipe_start_pcm(dsdpipe_t *pipe, const dsdpipe_buffer_t *before)
+{
+    int result = pipe->dsd2pcm->ops->start_track(pipe->dsd2pcm->ctx, before);
+    if (result != DSDPIPE_OK) {
+        dsdpipe_set_error(pipe, result, NULL);
+    }
+    return result;
+}
+
 /**
  * @brief Write what the PCM converter still holds at the end of a track
  */
-static int dsdpipe_flush_pcm(dsdpipe_t *pipe)
+static int dsdpipe_end_pcm(dsdpipe_t *pipe, const dsdpipe_buffer_t *after)
 {
-    dsdpipe_buffer_t *tail = dsdpipe_buffer_alloc(pipe->pcm_pool);
-    if (!tail) {
-        dsdpipe_set_error(pipe, DSDPIPE_ERROR_OUT_OF_MEMORY, NULL);
-        return DSDPIPE_ERROR_OUT_OF_MEMORY;
-    }
-    tail->format = pipe->dsd2pcm->output_format;
+    dsdpipe_buffer_t tail = {0};
+    dsdpipe_buffer_t *const tails[] = {&tail};
 
-    int result = pipe->dsd2pcm->ops->flush(pipe->dsd2pcm->ctx, tail);
+    int result = pipe->dsd2pcm->ops->end_track(pipe->dsd2pcm->ctx, after, &tail);
     if (result != DSDPIPE_OK) {
         dsdpipe_set_error(pipe, result, NULL);
-    } else {
-        result = dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, &tail, 1);
+        return result;
     }
-
-    dsdpipe_buffer_unref(tail);
-    return result;
+    return dsdpipe_write_to_sinks(pipe, DSDPIPE_STAGE_PCM, tails, 1);
 }
 
 /**
@@ -1534,6 +1553,8 @@ static bool dsdpipe_advance_progress(dsdpipe_t *pipe, size_t frames)
 /**
  * @brief Decode a batch if needed and take it to the sinks in steps
  *
+ * The frames around the track only go to the PCM converter.
+ *
  * @param decoded Room for count buffers
  */
 static int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
@@ -1548,9 +1569,18 @@ static int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *sourc
         dsd = decoded;
     }
 
-    for (size_t done = 0; done < count && result == DSDPIPE_OK &&
-                          !atomic_load(&pipe->cancelled); ) {
-        size_t step = count - done;
+    size_t done = 0;
+    size_t end = count;
+    if (result == DSDPIPE_OK && source[0]->role == DSDPIPE_FRAME_BEFORE) {
+        result = dsdpipe_start_pcm(pipe, dsd[0]);
+        done = 1;
+    }
+    if (source[count - 1]->role == DSDPIPE_FRAME_AFTER) {
+        end--;
+    }
+
+    while (done < end && result == DSDPIPE_OK && !atomic_load(&pipe->cancelled)) {
+        size_t step = end - done;
         if (step > DSDPIPE_STEP_SIZE) {
             step = DSDPIPE_STEP_SIZE;
         }
@@ -1560,6 +1590,10 @@ static int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *sourc
             dsdpipe_cancel(pipe);
         }
         done += step;
+    }
+
+    if (end < count && result == DSDPIPE_OK && !atomic_load(&pipe->cancelled)) {
+        result = dsdpipe_end_pcm(pipe, dsd[end]);
     }
 
     if (pipe->dst_decoder) {
@@ -1598,7 +1632,8 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
     while (result == DSDPIPE_OK && !atomic_load(&pipe->cancelled)) {
         const int64_t start = sa_gettime_relative();
         size_t count = dsdpipe_frame_queue_pop_batch(queue, frames, batch_size);
-        dsdpipe_end_activity(pipe->source_activity, start, count);
+        dsdpipe_end_activity(pipe->source_activity, start,
+                             dsdpipe_count_track_frames(frames, count));
 
         if (count == 0) {
             result = dsdpipe_reader_thread_get_error(reader);
@@ -1622,9 +1657,6 @@ static int dsdpipe_stream_track(dsdpipe_t *pipe, uint8_t track_number)
     if (result == DSDPIPE_OK && undecodable > 0 && undecodable == pipe->progress.frames_done) {
         result = DSDPIPE_ERROR_DST_DECODE;
         dsdpipe_set_error(pipe, result, "No frame of track %u can be decoded", track_number);
-    }
-    if (result == DSDPIPE_OK && pipe->dsd2pcm) {
-        result = dsdpipe_flush_pcm(pipe);
     }
 
     dsdpipe_reader_thread_destroy(reader);

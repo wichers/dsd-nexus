@@ -51,11 +51,46 @@ static void fill_silent_frame(dsdpipe_buffer_t *buffer)
     }
 }
 
+/**
+ * @brief Pass on the frame in front of the track or behind it, silence if there is none
+ */
+static int read_outside(dsdpipe_reader_thread_t *reader, dsdpipe_frame_role_t role)
+{
+    const dsdpipe_source_t *source = &reader->pipe->source;
+    dsdpipe_buffer_t *buffer = dsdpipe_buffer_alloc(reader->pipe->dsd_pool);
+    if (!buffer) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+
+    buffer->size = 0;
+    if (source->ops->read_outside) {
+        int result = source->ops->read_outside(source->ctx, role, buffer);
+        if (result != DSDPIPE_OK) {
+            dsdpipe_buffer_unref(buffer);
+            return result;
+        }
+    }
+
+    buffer->format = source->format;
+    buffer->role = role;
+    if (buffer->size == 0 || (source->format.type != DSDPIPE_FORMAT_DST &&
+                              buffer->size != dsdpipe_dsd_frame_bytes(&source->format))) {
+        fill_silent_frame(buffer);
+    }
+    if (dsdpipe_frame_queue_push(reader->output_queue, buffer) != 0) {
+        dsdpipe_buffer_unref(buffer);
+    }
+    return DSDPIPE_OK;
+}
+
 static int read_track(dsdpipe_reader_thread_t *reader)
 {
     dsdpipe_t *pipe = reader->pipe;
 
     int result = pipe->source.ops->seek_track(pipe->source.ctx, reader->track_number);
+    if (result == DSDPIPE_OK && pipe->dsd2pcm) {
+        result = read_outside(reader, DSDPIPE_FRAME_BEFORE);
+    }
     if (result != DSDPIPE_OK) {
         return result;
     }
@@ -99,7 +134,10 @@ static int read_track(dsdpipe_reader_thread_t *reader)
     if (atomic_load(&pipe->cancelled)) {
         return DSDPIPE_OK;      /* Also ends a read that waits, which is no error then */
     }
-    return (result == DSDPIPE_END_OF_TRACK) ? DSDPIPE_OK : result;
+    if (result == DSDPIPE_END_OF_TRACK) {
+        return pipe->dsd2pcm ? read_outside(reader, DSDPIPE_FRAME_AFTER) : DSDPIPE_OK;
+    }
+    return result;
 }
 
 static int reader_thread_func(void *arg)

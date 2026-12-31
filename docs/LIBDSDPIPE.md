@@ -68,7 +68,7 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 - The DST decoder supports 2822400 Hz only
 - There is one PCM converter. Its rate is set with `dsdpipe_set_pcm_sample_rate()` or by the `sample_rate` of the WAV sinks, and is 1/32 of the DSD rate if both are 0. Asking for different rates makes the run fail with `DSDPIPE_ERROR_INVALID_ARG`
 - The converter supports DSD rates of the 44.1 kHz family. Others fail with `DSDPIPE_ERROR_UNSUPPORTED`, see `dsdpcm_init()` for the exact limits
-- Converter state carries over from one track to the next, so tracks that follow each other play without a gap
+- The converter gets the frame in front of the track first and the one behind it last (`dsdpipe_frame_role_t`), or silence where there is none. That fills its filters and takes their delay out, so a track has the same samples alone as in an album, is in time, and joins the next one without a gap. No sink gets these frames, and they do not count in the progress or as damage
 - A WAV file that would not fit in the 32-bit sizes of RIFF is written as RF64. The sink decides this from `duration_seconds` when the track starts, see `WAV_SINK_MAX_RIFF_AUDIO`
 
 ### 5. Multiple Simultaneous Sinks

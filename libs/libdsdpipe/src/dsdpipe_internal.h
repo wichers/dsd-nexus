@@ -57,6 +57,17 @@ extern "C" {
  *============================================================================*/
 
 /**
+ * @brief Part that a frame has in the track that is read
+ *
+ * The PCM converter needs the audio around a track, no sink gets that.
+ */
+typedef enum dsdpipe_frame_role_e {
+    DSDPIPE_FRAME_TRACK = 0,
+    DSDPIPE_FRAME_BEFORE,           /**< The frame in front of the track */
+    DSDPIPE_FRAME_AFTER             /**< The frame behind the track */
+} dsdpipe_frame_role_t;
+
+/**
  * @brief Internal buffer wrapper around sa_buffer_pool_t
  */
 typedef struct dsdpipe_buffer_s {
@@ -65,6 +76,7 @@ typedef struct dsdpipe_buffer_s {
     size_t size;                    /**< Size of valid data */
     size_t capacity;                /**< Total buffer capacity */
     dsdpipe_format_t format;       /**< Audio format of this buffer */
+    dsdpipe_frame_role_t role;      /**< Set for frames of a source */
 } dsdpipe_buffer_t;
 
 /**
@@ -163,6 +175,18 @@ typedef struct dsdpipe_source_ops_s {
      *         or damaged, and becomes silence.
      */
     int (*read_frame)(void *ctx, dsdpipe_buffer_t *buffer);
+
+    /**
+     * @brief Read the full frame in front of the track, or the one behind it
+     * @param ctx Source context
+     * @param role DSDPIPE_FRAME_BEFORE, between seek_track and read_frame, or
+     *             DSDPIPE_FRAME_AFTER, after DSDPIPE_END_OF_TRACK
+     * @param buffer Output buffer; empty if there is no audio or it cannot be read
+     * @return DSDPIPE_OK, or an error that keeps the track from being read
+     *
+     * NULL for a source that has no audio outside its tracks.
+     */
+    int (*read_outside)(void *ctx, dsdpipe_frame_role_t role, dsdpipe_buffer_t *buffer);
 
     /**
      * @brief Get album metadata
@@ -389,12 +413,22 @@ typedef struct dsdpipe_transform_ops_s {
                          dsdpipe_buffer_t *const *outputs, size_t count);
 
     /**
-     * @brief Emit what is left at the end of a track (NULL if nothing can be)
+     * @brief Begin a track (NULL if the transform works on single frames)
      * @param ctx Transform context
-     * @param output Output buffer; size stays 0 if nothing is left
+     * @param before The frame in front of the track
      * @return DSDPIPE_OK on success
      */
-    int (*flush)(void *ctx, dsdpipe_buffer_t *output);
+    int (*start_track)(void *ctx, const dsdpipe_buffer_t *before);
+
+    /**
+     * @brief Emit what is left at the end of a track (NULL like start_track)
+     * @param ctx Transform context
+     * @param after The frame behind the track
+     * @param output Receives data that is valid until the next call; size is 0
+     *               if nothing is left
+     * @return DSDPIPE_OK on success
+     */
+    int (*end_track)(void *ctx, const dsdpipe_buffer_t *after, dsdpipe_buffer_t *output);
 
     /**
      * @brief Destroy transform context

@@ -76,24 +76,35 @@ static void assert_dsf(const char *path, const uint8_t *expected, size_t expecte
  * DSD to PCM
  * ===========================================================================*/
 
-/** Convert whole frames with libdsdpcm directly */
+/** Convert whole frames between silence with libdsdpcm directly, without its delay */
 static float *convert_directly(const uint8_t *dsd, uint32_t frames, uint32_t rate,
                                uint32_t pcm_rate, uint16_t channels)
 {
     size_t frame_bytes = dsd_frame_bytes(rate, channels);
     size_t frame_samples = pcm_rate / FRAME_RATE * channels;
-    float *pcm = malloc(frames * frame_samples * sizeof(*pcm));
+    float *pcm = malloc((frames + 2) * frame_samples * sizeof(*pcm));
+    uint8_t *silence = malloc(frame_bytes);
     dsdpcm_decoder_t *decoder = dsdpcm_create();
+    double delay = 0.0;
     assert_non_null(pcm);
+    assert_non_null(silence);
     assert_non_null(decoder);
+    memset(silence, 0x69, frame_bytes);
     assert_int_equal(dsdpcm_init(decoder, channels, FRAME_RATE, rate, pcm_rate,
                                  DSDPCM_CONV_MULTISTAGE, DSDPCM_PRECISION_FP32, NULL), DSDPCM_OK);
-    for (uint32_t i = 0; i < frames; i++) {
+    assert_int_equal(dsdpcm_get_delay(decoder, &delay), DSDPCM_OK);
+    for (uint32_t i = 0; i < frames + 2; i++) {
+        const bool is_audio = i > 0 && i <= frames;
         size_t samples = 0;
-        assert_int_equal(dsdpcm_convert_fp32(decoder, dsd + i * frame_bytes, frame_bytes,
-                                             pcm + i * frame_samples, &samples), DSDPCM_OK);
+        assert_int_equal(dsdpcm_convert_fp32(decoder,
+                                             is_audio ? dsd + (i - 1) * frame_bytes : silence,
+                                             frame_bytes, pcm + i * frame_samples, &samples),
+                         DSDPCM_OK);
     }
     dsdpcm_destroy(decoder);
+    free(silence);
+    memmove(pcm, pcm + frame_samples + (size_t)(delay + 0.5) * channels,
+            frames * frame_samples * sizeof(*pcm));
     return pcm;
 }
 
@@ -245,36 +256,122 @@ static void test_rate_without_whole_frames_is_rejected(void **state)
     free(dsd);
 }
 
-/** The end of a track that does not fill a frame keeps its length, level and channel order */
+/** The end of a track that does not fill a frame is converted up to its last sample */
 static void test_pcm_tail_of_dsf_track(void **state)
 {
     (void)state;
-    const size_t bytes_per_channel = 2 * dsd_frame_bytes(DSD64_RATE, 1) + 1001;
-    const size_t samples = (bytes_per_channel * 8 + 31) / 32;
-    uint8_t *dsd = malloc(2 * bytes_per_channel);
-    assert_non_null(dsd);
-    for (size_t i = 0; i < bytes_per_channel; i++) {
-        dsd[2 * i] = 0xDB;      /* three quarters ones */
-        dsd[2 * i + 1] = 0x24;  /* one quarter ones */
-    }
-    write_dsf("in.dsf", DSD64_RATE, 2, dsd, 2 * bytes_per_channel, NULL, 0);
-    free(dsd);
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    const size_t size = 2 * frame_bytes + 2002;
+    const size_t samples = (size / 2 * 8 + 31) / 32;
+    uint8_t *dsd = make_noise(3 * frame_bytes, 11);
+    memset(dsd + size, 0x69, 3 * frame_bytes - size);
+    write_dsf("in.dsf", DSD64_RATE, 2, dsd, size, NULL, 0);
 
     dsdpipe_t *pipe = create_pipe();
     assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
     assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, 0), DSDPIPE_OK);
     run_and_destroy(pipe);
 
+    float *expected = convert_directly(dsd, 3, DSD64_RATE, DSD64_RATE / 32, 2);
     wav_file_t wav = read_wav("out/01.wav");
-    assert_int_equal(wav.size, samples * 2 * sizeof(float));
-
-    float first[2], last[2];
-    memcpy(first, wav.data + samples / 2 * sizeof(first), sizeof(first));
-    memcpy(last, wav.data + wav.size - sizeof(last), sizeof(last));
-    assert_true(first[0] > 0.1f && first[1] < -0.1f);
-    assert_float_equal(last[0], first[0], 0.01f);
-    assert_float_equal(last[1], first[1], 0.01f);
+    assert_audio(wav.data, wav.size, (const uint8_t *)expected, samples * 2 * sizeof(float));
     free_wav(&wav);
+    free(expected);
+    free(dsd);
+}
+
+/** The output has the time of the input: an edge in the middle of the track stays there */
+static void test_pcm_is_not_late(void **state)
+{
+    (void)state;
+    static const dsdpipe_pcm_quality_t qualities[] = {
+        DSDPIPE_PCM_QUALITY_FAST, DSDPIPE_PCM_QUALITY_NORMAL, DSDPIPE_PCM_QUALITY_HIGH
+    };
+    static const int rates[] = {44100, 48000, 88200, 192000, 352800};
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = malloc(4 * frame_bytes);
+    assert_non_null(dsd);
+    memset(dsd, 0x24, 2 * frame_bytes);                     /* a quarter ones */
+    memset(dsd + 2 * frame_bytes, 0xDB, 2 * frame_bytes);   /* three quarters */
+    write_dsf("in.dsf", DSD64_RATE, 2, dsd, 4 * frame_bytes, NULL, 0);
+    free(dsd);
+
+    for (size_t q = 0; q < sizeof(qualities) / sizeof(qualities[0]); q++) {
+        for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); r++) {
+            dsdpipe_t *pipe = create_pipe();
+            assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+            assert_int_equal(dsdpipe_set_pcm_quality(pipe, qualities[q]), DSDPIPE_OK);
+            assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, rates[r]), DSDPIPE_OK);
+            run_and_destroy(pipe);
+
+            wav_file_t wav = read_wav("out/01.wav");
+            const size_t middle = wav.size / sizeof(float) / 2 / 2;
+            size_t edge = middle / 2;
+            float left = -1.0f;
+            while (left < 0.0f && edge < 2 * middle) {
+                memcpy(&left, wav.data + ++edge * 2 * sizeof(float), sizeof(left));
+            }
+            assert_uint_in_range(edge, middle - 1, middle + 1);
+            free_wav(&wav);
+        }
+    }
+}
+
+static void convert_track_to_wav(const char *source, const char *selection, const char *output)
+{
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, source), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, output, 32, 0), DSDPIPE_OK);
+    run_and_destroy(pipe);
+}
+
+/** A track is the same whether it is converted alone, in order or after a later one */
+static void test_pcm_of_a_track_does_not_depend_on_the_selection(void **state)
+{
+    (void)state;
+    const uint32_t frames = 9;
+    const uint32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    uint8_t *dsd = make_noise(frames * dsd_frame_bytes(DSD64_RATE, 2), 6);
+
+    for (int dst = 0; dst <= 1; dst++) {
+        /* Only DSD can be split inside a frame. The third track follows on a pause. */
+        const uint32_t split = 3 * frame_samples + (dst ? 0 : 800);
+        const marker_t markers[] = {
+            {MARK_TRACK_START, 0}, {MARK_TRACK_START, split},
+            {MARK_TRACK_STOP, 5 * frame_samples}, {MARK_TRACK_START, 7 * frame_samples}
+        };
+        write_dff_audio("in.dff", DSD64_RATE, 2, dst, dsd, frames, markers, 4);
+        convert_track_to_wav("in.dff", "1-3", "album");
+        convert_track_to_wav("in.dff", "3,2,1", "backwards");
+
+        float *whole = convert_directly(dsd, frames, DSD64_RATE, DSD64_RATE / 32, 2);
+        const size_t starts[] = {0, split / 32, 7 * frame_samples / 32};
+        for (int i = 0; i < 3; i++) {
+            const char number[] = {(char)('1' + i), 0};
+            char name[32];
+            convert_track_to_wav("in.dff", number, "alone");
+
+            snprintf(name, sizeof(name), "alone/%02d.wav", i + 1);
+            wav_file_t alone = read_wav(name);
+            snprintf(name, sizeof(name), "album/%02d.wav", i + 1);
+            wav_file_t album = read_wav(name);
+            snprintf(name, sizeof(name), "backwards/%02d.wav", i + 1);
+            wav_file_t backwards = read_wav(name);
+
+            assert_audio(alone.data, alone.size, album.data, album.size);
+            assert_audio(backwards.data, backwards.size, album.data, album.size);
+            if (starts[i] % (frame_samples / 32) == 0) {
+                /* In step with the frames, so equal to one long conversion */
+                assert_memory_equal(album.data, whole + 2 * starts[i], album.size);
+            }
+            free_wav(&alone);
+            free_wav(&album);
+            free_wav(&backwards);
+        }
+        free(whole);
+    }
+    free(dsd);
 }
 
 /** Adjacent tracks converted in one run are one continuous conversion */
@@ -790,6 +887,81 @@ static void test_sacd_areas(void **state)
     run_and_destroy(open_sacd(DSDPIPE_CHANNEL_MULTICHANNEL));
     assert_sacd_track("out/01.dsf", 6, 5, 20, NULL);
     assert_sacd_track("out/02.dsf", 6, 25, 8, NULL);
+}
+
+static void convert_sacd_to_wav(dsdpipe_channel_type_t type, const char *selection,
+                                const char *output)
+{
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_sacd(pipe, "disc.iso", type), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, output, 32, 0), DSDPIPE_OK);
+    run_and_destroy(pipe);
+}
+
+static void test_pcm_of_an_sacd_track_uses_the_audio_around_it(void **state)
+{
+    static const dsdpipe_channel_type_t types[] = {
+        DSDPIPE_CHANNEL_STEREO, DSDPIPE_CHANNEL_MULTICHANNEL
+    };
+    const iso_track_t whole_area = {.frames = 33, .title = "All"};
+    iso_disc_t disc;
+    iso_image_t image = {0};
+    (void)state;
+
+    iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
+    set_sacd_area(&disc.stereo, 2, FRAME_FORMAT_DSD_3_IN_14);
+    set_sacd_area(&disc.multichannel, 5, FRAME_FORMAT_DST);
+    iso_build(&disc, &image);
+    assert_true(iso_write(&image, "disc.iso", 0, 0));
+    iso_free(&image);
+    convert_sacd_to_wav(types[0], "2", "stereo");
+    convert_sacd_to_wav(types[1], "2", "multichannel");
+
+    disc.stereo.tracks = disc.multichannel.tracks = &whole_area;
+    disc.stereo.track_count = disc.multichannel.track_count = 1;
+    iso_build(&disc, &image);
+    assert_true(iso_write(&image, "disc.iso", 0, 0));
+    iso_free(&image);
+
+    for (int i = 0; i < 2; i++) {
+        const size_t frame_bytes = DSD64_RATE / 32 / FRAME_RATE * (i == 0 ? 2 : 5) * sizeof(float);
+        convert_sacd_to_wav(types[i], "1", "whole");
+        wav_file_t whole = read_wav("whole/01.wav");
+        wav_file_t track = read_wav(i == 0 ? "stereo/02.wav" : "multichannel/02.wav");
+        assert_audio(track.data, track.size, whole.data + 25 * frame_bytes, 8 * frame_bytes);
+        free_wav(&whole);
+        free_wav(&track);
+    }
+}
+
+/** A damaged frame behind a track is no damage of that track */
+static void test_damage_around_a_track_is_not_counted(void **state)
+{
+    static const iso_track_t tracks[] = {{.frames = 24}, {.frames = 6}};
+    dsdpipe_track_result_t result;
+    iso_disc_t disc;
+    iso_image_t image = {0};
+    (void)state;
+
+    iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
+    set_sacd_area(&disc.stereo, 2, FRAME_FORMAT_DSD_3_IN_14);
+    disc.stereo.tracks = tracks;
+    iso_build(&disc, &image);
+    image.sectors = image.stereo.audio_start + 24 / 3 * 14;
+    assert_true(iso_write(&image, "disc.iso", 0, 0));
+    iso_free(&image);
+
+    dsdpipe_t *pipe = open_sacd(DSDPIPE_CHANNEL_STEREO);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 24, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, "1"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_get_track_result(pipe, 1, &result), DSDPIPE_OK);
+    assert_true(result.is_complete);
+    assert_int_equal(result.frames_done, 24);
+    assert_int_equal(result.unreadable_frames, 0);
+    dsdpipe_destroy(pipe);
 }
 
 static uint32_t s_first_silent;
@@ -1370,6 +1542,8 @@ int main(void)
         pipe_test(test_48k_family_is_rejected_for_pcm),
         pipe_test(test_rate_without_whole_frames_is_rejected),
         pipe_test(test_pcm_tail_of_dsf_track),
+        pipe_test(test_pcm_is_not_late),
+        pipe_test(test_pcm_of_a_track_does_not_depend_on_the_selection),
         pipe_test(test_pcm_tracks_join_without_gap),
         pipe_test(test_track_order_dsd),
         pipe_test(test_track_order_dst_without_index),
@@ -1385,6 +1559,8 @@ int main(void)
         pipe_test(test_title_that_is_not_utf8),
         pipe_test(test_wav_container_for_the_length),
         pipe_test(test_sacd_areas),
+        pipe_test(test_pcm_of_an_sacd_track_uses_the_audio_around_it),
+        pipe_test(test_damage_around_a_track_is_not_counted),
         pipe_test(test_unreadable_sacd_frames_become_silence),
         pipe_test(test_sacd_track_that_is_gone_is_an_error),
         pipe_test(test_cue_of_all_tracks),

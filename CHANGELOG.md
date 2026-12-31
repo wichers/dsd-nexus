@@ -54,6 +54,9 @@
 - **Names of tracks in Nexus Forge:** the choice under *Track* had no effect, and files were always named
   "number - title". The default, "number - artist - title", is the same as in `dsdctl`. For the old names,
   choose *Number - Title* in *File > Options*.
+- **WAV and FLAC:** the audio was up to 1 ms late, and the end of the last track was missing for as long. A
+  track that was converted on its own also had a wrong start. It is now the same as when the whole album is
+  converted.
 - **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3
