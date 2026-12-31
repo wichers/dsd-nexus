@@ -341,6 +341,61 @@ const char *cli_input_type_name(cli_input_type_t type)
     }
 }
 
+bool cli_is_disc(cli_input_type_t type)
+{
+    return type == CLI_INPUT_SACD || type == CLI_INPUT_PS3_DEVICE || type == CLI_INPUT_NETWORK;
+}
+
+/* ==========================================================================
+ * Discs
+ * ========================================================================== */
+
+int cli_read_disc(const char *path, sacd_copy_t *copy, cli_disc_t *disc)
+{
+    channel_t types[2];
+    uint16_t count = 2;
+    sacd_t *reader = sacd_create();
+    int result;
+
+    memset(disc, 0, sizeof(*disc));
+    if (!reader) {
+        return -1;
+    }
+    result = copy ? sacd_init_input(reader, sacd_copy_open_input(copy), 1, 1)
+                  : sacd_init(reader, path, 1, 1);
+    if (result == SACD_OK) {
+        result = sacd_get_available_channel_types(reader, types, &count);
+        for (uint16_t i = 0; result == SACD_OK && i < count; i++) {
+            if (types[i] == MULTI_CHANNEL) {
+                disc->has_multichannel = true;
+            } else {
+                disc->has_stereo = true;
+            }
+        }
+        if (result == SACD_OK) {
+            result = sacd_get_disc_is_hybrid(reader, &disc->is_hybrid);
+        }
+        sacd_close(reader);
+    }
+    sacd_destroy(reader);
+    return result == SACD_OK ? 0 : -1;
+}
+
+int cli_parse_area(const char *str, const char *known, dsdpipe_channel_type_t *area)
+{
+    if (sa_strcasecmp(str, "stereo") == 0 || sa_strcasecmp(str, "2ch") == 0) {
+        *area = DSDPIPE_CHANNEL_STEREO;
+        return 0;
+    }
+    if (sa_strcasecmp(str, "multichannel") == 0 || sa_strcasecmp(str, "multi") == 0 ||
+        sa_strcasecmp(str, "5.1") == 0) {
+        *area = DSDPIPE_CHANNEL_MULTICHANNEL;
+        return 0;
+    }
+    cli_error("Unknown area type: %s (use %s)", str, known);
+    return -1;
+}
+
 /* ==========================================================================
  * Progress display
  * ========================================================================== */

@@ -56,7 +56,7 @@ extern "C" {
  *
  * Track/Area Selection:
  *   -t, --tracks <spec>     Track selection (default: all)
- *   -a, --area <type>       stereo, multichannel (default: stereo)
+ *   -a, --area <type>       stereo, multichannel, both (default: stereo)
  *
  * Metadata:
  *   -i, --id3               Enable ID3v2 tags (default)

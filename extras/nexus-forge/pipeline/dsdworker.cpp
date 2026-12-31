@@ -27,6 +27,17 @@ extern "C" {
 
 namespace {
 constexpr qint64 REPORT_INTERVAL_MS = 250;
+
+/** A folder that does not exist yet, or the parent if every numbered name is taken */
+QString uniqueFolder(const QString &parent, const char *name)
+{
+    char *path = sa_unique_path(parent.toUtf8().constData(), name, nullptr);
+    if (!path)
+        return parent;
+    const QString folder = QDir::fromNativeSeparators(QString::fromUtf8(path));
+    sa_free(path);
+    return folder;
+}
 }
 
 DsdWorker::DsdWorker(QObject *parent)
@@ -186,30 +197,27 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
             char *album_dir = dsdpipe_get_album_dir(&album_meta, dir_format);
             if (album_dir) {
                 albumName = album_dir;
-                QByteArray baseDir = param.outputDir.toUtf8();
-                char *album_path = sa_unique_path(baseDir.constData(),
-                                                  album_dir, nullptr);
-                if (album_path) {
+                AlbumFolder *shared = param.albumFolder.get();
+                if (shared && !shared->path.isEmpty() && shared->outputDir == param.outputDir
+                    && shared->albumFormat == param.albumFormat) {
+                    finalOutputDir = shared->path;
+                } else {
+                    finalOutputDir = uniqueFolder(param.outputDir, album_dir);
                     /* Handle multi-disc sets */
-                    if (album_meta.disc_total > 1 && album_meta.disc_number > 0) {
-                        char disc_subdir[32];
-                        snprintf(disc_subdir, sizeof(disc_subdir),
-                                 "Disc %u", album_meta.disc_number);
-                        char *full_path = sa_append_path_component(
-                            album_path, disc_subdir);
-                        sa_free(album_path);
-                        album_path = full_path;
-                    }
-
-                    if (album_path) {
-                        finalOutputDir = QDir::fromNativeSeparators(
-                            QString::fromUtf8(album_path));
-                        sa_free(album_path);
-                    }
+                    if (album_meta.disc_total > 1 && album_meta.disc_number > 0)
+                        finalOutputDir += QStringLiteral("/Disc %1").arg(album_meta.disc_number);
+                    if (shared)
+                        *shared = {finalOutputDir, param.outputDir, param.albumFormat};
                 }
                 sa_free(album_dir);
             }
             dsdpipe_metadata_free(&album_meta);
+        }
+        /* The names of these folders are the same as in dsdctl and sacd-vfs */
+        if (param.albumFolder) {
+            finalOutputDir = uniqueFolder(finalOutputDir,
+                                          param.channelType == DSDPIPE_CHANNEL_MULTICHANNEL
+                                              ? "Multi-channel" : "Stereo");
         }
     }
 

@@ -135,10 +135,23 @@ one window for all files.
 - Tags of an SACD image that were edited through `sacd-vfs` are used for the output and its names.
 - The cover is the one in the tags, or else an image next to the source: with the name of the source,
   `cover` or `folder`, as `.jpg`, `.jpeg` or `.png`. WAV files get no cover.
-- The area (stereo or multichannel) and the tracks are chosen for each file. Only the areas that the
-  disc has can be chosen. A disc with both starts with the *Preferred area* of *File > Options*.
+- The area (stereo, multichannel or [both](#both-areas-of-a-disc)) and the tracks are chosen for each
+  file. Only the areas that the disc has can be chosen. A disc with both starts with the *Preferred
+  area* of *File > Options*.
 - **Add to Queue** is available when nothing is missing; the line at the bottom says what is. That
   line also shows the expected size of the output. With FLAC this is an upper limit.
+
+### Both areas of a disc
+
+**Both** adds a task for each area. `dsdctl convert --area both` converts one after the other.
+
+| Case | Folder of the files |
+|---|---|
+| Both areas | `Stereo` and `Multi-channel` in one album folder, each with its own CUE sheet, XML file and disc log |
+| One area, or a disc that has only one | The album folder itself |
+
+- `--tracks` of `dsdctl` applies to both areas. In Nexus Forge the tracks are chosen for each area.
+- If one area fails, the other is still converted. `dsdctl` then ends with an error status.
 
 ### Disc information
 
@@ -199,6 +212,6 @@ file. The window does not block the queue.
 - The copy shows its current and average speed, and the elapsed and remaining time.
 - It does not start if the disk has too little free space. An existing file stays as it is until the
   copy is complete.
-- **Add to Queue** works as soon as the copy has started. To convert both areas, add the disc twice.
+- **Add to Queue** works as soon as the copy has started. Both areas can be chosen.
 - The last sources that worked are remembered.
 - **Authenticate Drive** and **Pair Drive** are for a PS3 drive that is connected to the computer.

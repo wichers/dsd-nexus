@@ -34,8 +34,12 @@
   convert to WAV and FLAC with a low-pass filter from a file. It has the format of the filters for the SACD
   plugin of foobar2000.
 - **Sample rates in Nexus Forge:** 44.1, 48, 96, 192 and 352.8 kHz can be chosen too.
-- **Preferred area in Nexus Forge:** *File > Options* sets whether a disc with both areas starts with stereo or
-  multichannel.
+- **Preferred area in Nexus Forge:** *File > Options* sets whether a disc with both areas starts with stereo,
+  multichannel or both.
+- **Both areas at once:** `dsdctl convert --area both`, and *Both* in Nexus Forge, also as *Preferred area*,
+  convert stereo and multichannel into their own folders of one album folder.
+- **Hybrid discs:** `dsdctl info` shows whether a disc also has a CD layer; `--json` has it as `hybrid`.
+- **Area in the queue of Nexus Forge:** the *Tracks* column names the area if the disc has both.
 - **Converting while copying:** a disc in a PS3 drive or on a network server can be converted while it is
   still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
   extract window is available during the copy.

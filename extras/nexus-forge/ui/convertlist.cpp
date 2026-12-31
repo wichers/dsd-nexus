@@ -124,8 +124,11 @@ QString trackSummary(const DsdPipeParameters &param)
         return QString();
     const int selected = param.selectedTrackCount();
     const int total = static_cast<int>(area->tracks.size());
-    return selected == total ? QString::number(total)
-                             : ConvertList::tr("%1 of %2").arg(selected).arg(total);
+    const QString tracks = selected == total
+                               ? QString::number(total)
+                               : ConvertList::tr("%1 of %2").arg(selected).arg(total);
+    return param.disc.areas.size() > 1 ? ConvertList::tr("%1, %2").arg(tracks, area->name())
+                                       : tracks;
 }
 
 } // namespace

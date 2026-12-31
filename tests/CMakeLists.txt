@@ -119,6 +119,11 @@ add_unit_test(test_disc_log dsdpipe_fixtures.c iso_builder.c)
 add_unit_test(test_sacd_tags dsdpipe_fixtures.c gated_input.c iso_builder.c)
 add_unit_test(test_sautil)
 
+set(DSDCTL_DIR ${CMAKE_SOURCE_DIR}/extras/dsdctl)
+add_unit_test(test_dsdctl dsdpipe_fixtures.c iso_builder.c dst_encoder.c dsf_expected.c
+    ${DSDCTL_DIR}/cli_common.c ${DSDCTL_DIR}/cli_copy.c ${DSDCTL_DIR}/cmd_convert.c)
+target_include_directories(test_dsdctl PRIVATE ${DSDCTL_DIR} ${CMAKE_BINARY_DIR}/include)
+
 # The simulated drive replaces the POSIX pass-through functions only
 if(BUILD_PS3DRIVE AND NOT WIN32)
     add_unit_test(test_ps3drive)

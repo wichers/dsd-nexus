@@ -26,7 +26,8 @@ public:
 
     void accept() override;
 
-    /** @brief Channel type that a new task starts with if the disc has both areas */
+    static constexpr int BOTH_AREAS = -1;
+    /** @brief Channel type for new tasks if the disc has both areas, or BOTH_AREAS */
     static int preferredChannelType();
 
 private:
