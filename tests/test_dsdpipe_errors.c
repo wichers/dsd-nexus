@@ -20,6 +20,7 @@
 
 
 #include "dsdpipe_fixtures.h"
+#include "dsdpipe_internal.h"
 #include "id3_parser.h"
 
 #include <libsautil/mem.h>
@@ -779,6 +780,71 @@ static void test_rendered_tag_is_read_back(void **state)
     dsdpipe_metadata_free(&metadata);
 }
 
+/** Byte for byte, because the parser also accepts tags that players do not */
+static void test_id3v23_layout(void **state)
+{
+    (void)state;
+    static const uint8_t expected[] =
+        "ID3\3\0\0" "\0\0\0\x42"
+        "TIT2" "\0\0\0\x9" "\0\0" "\1\xFF\xFE" "A\0\xE9\0\0\0"
+        "TYER" "\0\0\0\6" "\0\0" "\0" "2024\0"
+        "TDAT" "\0\0\0\6" "\0\0" "\0" "3112\0"
+        "TRCK" "\0\0\0\5" "\0\0" "\0" "3/4";  /* and the zero of the literal */
+    dsdpipe_metadata_t metadata;
+    uint8_t *data;
+    size_t size;
+
+    dsdpipe_metadata_init(&metadata);
+    metadata.track_title = sa_strdup("A\xC3\xA9");
+    metadata.year = 2024;
+    metadata.month = 12;
+    metadata.day = 31;
+    metadata.track_total = 4;
+    assert_int_equal(dsdpipe_id3_render_version(&metadata, 3, 3, &data, &size), DSDPIPE_OK);
+    dsdpipe_metadata_free(&metadata);
+
+    assert_int_equal(size, sizeof(expected));
+    assert_memory_equal(data, expected, size);
+    free(data);
+}
+
+static void test_id3v23_is_read_back(void **state)
+{
+    (void)state;
+    static const char *const texts[] = {
+        "Plain", "Caf\xC3\xA9", "\xE4\xB8\xAD\xE6\x96\x87", "\xF0\x9D\x84\x9E clef",
+    };
+    static uint8_t image[300];
+    dsdpipe_metadata_t written, metadata;
+    uint8_t *data;
+    size_t size;
+
+    memcpy(image, "\xFF\xD8\xFF\xE0", 4);
+    for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+        dsdpipe_metadata_init(&written);
+        written.track_title = sa_strdup(texts[i]);
+        written.track_arranger = sa_strdup(texts[i]);
+        written.year = 1999;
+        written.month = 2;
+        written.day = 28;
+        assert_int_equal(dsdpipe_metadata_set_picture(&written, "image/jpeg", image,
+                                                      sizeof(image)), DSDPIPE_OK);
+        assert_int_equal(dsdpipe_id3_render_version(&written, 1, 3, &data, &size), DSDPIPE_OK);
+        dsdpipe_metadata_free(&written);
+
+        parse(data, size, &metadata);
+        free(data);
+        assert_string_equal(metadata.track_title, texts[i]);
+        assert_string_equal(metadata.track_arranger, texts[i]);
+        assert_int_equal(metadata.year, 1999);
+        assert_int_equal(metadata.month, 2);
+        assert_int_equal(metadata.day, 28);
+        assert_int_equal(metadata.picture.size, sizeof(image));
+        assert_memory_equal(metadata.picture.data, image, sizeof(image));
+        dsdpipe_metadata_free(&metadata);
+    }
+}
+
 /** A title longer than any text buffer passes through every sink */
 static void test_long_title(void **state)
 {
@@ -915,6 +981,8 @@ int main(void)
         cmocka_unit_test(test_text_encodings),
         cmocka_unit_test(test_v22_tag),
         cmocka_unit_test(test_rendered_tag_is_read_back),
+        cmocka_unit_test(test_id3v23_layout),
+        cmocka_unit_test(test_id3v23_is_read_back),
         pipe_test(test_long_title),
         pipe_test(test_cut_off_tag_is_logged),
     };

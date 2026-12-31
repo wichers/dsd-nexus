@@ -259,6 +259,15 @@ int ConvertList::countWithStatus(ConversionTask::Status status) const
     return count;
 }
 
+int ConvertList::damagedCount() const
+{
+    int count = 0;
+    const QList<ConversionTask *> all = tasks();
+    for (const ConversionTask *task : all)
+        count += !task->damagedTracks.isEmpty();
+    return count;
+}
+
 int ConvertList::selectedCount() const
 {
     return static_cast<int>(m_list->selectedItems().size());
@@ -335,7 +344,7 @@ void ConvertList::updateTask(ConversionTask *task)
         break;
     case ConversionTask::Finished:
         percent = 100.0;
-        text = tr("Finished");
+        text = task->damagedTracks.isEmpty() ? tr("Finished") : tr("Finished, silent spots");
         break;
     case ConversionTask::Failed:
         text = tr("Failed");
@@ -399,7 +408,8 @@ void ConvertList::slotProgress(const ConversionProgress &progress)
     emit tasksChanged();
 }
 
-void ConvertList::slotFinished(DsdConverter::Result result, const QString &errorMessage)
+void ConvertList::slotFinished(DsdConverter::Result result, const QString &errorMessage,
+                               const QList<int> &damagedTracks)
 {
     ConversionTask *task = m_running;
     /* A task that finished or failed just before it would stop keeps its result */
@@ -409,6 +419,7 @@ void ConvertList::slotFinished(DsdConverter::Result result, const QString &error
     switch (result) {
     case DsdConverter::Succeeded:
         task->status = ConversionTask::Finished;
+        task->damagedTracks = damagedTracks;
         /* An album has a new folder of its own; the base folder also holds other files */
         if (task->outputPath != task->param.outputDir)
             task->outputBytes = folderSize(task->outputPath);
@@ -438,6 +449,7 @@ void ConvertList::resetTask(ConversionTask *task)
 {
     task->status = ConversionTask::Queued;
     task->error.clear();
+    task->damagedTracks.clear();
     task->stats.reset();
     updateTask(task);
 }

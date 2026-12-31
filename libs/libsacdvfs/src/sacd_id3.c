@@ -133,7 +133,7 @@ static void add_details(sacd_t *ctx, uint8_t track_num, dsd_id3_writer_t *writer
 uint8_t *sacd_id3_tag_render(sacd_t *ctx, uint8_t track_num, size_t *size)
 {
     dsd_id3_writer_t writer;
-    dsd_id3_begin(&writer);
+    dsd_id3_begin(&writer, 4);
     add_texts(ctx, track_num, &writer);
     add_details(ctx, track_num, &writer);
 

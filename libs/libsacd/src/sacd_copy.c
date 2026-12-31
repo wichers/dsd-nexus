@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include <libsautil/compat.h>
+#include <libsautil/log.h>
 #include <libsautil/macros.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_threads.h>
@@ -63,6 +64,7 @@ struct sacd_copy_s {
     char *iso_path;
     char *part_path;
     uint32_t total_sectors;
+    int64_t start_us;
     early_sectors_t early[4];
     atomic_bool cancelled;
     bool has_thread;
@@ -92,6 +94,15 @@ static void set_error(sacd_copy_t *copy, const char *format, ...)
     va_end(args);
 }
 
+static void log_end(const sacd_copy_t *copy, sacd_copy_state_t state)
+{
+    const double seconds = (double)(sa_gettime_relative() - copy->start_us) / 1000000.0;
+    const char *result = state == SACD_COPY_COMPLETE ? "complete"
+                         : state == SACD_COPY_CANCELLED ? "cancelled" : copy->error;
+
+    sa_log(NULL, SA_LOG_VERBOSE, "sacd: copy ended after %.1f s: %s\n", seconds, result);
+}
+
 /*
  * Whoever waits for the end can rely on it that the disc is closed and that the image has its
  * name or is gone. Inputs see all of this at once.
@@ -119,6 +130,7 @@ static void end_copy(sacd_copy_t *copy, sacd_copy_state_t state)
     copy->state = state;
     cnd_broadcast(&copy->changed);
     mtx_unlock(&copy->mutex);
+    log_end(copy, state);
 }
 
 /* === Copying === */
@@ -227,6 +239,8 @@ static bool prepare_copy(sacd_copy_t *copy, const char *iso_path)
     /* Every read and write is large, and an error is known at once */
     setvbuf(copy->file, NULL, _IONBF, 0);
 
+    sa_log(NULL, SA_LOG_VERBOSE, "sacd: copying %" PRIu32 " sectors to %s\n", copy->total_sectors,
+           iso_path);
     read_early_sectors(copy);
     copy->has_thread = thrd_create(&copy->thread, copy_thread, copy) == thrd_success;
     if (!copy->has_thread) {
@@ -245,6 +259,7 @@ sacd_copy_t *sacd_copy_start(sacd_t *disc, const char *iso_path)
     }
     copy->disc = disc;
     copy->state = SACD_COPY_RUNNING;
+    copy->start_us = sa_gettime_relative();
     atomic_init(&copy->cancelled, false);
     mtx_init(&copy->mutex, mtx_plain);
     cnd_init(&copy->changed);

@@ -701,6 +701,18 @@ static void store_date(dsdpipe_metadata_t *metadata, const char *value)
     parse_date(value, &metadata->year, &metadata->month, &metadata->day);
 }
 
+/** Day and month of an ID3v2.3 tag, as DDMM */
+static void store_day(dsdpipe_metadata_t *metadata, const char *value)
+{
+    int day, month;
+
+    if (strlen(value) == 4 && sscanf(value, "%2d%2d", &day, &month) == 2 && day >= 1 &&
+        day <= 31 && month >= 1 && month <= 12) {
+        metadata->day = (uint8_t)day;
+        metadata->month = (uint8_t)month;
+    }
+}
+
 static void store_isrc(dsdpipe_metadata_t *metadata, const char *value)
 {
     if (strlen(value) < sizeof(metadata->isrc)) {
@@ -720,6 +732,7 @@ static int read_numbers(ID3v2_Tag *tag, dsdpipe_metadata_t *metadata)
         {"TPOS", "TPOS", store_disc},
         {"TDRC", "TDRC", store_date},
         {"TYER", "TDRC", store_date},       /* replaces TDRC if a tag has both */
+        {"TDAT", "TDAT", store_day},        /* belongs to TYER */
         {"TSRC", "TSRC", store_isrc},
     };
     int result = ID3_PARSE_OK;

@@ -23,8 +23,10 @@ DsdPipeParameters::DsdPipeParameters()
     , flacCompression(5)
     , writeDst(false)
     , writeId3(true)
+    , id3Version(4)
     , trackFormat(2)         // DSDPIPE_TRACK_NUM_ARTIST_TITLE
     , albumFormat(1)         // DSDPIPE_ALBUM_ARTIST_TITLE
+    , discLog(false)
 {
 }
 
@@ -39,8 +41,10 @@ void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
     flacCompression = other.flacCompression;
     writeDst = other.writeDst;
     writeId3 = other.writeId3;
+    id3Version = other.id3Version;
     trackFormat = other.trackFormat;
     albumFormat = other.albumFormat;
+    discLog = other.discLog;
     outputDir = other.outputDir;
 }
 

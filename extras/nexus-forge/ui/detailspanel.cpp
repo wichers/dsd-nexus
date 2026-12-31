@@ -243,6 +243,13 @@ void DetailsPanel::showResult(const ConversionTask &task)
     }
     if (task.outputBytes > 0)
         result << tr("Size: %1").arg(Formatting::size(task.outputBytes));
-    m_lblResult->setText(separated(result) + QLatin1Char('\n')
-                         + QDir::toNativeSeparators(task.outputPath));
+    QStringList lines{separated(result), QDir::toNativeSeparators(task.outputPath)};
+    if (!task.damagedTracks.isEmpty()) {
+        QStringList numbers;
+        for (const int number : task.damagedTracks)
+            numbers << QString::number(number);
+        lines.prepend(tr("Tracks with silent spots, where the source is damaged: %1")
+                          .arg(numbers.join(QStringLiteral(", "))));
+    }
+    m_lblResult->setText(lines.join(QLatin1Char('\n')));
 }

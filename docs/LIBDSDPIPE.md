@@ -116,7 +116,7 @@ dsdpipe_run():
 
 A batch is `DSDPIPE_STEP_SIZE` frames, or with a DST decoder `DST_FRAMES_PER_THREAD` frames for each of its threads, so that they decode in groups. Up to three batches are in memory at a time: queued, being decoded, and decoded.
 
-A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning tells how many frames of a track this concerns. A track without any readable frame fails the run.
+A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning and the [result of the track](#results-and-disc-log) tell how many frames this concerns. A track without any readable frame fails the run.
 
 A source that is gone is not damage: after a lost network connection, or a [copy](architecture.md#libsacd-converting-a-disc-while-it-is-copied) that failed or was cancelled, the run fails with `DSDPIPE_ERROR_READ`.
 
@@ -149,6 +149,16 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 - Functions return `DSDPIPE_OK` (0) on success, negative error codes on failure
 - `dsdpipe_get_error_message(pipe)` returns detailed error string
 - `dsdpipe_error_string(code)` converts error code to string
+
+## Results and Disc Log
+
+`dsdpipe_get_track_result()` tells after a run, also a failed one, how far each selected track came and how many of its frames are silent. The results stay until the next run or `dsdpipe_reset()`.
+
+`dsdpipe_set_disc_log()` has `dsdpipe_run()` write them to a [text file](features.md#disc-log) when it ends, whatever its result is. If only the log cannot be written, the run fails with `DSDPIPE_ERROR_FILE_CREATE` or `DSDPIPE_ERROR_FILE_WRITE`; the audio is complete then.
+
+- `reader_thread.c` counts the frames that cannot be read, `dsdpipe.c` those that cannot be decoded. Each has a `dsdpipe_damage_t` of its own in the `dsdpipe_track_log_t`, so the two threads share nothing.
+- An unreadable DST frame becomes a valid silent frame, so it is not counted as undecodable too.
+- A failed run is logged with `dsdpipe_error_string()`, because `dsdpipe_get_error_message()` can contain a path.
 
 ## Metadata
 
@@ -221,7 +231,19 @@ The audio of a DSF file is a number of whole blocks (`DSF_BLOCK_SIZE_PER_CHANNEL
 - The texts of a track's tag come before those of the album's tag.
 - `TXXX:Comment` is the track message if the tag has no `COMM`, because libsacdvfs stores it there.
 
-`src/id3_render.c` writes ID3v2.4 tags through `libs/libdsdid3`, which libsacdvfs shares. Text frames without a field in `dsdpipe_metadata_t` are copied, except those that ID3v2.4 dropped or that describe the old file (`s_dropped_keys`). A FLAC file gets the `TXXX` ones as `NAME=value`.
+- The date of an ID3v2.3 tag is `TYER` with `TDAT`; it replaces `TDRC` if a tag has both.
+
+`src/id3_render.c` writes tags through `libs/libdsdid3`, which libsacdvfs shares. Text frames without a field in `dsdpipe_metadata_t` are copied, except those that ID3v2.4 dropped or that describe the old file (`s_dropped_keys`). A FLAC file gets the `TXXX` ones as `NAME=value`.
+
+`dsdpipe_set_id3_version()` chooses the version for the DSF, DSDIFF and ID3 sinks that are added after it. `dsdpipe_id3_render()` always writes ID3v2.4, and so does libsacdvfs.
+
+| | ID3v2.4 (default) | ID3v2.3 |
+|---|---|---|
+| Texts | UTF-8 | ISO-8859-1 if they are plain ASCII, otherwise UTF-16 with a byte order mark |
+| Date | `TDRC` | `TYER`, and `TDAT` if day and month are known |
+| Original date | `TDOR` | `TORY`, only the year |
+| Frames that ID3v2.3 does not have (`s_v24_keys`) | Copied | Left out |
+| Frames for sorting (`TSOA`, `TSOP`, `TSOT`) | Copied | Copied: not in the standard, but common |
 
 ## API Summary
 
@@ -244,6 +266,7 @@ int dsdpipe_select_all_tracks(pipe);
 
 // Sinks
 int dsdpipe_set_dsf_no_padding(pipe, no_padding);     // before adding the sink
+int dsdpipe_set_id3_version(pipe, version);           // 3 or 4, before adding the sink
 int dsdpipe_add_sink_dsf(pipe, path, write_id3);
 int dsdpipe_add_sink_dsdiff(pipe, path, write_dst, edit_master, write_id3);
 int dsdpipe_add_sink_wav(pipe, path, bit_depth, sample_rate);
@@ -261,6 +284,8 @@ int dsdpipe_set_pcm_sample_rate(pipe, sample_rate);   // 0 = automatic
 int dsdpipe_set_progress_callback(pipe, callback, userdata);
 int dsdpipe_run(pipe);
 void dsdpipe_cancel(pipe);
+int dsdpipe_get_track_result(pipe, track_number, result);  // After a run
+int dsdpipe_set_disc_log(pipe, path, program);        // NULL = none
 
 // Metadata
 int dsdpipe_get_album_metadata(pipe, metadata);
@@ -306,8 +331,9 @@ libs/libdsdpipe/
     ├── metadata.c          # Metadata utilities
     ├── metadata_tags.c     # Metadata tag storage
     ├── cover_file.c        # Cover in a file next to the source
+    ├── disc_log.c          # Results of the tracks as a text file
     ├── id3_parser.c        # ID3v2 tag to metadata
-    ├── id3_render.c        # Metadata to ID3v2.4 tag
+    ├── id3_render.c        # Metadata to ID3v2 tag
     ├── source_sacd.c       # SACD ISO source
     ├── source_dsdiff.c     # DSDIFF source
     ├── source_dsf.c        # DSF source

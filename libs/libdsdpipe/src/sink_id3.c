@@ -31,6 +31,7 @@ typedef struct dsdpipe_sink_id3_ctx_s {
     char *path;
     bool per_track;
     dsdpipe_track_format_t name_format;
+    int version;
     bool written;               /**< The single file is complete */
 } dsdpipe_sink_id3_ctx_t;
 
@@ -65,12 +66,13 @@ static void id3_sink_close(void *ctx)
     }
 }
 
-static int write_tag(const char *path, const dsdpipe_metadata_t *metadata, uint8_t track_number)
+static int write_tag(const char *path, const dsdpipe_metadata_t *metadata, uint8_t track_number,
+                     int version)
 {
     uint8_t *data = NULL;
     size_t size = 0;
     FILE *file;
-    int result = dsdpipe_id3_render(metadata, track_number, &data, &size);
+    int result = dsdpipe_id3_render_version(metadata, track_number, version, &data, &size);
 
     if (result != DSDPIPE_OK) {
         return result;
@@ -106,12 +108,13 @@ static int id3_sink_track_start(void *ctx, uint8_t track_number,
             return DSDPIPE_OK;
         }
         id3_ctx->written = true;
-        return write_tag(id3_ctx->path, metadata, track_number);
+        return write_tag(id3_ctx->path, metadata, track_number, id3_ctx->version);
     }
 
     name = dsdpipe_get_track_filename(metadata, id3_ctx->name_format);
     path = name ? sa_make_path(id3_ctx->path, NULL, name, "id3") : NULL;
-    result = path ? write_tag(path, metadata, track_number) : DSDPIPE_ERROR_OUT_OF_MEMORY;
+    result = path ? write_tag(path, metadata, track_number, id3_ctx->version)
+                  : DSDPIPE_ERROR_OUT_OF_MEMORY;
 
     sa_free(path);
     sa_free(name);
@@ -162,7 +165,7 @@ static const dsdpipe_sink_ops_t s_id3_sink_ops = {
 };
 
 int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track,
-                            dsdpipe_track_format_t name_format)
+                            dsdpipe_track_format_t name_format, int version)
 {
     dsdpipe_sink_id3_ctx_t *ctx;
 
@@ -177,6 +180,7 @@ int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track,
 
     ctx->per_track = per_track;
     ctx->name_format = name_format;
+    ctx->version = version;
 
     sink->type = DSDPIPE_SINK_ID3;
     sink->ops = &s_id3_sink_ops;

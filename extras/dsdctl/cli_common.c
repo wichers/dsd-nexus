@@ -33,6 +33,10 @@
 #include <stdarg.h>
 #include <signal.h>
 
+#include <dsd-nexus/version.h>
+#include <libsautil/bprint.h>
+#include <libsautil/log.h>
+#include <libsautil/log_file.h>
 #include <libsautil/time.h>
 #include <libsautil/sastring.h>
 #include <libsautil/sa_path.h>
@@ -423,6 +427,10 @@ void cli_error(const char *fmt, ...)
     vfprintf(stderr, fmt, args);
     fprintf(stderr, "\n");
     va_end(args);
+
+    va_start(args, fmt);
+    sa_vlog_file_only(SA_LOG_ERROR, fmt, args);
+    va_end(args);
 }
 
 void cli_warning(const char *fmt, ...)
@@ -433,6 +441,39 @@ void cli_warning(const char *fmt, ...)
     vfprintf(stderr, fmt, args);
     fprintf(stderr, "\n");
     va_end(args);
+
+    va_start(args, fmt);
+    sa_vlog_file_only(SA_LOG_WARNING, fmt, args);
+    va_end(args);
+}
+
+bool cli_open_log(const char *path, int argc, char *const argv[])
+{
+    AVBPrint command;
+
+    if (!path) {
+        return true;
+    }
+    if (sa_log_open_file(path) != 0) {
+        cli_error("Cannot open the log file: %s", path);
+        return false;
+    }
+
+    sa_bprint_init(&command, 0, SA_BPRINT_SIZE_UNLIMITED);
+    for (int i = 0; i < argc; i++) {
+        const char *quote = strpbrk(argv[i], " \t") ? "\"" : "";
+        sa_bprintf(&command, " %s%s%s", quote, argv[i], quote);
+    }
+    sa_log_file_only(SA_LOG_INFO, "dsdctl " DSD_NEXUS_VERSION_STRING ":%s", command.str);
+    sa_bprint_finalize(&command, NULL);
+    return true;
+}
+
+int cli_close_log(int status)
+{
+    sa_log_file_only(SA_LOG_INFO, "dsdctl ended with status %d", status);
+    sa_log_close_file();
+    return status;
 }
 
 void cli_info(const char *fmt, ...)

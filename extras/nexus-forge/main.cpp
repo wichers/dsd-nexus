@@ -17,6 +17,7 @@
 #include <QSettings>
 #include <QMessageBox>
 #include "ui/mainwindow.h"
+#include "services/applog.h"
 #include "services/paths.h"
 #include "services/notification.h"
 #include "services/constants.h"
@@ -74,6 +75,7 @@ int main(int argc, char *argv[])
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                            app.applicationDirPath());
     }
+    AppLog::open();
     qDebug() << "Settings filename: " + QSettings().fileName();
 
     Paths::setAppPath(app.applicationDirPath());
@@ -93,6 +95,7 @@ int main(int argc, char *argv[])
     int status = app.exec();
 
     Notification::release();
+    AppLog::close();
 
     return status;
 }

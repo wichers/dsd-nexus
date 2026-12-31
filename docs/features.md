@@ -18,6 +18,45 @@ Shows the SACD images in a folder as folders of DSF files, for any program that 
 - `sacd-vfs --help` lists the options, and `sacd-vfs /help` on Windows. On Linux it can also
   [run as a service](installation.md#sacd-vfs-as-a-service).
 
+## Disc log
+
+`dsdctl convert --disc-log` and *Write a disc log* in Nexus Forge write `<album>.log` in the album
+folder, next to the tracks. It tells for each track whether it is complete:
+
+```
+Nexus Forge 0.4.0, 2026-12-31 14:05
+Source:   album.iso (SACD, stereo, DSD64, DST)
+Album:    Artist - Title, TEST-0001
+Output:   DSF, FLAC 24-bit
+
+ Track  Length    Frames   Result
+ 01     04:12.40  18930    complete
+ 02     05:03.12  22734    3 frames silent, cannot be read: 01:14.20
+ 03     03:58.00  17850    12 frames silent, cannot be decoded: 00:10.05, 02:31.44
+
+Result: finished, 2 of 3 tracks with silent spots
+```
+
+- A frame is 1/75 second. The times are the places in the track where a silent spot starts; after the
+  first few only their number is given.
+- The log is also written when a conversion fails or is stopped. Tracks are then *incomplete* or *not
+  converted*.
+- It has the file name of the source, but no folder and no network address.
+- With **Keep DST compression** and no other output, nothing decodes the audio. Damage inside a frame is
+  not noticed then, and the log says so.
+- Copying a disc to an ISO file makes no disc log: a copy is complete, or there is no file.
+
+## Log file
+
+For bug reports: what a program did, with date and time, down to messages that are not shown otherwise.
+
+| Program | File |
+|---|---|
+| `dsdctl convert` and `extract` | The one of `--log <file>`. New messages are added at the end. |
+| Nexus Forge | `nexus-forge.log` in the folder of the settings; *Help > Open Log File* shows it. If it is larger than 1 MB at the start of the program, it becomes `nexus-forge.old.log`. |
+
+It contains paths of files and addresses of servers, so look through it before you share it.
+
 ## Nexus Forge
 
 Desktop program that converts SACD images, DSF and DSDIFF files, and copies discs to ISO files.
@@ -37,6 +76,9 @@ one window for all files.
 - **No padding between DSF tracks** is for players that click between tracks. The last milliseconds of
   a track move to the start of the next one. The last track, and one whose next track is not chosen,
   stay as they are.
+- **ID3v2.3** next to *Write ID3 tags* is for players that do not show the tags. A few texts that only
+  ID3v2.4 has, such as the mood, are left out.
+- **Write a disc log** makes a [text file](#disc-log) in the album folder.
 - Tags of an SACD image that were edited through `sacd-vfs` are used for the output and its names.
 - The cover is the one in the tags, or else an image next to the source: with the name of the source,
   `cover` or `folder`, as `.jpg`, `.jpeg` or `.png`. WAV files get no cover.
@@ -59,7 +101,9 @@ For an SACD image with edited tags, these are the edited texts.
 
 - Tasks are converted from top to bottom. Drag a task to give it another place.
 - A failed task does not hold up the others. One notification at the end tells how many tasks
-  finished and failed.
+  finished, failed and have silent spots.
+- **Finished, silent spots** means that a part of the source is damaged. That part is silent in the
+  output, and everything behind it keeps its place.
 - **Retry** converts the selected tasks again, **Retry Failed** all failed ones.
 - **Stop** ends the running conversion and puts its task back in the queue. A copy of its disc goes on.
 - A task whose disc is still being copied is as fast as the copy, and says so. If the copy fails or is
@@ -79,7 +123,7 @@ when nothing is selected.
 |---|---|
 | Queued | Disc information and output settings |
 | Converting | Track, progress of the track and the album, speed, amount read per second, elapsed and remaining time, and the steps below |
-| Finished | Duration, average speed, size and folder of the output |
+| Finished | Duration, average speed, size and folder of the output, and the tracks with silent spots |
 | Failed | The reason |
 
 For each step of a conversion the panel shows its part of the time, and how fast it would be on its

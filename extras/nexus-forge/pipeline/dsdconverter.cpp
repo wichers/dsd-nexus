@@ -73,7 +73,8 @@ bool DsdConverter::isRunning() const
     return m_thread != nullptr;
 }
 
-void DsdConverter::onWorkerFinished(int resultCode, const QString &errorMessage)
+void DsdConverter::onWorkerFinished(int resultCode, const QString &errorMessage,
+                                    const QList<int> &damagedTracks)
 {
     endWorkerThread();
 
@@ -82,5 +83,5 @@ void DsdConverter::onWorkerFinished(int resultCode, const QString &errorMessage)
         result = Succeeded;
     else if (resultCode == DSDPIPE_ERROR_CANCELLED)
         result = Cancelled;
-    emit finished(result, errorMessage);
+    emit finished(result, errorMessage, damagedTracks);
 }

@@ -26,6 +26,7 @@
 #include "detailspanel.h"
 #include "extractdialog.h"
 #include "optionsdialog.h"
+#include "services/applog.h"
 #include "services/constants.h"
 #include "services/formatting.h"
 #include "services/notification.h"
@@ -91,7 +92,8 @@ void MainWindow::conversion_stopped(bool by_user)
     if (by_user)
         return;
 
-    const bool failed = m_list->countWithStatus(ConversionTask::Failed) > 0;
+    const bool failed = m_list->countWithStatus(ConversionTask::Failed) > 0
+                        || m_list->damagedCount() > 0;
     Notification::send(this, QStringLiteral(APP_NAME), tr("Conversion ended: %1.").arg(queue_summary()),
                        failed ? NotifyLevel::WARNING : NotifyLevel::INFO);
     QApplication::alert(this);
@@ -255,6 +257,8 @@ void MainWindow::setup_menus()
     connect(ui->actionShowDetails, &QAction::toggled, m_details, &QWidget::setVisible);
 
     // Help
+    connect(ui->actionOpenLogFile, &QAction::triggered, this,
+            []() { QDesktopServices::openUrl(QUrl::fromLocalFile(AppLog::path())); });
     connect(ui->actionAboutQt, &QAction::triggered, this, [this]() { QMessageBox::aboutQt(this); });
     connect(ui->actionAbout, &QAction::triggered, this, [this]() { AboutDialog(this).exec(); });
 }
@@ -281,6 +285,7 @@ void MainWindow::setup_toolbar(const QStringList &entries)
     ADD_ACTION(Retry);
     ADD_ACTION(RetryFailed);
     ADD_ACTION(ShowDetails);
+    ADD_ACTION(OpenLogFile);
     ADD_ACTION(AboutQt);
     ADD_ACTION(About);
 #undef ADD_ACTION
@@ -375,6 +380,8 @@ QString MainWindow::queue_summary() const
         parts << tr("%1 finished").arg(n);
     if (const int n = m_list->countWithStatus(ConversionTask::Failed))
         parts << tr("%1 failed").arg(n);
+    if (const int n = m_list->damagedCount())
+        parts << tr("%1 with silent spots").arg(n);
     return parts.join(QStringLiteral(", "));
 }
 

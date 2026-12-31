@@ -9,6 +9,7 @@
  */
 
 #include "ps3driveworker.h"
+#include "services/applog.h"
 
 #include <libps3drive/ps3drive.h>
 
@@ -67,6 +68,8 @@ void Ps3DriveWorker::runOperation(
         message = tr("Drive operation failed: unknown error.");
     }
 
+    if (result != 0)
+        AppLog::error(QStringLiteral("PS3 drive %1: %2").arg(devicePath, message));
     emit finished(result, message);
 }
 

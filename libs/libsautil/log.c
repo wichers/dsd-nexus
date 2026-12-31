@@ -47,6 +47,7 @@
 #include "common.h"
 #include "internal.h"
 #include "log.h"
+#include "log_file.h"
 #include "time.h"
 #include "time_internal.h"
 
@@ -476,6 +477,10 @@ void sa_vlog(void* avcl, int level, const char *fmt, va_list vl)
     if (avc && avc->version >= (50 << 16 | 15 << 8 | 2) &&
         avc->log_level_offset_offset && level >= SA_LOG_FATAL)
         level += *(int *) (((uint8_t *) avcl) + avc->log_level_offset_offset);
+    va_list file_vl;
+    va_copy(file_vl, vl);
+    sa_vlog_file_only(level, fmt, file_vl);
+    va_end(file_vl);
     if (log_callback)
         log_callback(avcl, level, fmt, vl);
 }

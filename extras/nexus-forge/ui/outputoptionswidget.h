@@ -60,9 +60,11 @@ private:
     QComboBox *m_cboSampleRate;
     QSpinBox *m_spinFlacCompression;
     QCheckBox *m_chkWriteId3;
+    QComboBox *m_cboId3Version;
     QCheckBox *m_chkWriteDst;
     QCheckBox *m_chkKeepPauses;
     QCheckBox *m_chkDsfNoPadding;
+    QCheckBox *m_chkDiscLog;
     QComboBox *m_cboTrackFormat;
     QComboBox *m_cboAlbumFormat;
     QLineEdit *m_editOutputDir;

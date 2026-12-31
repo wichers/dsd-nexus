@@ -42,11 +42,16 @@ public:
 signals:
     void outputDirChosen(const QString &path);
     void progressUpdated(const ConversionProgress &progress);
-    /** @param errorMessage Empty unless the conversion failed */
-    void finished(DsdConverter::Result result, const QString &errorMessage);
+    /**
+     * @param errorMessage Empty unless the conversion failed
+     * @param damagedTracks Numbers of the tracks with silent spots
+     */
+    void finished(DsdConverter::Result result, const QString &errorMessage,
+                  const QList<int> &damagedTracks);
 
 private:
-    void onWorkerFinished(int resultCode, const QString &errorMessage);
+    void onWorkerFinished(int resultCode, const QString &errorMessage,
+                          const QList<int> &damagedTracks);
     void endWorkerThread();
 
     QThread *m_thread;

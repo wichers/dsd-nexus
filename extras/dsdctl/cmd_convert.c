@@ -36,6 +36,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <dsd-nexus/version.h>
 #include <libdsdpipe/dsdpipe.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
@@ -50,6 +51,7 @@
 typedef struct {
     const char *input_path;
     const char *output_dir;
+    const char *log_path;       /* Append the log to this file, or NULL */
     const char *iso_path;       /* Copy the disc to this image meanwhile, or NULL */
     uint32_t out_formats;
     const char *area;
@@ -60,8 +62,10 @@ typedef struct {
     int flac_compression;
     int write_dst;
     int write_id3;
+    int id3_version;            /* 3 for ID3v2.3 or 4 for ID3v2.4 */
     int keep_pauses;
     int dsf_no_padding;
+    int disc_log;
     int artist_flag;
     dsdpipe_track_format_t track_format;
     int list_only;
@@ -85,6 +89,7 @@ enum {
     OPT_DECODE_DST,
     OPT_ID3,
     OPT_NO_ID3,
+    OPT_ID3_VERSION,
     OPT_PAUSES,
     OPT_DSF_NOPAD,
     OPT_XML,
@@ -94,6 +99,8 @@ enum {
     OPT_ARTIST,
     OPT_TRACK_FORMAT,
     OPT_SAVE_ISO,
+    OPT_DISC_LOG,
+    OPT_LOG,
     OPT_NO_PROGRESS
 };
 
@@ -129,11 +136,14 @@ static struct option long_options[] = {
     /* Metadata options */
     {"id3",         no_argument,       NULL, OPT_ID3},
     {"no-id3",      no_argument,       NULL, OPT_NO_ID3},
+    {"id3-version", required_argument, NULL, OPT_ID3_VERSION},
     /* Output directory options */
     {"artist",      no_argument,       NULL, 'A'},
     {"track-format", required_argument, NULL, OPT_TRACK_FORMAT},
     {"save-iso",    required_argument, NULL, OPT_SAVE_ISO},
+    {"disc-log",    no_argument,       NULL, OPT_DISC_LOG},
     /* Behavior */
+    {"log",         required_argument, NULL, OPT_LOG},
     {"no-progress", no_argument,       NULL, OPT_NO_PROGRESS},
     {"list",        no_argument,       NULL, 'l'},
     {"verbose",     no_argument,       NULL, 'v'},
@@ -191,7 +201,9 @@ static void print_convert_help(void)
 
     printf("Metadata Options:\n");
     printf("  -i, --id3               Write ID3v2 metadata tags (default)\n");
-    printf("  -n, --no-id3            Disable ID3v2 tags\n\n");
+    printf("  -n, --no-id3            Disable ID3v2 tags\n");
+    printf("  --id3-version <version> Version of the tags: 2.4 (default), or 2.3 for players\n");
+    printf("                          that cannot read 2.4\n\n");
 
     printf("Copy Options (PS3 drive or network address):\n");
     printf("  --save-iso <path>       Copy the whole disc to an ISO file at the same time.\n");
@@ -202,11 +214,14 @@ static void print_convert_help(void)
     printf("  --track-format <fmt>    Track filename format (default: artist)\n");
     printf("                          number: 01, 02, ...\n");
     printf("                          title:  01 - Track Title\n");
-    printf("                          artist: 01 - Artist - Track Title\n\n");
+    printf("                          artist: 01 - Artist - Track Title\n");
+    printf("  --disc-log              Write <album>.log, which names the tracks that are damaged\n");
+    printf("                          or missing\n\n");
 
     printf("Other Options:\n");
     printf("  -l, --list              List tracks only, don't convert\n");
     printf("  --no-progress           Disable progress bar\n");
+    printf("  --log <file>            Append all messages to a file, for a bug report\n");
     printf("  -v, --verbose           Verbose output\n");
     printf("  -h, --help              Show this help\n\n");
 
@@ -516,6 +531,8 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     result = DSDPIPE_OK;
     int sink_count = 0;
 
+    dsdpipe_set_id3_version(pipe, opts->id3_version);
+
     /* Print sink (first, for immediate visibility) */
     if ((opts->out_formats & CLI_FORMAT_PRINT) && result == DSDPIPE_OK) {
         printf("\n[Sink %d] Text Metadata\n", ++sink_count);
@@ -639,6 +656,17 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
         }
     }
 
+    if (opts->disc_log && result == DSDPIPE_OK) {
+        char *log_path = sa_make_path(final_output, NULL, album_base_name, "log");
+        result = log_path ? dsdpipe_set_disc_log(pipe, log_path,
+                                                 "dsdctl " DSD_NEXUS_VERSION_STRING)
+                          : DSDPIPE_ERROR_OUT_OF_MEMORY;
+        if (result != DSDPIPE_OK)
+            cli_error("Failed to configure the disc log: %s",
+                      dsdpipe_error_string((dsdpipe_error_t)result));
+        sa_free(log_path);
+    }
+
     if (result != DSDPIPE_OK) {
         sa_free(album_output_path);
         destroy_pipe(pipe);
@@ -684,6 +712,8 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
             printf("  %s.xml\n", album_base_name);
         if (opts->out_formats & CLI_FORMAT_CUE)
             printf("  %s.cue\n", album_base_name);
+        if (opts->disc_log)
+            printf("  %s.log\n", album_base_name);
     }
 
     /* Set up progress context */
@@ -821,6 +851,7 @@ int cmd_convert(int argc, char *argv[])
         .flac_compression = 5,
         .write_dst = 0,
         .write_id3 = 1,
+        .id3_version = 4,
         .artist_flag = 1,
         .track_format = DSDPIPE_TRACK_NUM_ARTIST_TITLE,
         .list_only = 0,
@@ -941,6 +972,20 @@ int cmd_convert(int argc, char *argv[])
         case OPT_NO_ID3:
             opts.write_id3 = 0;
             break;
+        case OPT_ID3_VERSION:
+            if (strcmp(optarg, "2.3") == 0) {
+                opts.id3_version = 3;
+            } else if (strcmp(optarg, "2.4") == 0) {
+                opts.id3_version = 4;
+            } else {
+                cli_error("Invalid ID3 version: %s (use 2.3 or 2.4)", optarg);
+                return 1;
+            }
+            break;
+
+        case OPT_DISC_LOG:
+            opts.disc_log = 1;
+            break;
 
         case OPT_SAVE_ISO:
             opts.iso_path = optarg;
@@ -959,6 +1004,9 @@ int cmd_convert(int argc, char *argv[])
             break;
 
         /* Behavior */
+        case OPT_LOG:
+            opts.log_path = optarg;
+            break;
         case OPT_NO_PROGRESS:
             opts.show_progress = 0;
             break;
@@ -1005,11 +1053,12 @@ int cmd_convert(int argc, char *argv[])
         return 1;
     }
 
+    if (!cli_open_log(opts.log_path, argc, argv)) {
+        return 1;
+    }
     cli_install_signal_handler();
 
-    if (opts.iso_path) {
-        return convert_and_copy(&opts);
-    }
     bool has_run = false;
-    return do_convert(&opts, NULL, &has_run);
+    return cli_close_log(opts.iso_path ? convert_and_copy(&opts)
+                                       : do_convert(&opts, NULL, &has_run));
 }

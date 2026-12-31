@@ -18,64 +18,140 @@
 
 #include "dsd_id3.h"
 
+#include <libsautil/sastring.h>
+
 #include <stdlib.h>
 #include <string.h>
 
-void dsd_id3_begin(dsd_id3_writer_t *writer)
+void dsd_id3_begin(dsd_id3_writer_t *writer, int version)
 {
     writer->tag = ID3v2_Tag_new_empty();
+    writer->version = version;
     writer->failed = writer->tag == NULL;
     if (writer->tag) {
-        writer->tag->header->major_version = 4;
+        writer->tag->header->major_version = (char)version;
     }
 }
 
-/** Add a frame whose content starts with an encoding byte and a head */
-static void add_frame(dsd_id3_writer_t *writer, const char *id, const char *head,
-                      size_t head_size, const void *body, size_t body_size)
+/** Start the content of a frame, with room for size bytes after the encoding */
+static char *new_content(dsd_id3_writer_t *writer, char encoding, size_t size)
 {
-    if (writer->failed) {
-        return;
-    }
+    char *content = writer->failed ? NULL : (char *)malloc(1 + size);
 
-    const size_t size = 1 + head_size + body_size;
-    char *data = (char *)malloc(size);
-
-    if (!data) {
+    if (content) {
+        content[0] = encoding;
+    } else {
         writer->failed = true;
-        return;
     }
-    data[0] = ID3v2_ENCODING_UTF8;
-    if (head_size > 0) {
-        memcpy(data + 1, head, head_size);
-    }
-    memcpy(data + 1 + head_size, body, body_size);
+    return content;
+}
 
+/** Add a frame and release its content */
+static void add_frame(dsd_id3_writer_t *writer, const char *id, char *content, size_t size)
+{
     ID3v2_BinaryFrameInput input = {
         .id = id,
         .flags = "\0\0",
         .size = (int)size,
-        .data = data,
+        .data = content,
     };
     const unsigned int previous_size = writer->tag->header->tag_size;
+
     ID3v2_Tag_add_binary_frame(writer->tag, &input);
-    free(data);
+    free(content);
 
     /* It has no result, but the tag only grows if the frame was added */
     writer->failed = writer->tag->header->tag_size <= previous_size;
 }
 
+static bool is_ascii(const char *text)
+{
+    while (*text && !(*text & 0x80)) {
+        text++;
+    }
+    return *text == '\0';
+}
+
+static char *put_utf16_unit(char *out, unsigned int unit)
+{
+    *out++ = (char)(unit & 0xFF);
+    *out++ = (char)(unit >> 8);
+    return out;
+}
+
+/** Write UTF-8 text as UTF-16 with a byte order mark and a final zero, at most 2 * strlen + 4 bytes */
+static char *put_utf16(char *out, const char *text)
+{
+    const uint8_t *next = (const uint8_t *)text;
+    const uint8_t *end = next + strlen(text);
+
+    out = put_utf16_unit(out, 0xFEFF);
+    while (next < end) {
+        int32_t code;
+
+        if (sa_utf8_decode(&code, &next, end, 0) < 0) {
+            code = 0xFFFD;
+        }
+        if (code >= 0x10000) {
+            code -= 0x10000;
+            out = put_utf16_unit(out, 0xD800 | (unsigned int)code >> 10);
+            code = 0xDC00 | (code & 0x3FF);
+        }
+        out = put_utf16_unit(out, (unsigned int)code);
+    }
+    return put_utf16_unit(out, 0);
+}
+
+static char *put_utf8(char *out, const char *text)
+{
+    const size_t size = strlen(text) + 1;
+
+    memcpy(out, text, size);
+    return out + size;
+}
+
+/** Add a frame with one or two texts, which share an encoding */
+static void add_texts(dsd_id3_writer_t *writer, const char *id, const char *description,
+                      const char *text)
+{
+    const char *const texts[] = {description, text};
+    char encoding = ID3v2_ENCODING_UTF8;
+    size_t size = 0;
+
+    if (writer->version == 3) {
+        encoding = ((!description || is_ascii(description)) && is_ascii(text))
+                       ? ID3v2_ENCODING_ISO
+                       : ID3v2_ENCODING_UNICODE;
+    }
+    for (int i = 0; i < 2; i++) {
+        size += texts[i] ? 2 * strlen(texts[i]) + 4 : 0;
+    }
+
+    char *content = new_content(writer, encoding, size);
+    if (!content) {
+        return;
+    }
+    char *end = content + 1;
+    for (int i = 0; i < 2; i++) {
+        if (texts[i]) {
+            end = encoding == ID3v2_ENCODING_UNICODE ? put_utf16(end, texts[i])
+                                                     : put_utf8(end, texts[i]);
+        }
+    }
+    add_frame(writer, id, content, (size_t)(end - content));
+}
+
 void dsd_id3_add_text(dsd_id3_writer_t *writer, const char *id, const char *text)
 {
     if (text && text[0]) {
-        add_frame(writer, id, NULL, 0, text, strlen(text) + 1);
+        add_texts(writer, id, NULL, text);
     }
 }
 
 void dsd_id3_add_user_text(dsd_id3_writer_t *writer, const char *description, const char *text)
 {
     if (text && text[0]) {
-        add_frame(writer, "TXXX", description, strlen(description) + 1, text, strlen(text) + 1);
+        add_texts(writer, "TXXX", description, text);
     }
 }
 
@@ -86,18 +162,18 @@ void dsd_id3_add_picture(dsd_id3_writer_t *writer, const char *mime_type, const 
         return;
     }
 
-    const size_t mime_size = strlen(mime_type) + 1;
-    char *head = (char *)malloc(mime_size + 2);
-
-    if (!head) {
-        writer->failed = true;
+    /* The encoding is that of the description, which is empty */
+    char *content = new_content(writer,
+                                writer->version == 3 ? ID3v2_ENCODING_ISO : ID3v2_ENCODING_UTF8,
+                                strlen(mime_type) + 3 + size);
+    if (!content) {
         return;
     }
-    memcpy(head, mime_type, mime_size);
-    head[mime_size] = 3;            /* front cover */
-    head[mime_size + 1] = '\0';     /* no description */
-    add_frame(writer, "APIC", head, mime_size + 2, data, size);
-    free(head);
+    char *end = put_utf8(content + 1, mime_type);
+    *end++ = 3;     /* front cover */
+    *end++ = '\0';  /* no description */
+    memcpy(end, data, size);
+    add_frame(writer, "APIC", content, (size_t)(end - content) + size);
 }
 
 uint8_t *dsd_id3_finish(dsd_id3_writer_t *writer, size_t *size)

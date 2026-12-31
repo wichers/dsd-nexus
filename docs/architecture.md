@@ -9,7 +9,7 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 |---|---|
 | `pipeline/` | Everything that works on discs and audio, without windows |
 | `ui/` | Windows and widgets |
-| `services/` | Constants, notifications, paths, and numbers as text |
+| `services/` | Constants, notifications, the log file, paths, and numbers as text |
 
 ### Threads
 
@@ -41,6 +41,22 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 object library of the program, use discs from `tests/iso_builder.c`, and run without a screen
 (`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
 are not touched.
+
+## Log file
+
+`libs/libsautil/log_file.c` writes the messages of `sa_log()` to a file, next to the console or the callback of
+`sa_log_set_callback()`. The level of `sa_log_set_level()` does not apply to it.
+
+- **Opened by the programs only:** `cli_open_log()` in `dsdctl` and `AppLog::open()` in Nexus Forge call
+  `sa_log_open_file()`. The libraries never open it.
+- **What the libraries add for it** has `SA_LOG_VERBOSE`, which the console leaves out by default: which source is
+  opened, the start and end of a conversion, and those of a copy.
+- **What a program shows itself** goes to `sa_log_file_only()`: `cli_error()`, `cli_warning()`, `AppLog::error()` and the
+  messages of Qt. With `sa_log()` the user would see it twice.
+- **A message is one line** and is flushed at once, so the file is complete up to a crash.
+
+The [disc log](LIBDSDPIPE.md#results-and-disc-log) is something else: it belongs to one album and is made from results,
+not from messages.
 
 ## libsacd: converting a disc while it is copied
 

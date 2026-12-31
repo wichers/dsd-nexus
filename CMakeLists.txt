@@ -448,6 +448,7 @@ install(FILES
     libs/libsautil/intreadwrite.h
     libs/libsautil/ll.h
     libs/libsautil/log.h
+    libs/libsautil/log_file.h
     libs/libsautil/macros.h
     libs/libsautil/mathops.h
     libs/libsautil/mem.h

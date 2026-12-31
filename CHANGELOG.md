@@ -22,6 +22,15 @@
   still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
   extract window is available during the copy.
 - **Network input:** `dsdctl convert` accepts the address of a PS3 server, such as `192.168.1.10:2002`.
+- **ID3v2.3 tags:** `dsdctl convert --id3-version 2.3`, a choice next to *Write ID3 tags* in Nexus Forge and
+  `dsdpipe_set_id3_version()` are for players that cannot read ID3v2.4, which stays the default.
+- **Disc log:** `dsdctl convert --disc-log`, *Write a disc log* in Nexus Forge and `dsdpipe_set_disc_log()`
+  write a text file next to the tracks that names the damaged and missing ones.
+- **Log file:** `dsdctl convert --log <file>` and `dsdctl extract --log <file>` write all messages to a file.
+  Nexus Forge always does; *Help > Open Log File* shows it. Other programs call `sa_log_open_file()` of
+  libsautil.
+- **Damaged tracks:** Nexus Forge shows which tracks of a finished task have silent spots.
+  `dsdpipe_get_track_result()` tells the same to other programs.
 - **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and
   `dsdpipe_set_keep_pauses()` keep what is between two tracks, such as applause. It becomes the end of the
   track before it. In an Edit Master the track markers leave the pause out.
@@ -37,10 +46,14 @@
 
 ### Fixed
 
+- **Tags:** the day and month in an ID3v2.3 tag were lost; only the year was read.
 - **CUE:** the times were positions on the disc. Next to an Edit Master they were wrong if the disc has
   pauses or if only some tracks were converted.
 - **CUE:** without an Edit Master it named an audio file that does not exist. It now lists the file of each
   track; programs that use libdsdpipe call `dsdpipe_add_sink_cue_tracks()` for this.
+- **Names of tracks in Nexus Forge:** the choice under *Track* had no effect, and files were always named
+  "number - title". The default, "number - artist - title", is the same as in `dsdctl`. For the old names,
+  choose *Number - Title* in *File > Options*.
 - **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3

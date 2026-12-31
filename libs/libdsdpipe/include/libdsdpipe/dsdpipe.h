@@ -720,9 +720,39 @@ int DSDPIPE_API dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64);
 int DSDPIPE_API dsdpipe_set_dsf_no_padding(dsdpipe_t *pipe, bool no_padding);
 
 /**
+ * @brief Choose the version of the ID3 tags
+ *
+ * Some players only read ID3v2.3. It has no frame for some texts of ID3v2.4,
+ * such as the mood; these are left out.
+ *
+ * Applies to DSF, DSDIFF and ID3 sinks that are added after this call.
+ *
+ * @param pipe Pipeline handle
+ * @param version 3 for ID3v2.3 or 4 for ID3v2.4 (default)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_id3_version(dsdpipe_t *pipe, int version);
+
+/**
+ * @brief Write a text file that tells how well each track was converted
+ *
+ * The file is written when dsdpipe_run() ends, also after an error or a
+ * cancellation, and names the tracks that are damaged or missing. If it cannot
+ * be written, a run that succeeded otherwise fails. Of the source it has the
+ * file name only. dsdpipe_reset() switches it off.
+ *
+ * @param pipe Pipeline handle
+ * @param path Path of the file, or NULL for none (default)
+ * @param program Name and version of the program, for the first line
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_disc_log(dsdpipe_t *pipe, const char *path, const char *program);
+
+/**
  * @brief Set track filename format for output sinks
  *
- * Controls how track filenames are generated from metadata.
+ * Controls how track filenames are generated from metadata. Applies to the
+ * outputs that are added after this call.
  * Default is DSDPIPE_TRACK_NUM_TITLE.
  *
  * @param pipe Pipeline handle
@@ -767,6 +797,33 @@ int DSDPIPE_API dsdpipe_set_progress_callback(dsdpipe_t *pipe,
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_run(dsdpipe_t *pipe);
+
+/**
+ * @brief How well a track was converted
+ *
+ * Unreadable and undecodable frames are silent in the output, so that the
+ * audio behind them keeps its place. Damage inside a DST frame is only noticed
+ * if an output needs it decoded.
+ */
+typedef struct dsdpipe_track_result_s {
+    bool is_complete;               /**< Read to its end and written; frames can be silent */
+    uint64_t frames_done;           /**< Frames written, silent ones included */
+    uint64_t frames_total;          /**< Frames the source announces */
+    uint64_t unreadable_frames;     /**< Missing or damaged in the source */
+    uint64_t undecodable_frames;    /**< Read, but with damaged DST data */
+} dsdpipe_track_result_t;
+
+/**
+ * @brief Get the result of a track after dsdpipe_run(), also if that failed
+ *
+ * @param pipe Pipeline handle
+ * @param track_number Track number (1-based)
+ * @param result Output result; all zero for a track that was not reached
+ * @return DSDPIPE_OK on success, DSDPIPE_ERROR_TRACK_NOT_FOUND if the track was
+ *         not selected in the last run, or there was none since dsdpipe_reset()
+ */
+int DSDPIPE_API dsdpipe_get_track_result(dsdpipe_t *pipe, uint8_t track_number,
+                                         dsdpipe_track_result_t *result);
 
 /**
  * @brief Cancel a running pipeline

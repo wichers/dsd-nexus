@@ -257,6 +257,9 @@ int sacd_init_input(sacd_t *ctx, sacd_input_t *input, unsigned int master_toc_nr
     res = open_disc(ctx, master_toc_nr, area_toc_nr);
     if (res != SACD_OK) {
         sacd_close(ctx);
+    } else {
+        sa_log(NULL, SA_LOG_VERBOSE, "sacd: opened a disc of %" PRIu32 " sectors\n",
+               sacd_input_total_sectors(input));
     }
     return res;
 }

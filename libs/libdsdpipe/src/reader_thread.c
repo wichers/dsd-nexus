@@ -22,6 +22,7 @@
 
 
 #include "reader_thread.h"
+#include "disc_log.h"
 
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
@@ -59,7 +60,8 @@ static int read_track(dsdpipe_reader_thread_t *reader)
         return result;
     }
 
-    unsigned long long frames = 0, unreadable = 0, first_unreadable = 0;
+    dsdpipe_damage_t *unreadable = &pipe->track_log->unreadable;
+    uint64_t frames = 0;
     while (!atomic_load(&pipe->reader_stopped) && !atomic_load(&pipe->cancelled)) {
         dsdpipe_buffer_t *buffer = dsdpipe_buffer_alloc(pipe->dsd_pool);
         if (!buffer) {
@@ -74,9 +76,7 @@ static int read_track(dsdpipe_reader_thread_t *reader)
 
         if (buffer->size == 0) {
             fill_silent_frame(buffer);
-            if (unreadable++ == 0) {
-                first_unreadable = frames;
-            }
+            dsdpipe_damage_add(unreadable, frames);
         }
         frames++;
 
@@ -86,12 +86,13 @@ static int read_track(dsdpipe_reader_thread_t *reader)
         }
     }
 
-    if (unreadable > 0) {
+    if (unreadable->frames > 0) {
         sa_log(NULL, SA_LOG_WARNING,
                "Track %u: %llu of %llu frames cannot be read and are silent, the first is frame %llu\n",
-               reader->track_number, unreadable, frames, first_unreadable);
+               reader->track_number, (unsigned long long)unreadable->frames,
+               (unsigned long long)frames, (unsigned long long)unreadable->first_frames[0]);
         /* Not a damaged spot but a source that is gone */
-        if (result == DSDPIPE_END_OF_TRACK && unreadable == frames) {
+        if (result == DSDPIPE_END_OF_TRACK && unreadable->frames == frames) {
             return DSDPIPE_ERROR_READ;
         }
     }

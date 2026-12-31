@@ -21,6 +21,7 @@ set(DSDPIPE_SOURCES
     src/metadata.c
     src/metadata_tags.c
     src/cover_file.c
+    src/disc_log.c
     src/id3_parser.c
     src/frame_queue.c
     src/reader_thread.c

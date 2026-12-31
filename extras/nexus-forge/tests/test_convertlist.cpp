@@ -40,6 +40,10 @@ private slots:
     void showsEveryState();
     void keepsPauses();
     void movesPadding();
+    void writesId3Version();
+    void writesDiscLog();
+    void namesTracksAsChosen();
+    void showsDamagedTracks();
     void convertsWhileCopying();
     void failsWithTheCopy();
     void stopsWithoutTheCopy();
@@ -143,6 +147,93 @@ void TestConvertList::movesPadding()
     QCOMPARE(moved.size(), 2);
     QCOMPARE(plain.at(0) - moved.at(0), qint64(2 * 4096));
     QCOMPARE(moved.at(1), plain.at(1));
+}
+
+void TestConvertList::writesId3Version()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    QCOMPARE(sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "v24")).size(), 2);
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "v23");
+    param.id3Version = 3;
+    QCOMPARE(sizesWithSavedOptions(param).size(), 2);
+
+    const auto count = [this](const QString &folder, const char *header) {
+        return contents(filesIn(m_dir->filePath(folder), "dsf").first()).count(QByteArray(header, 4));
+    };
+    QCOMPARE(count("v24", "ID3\4"), 1);
+    QCOMPARE(count("v23", "ID3\3"), 1);
+}
+
+void TestConvertList::writesDiscLog()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "without"));
+    QCOMPARE(filesIn(m_dir->filePath("without"), "log").size(), 0);
+
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "with");
+    param.discLog = true;
+    sizesWithSavedOptions(param);
+    const QStringList logs = filesIn(m_dir->filePath("with"), "log");
+    QCOMPARE(logs.size(), 1);
+    QVERIFY(contents(logs.first()).contains("a.iso"));
+    /* With the album, not next to its folder */
+    QCOMPARE(QFileInfo(logs.first()).path(),
+             QFileInfo(filesIn(m_dir->filePath("with"), "dsf").first()).path());
+}
+
+void TestConvertList::namesTracksAsChosen()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    const QStringList names{"01.dsf", "01 - Track 1.dsf", "01 - Test artist - Track 1.dsf"};
+    for (int format = 0; format < names.size(); format++) {
+        const QString folder = QString::number(format);
+        DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF | DSD_FORMAT_CUE, folder);
+        param.trackFormat = format;
+        sizesWithSavedOptions(param);
+
+        const QStringList tracks = filesIn(m_dir->filePath(folder), "dsf");
+        QCOMPARE(tracks.size(), 2);
+        QCOMPARE(QFileInfo(tracks.first()).fileName(), names.at(format));
+        const QStringList cues = filesIn(m_dir->filePath(folder), "cue");
+        QCOMPARE(cues.size(), 1);
+        QVERIFY(contents(cues.first()).contains(names.at(format).toUtf8()));
+    }
+}
+
+/** The end of the image is missing, so the end of the last track is silent */
+void TestConvertList::showsDamagedTracks()
+{
+    ConvertList list;
+    DetailsPanel panel;
+    const DsdPipeParameters param = task(*m_dir, writeDisc(*m_dir, "a.iso"), DSD_FORMAT_DSF);
+    list.addTasks({param, task(*m_dir, writeDisc(*m_dir, "b.iso"), DSD_FORMAT_DSF, "two")});
+    QVERIFY(QFile::resize(param.source, QFileInfo(param.source).size() - 100 * 2048));
+    QVERIFY(convertAll(list));
+
+    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 2);
+    QCOMPARE(list.damagedCount(), 1);
+    select(list, 0);
+    QCOMPARE(list.currentTask()->damagedTracks, QList<int>{2});
+    const auto shownResult = [&]() {
+        panel.showTask(list.currentTask());
+        QStringList texts;
+        const QList<QLabel *> labels = panel.findChildren<QLabel *>();
+        for (const QLabel *label : labels)
+            texts << label->text();
+        return texts.join('\n');
+    };
+    QVERIFY(shownResult().contains("silent spots"));
+    select(list, 1);
+    QVERIFY(!shownResult().contains("silent spots"));
+
+    /* A repaired image gives a clean result */
+    writeDisc(*m_dir, "a.iso");
+    select(list, 0);
+    QSignalSpy stopped(&list, &ConvertList::stopped);
+    list.retrySelectedItems();
+    QVERIFY(stopped.count() == 1 || stopped.wait(60000));
+    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 2);
+    QCOMPARE(list.damagedCount(), 0);
 }
 
 void TestConvertList::convertsWhileCopying()

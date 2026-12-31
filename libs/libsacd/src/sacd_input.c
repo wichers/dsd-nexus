@@ -87,6 +87,7 @@ int sacd_input_open(const char *path, sacd_input_t **out)
 
     if (is_device_path(path)) {
 #ifndef SACD_NO_PS3DRIVE
+        sa_log(NULL, SA_LOG_VERBOSE, "sacd: opening the drive %s\n", path);
         return sacd_input_open_device(path, out);
 #else
         sa_log(NULL, SA_LOG_ERROR, "%s: built without drive support\n", path);
@@ -96,6 +97,7 @@ int sacd_input_open(const char *path, sacd_input_t **out)
 
     if (parse_network_path(path, host, sizeof(host), &port)) {
 #ifndef SACD_NO_PS3DRIVE
+        sa_log(NULL, SA_LOG_VERBOSE, "sacd: connecting to the server %s\n", path);
         return sacd_input_open_network(host, port, out);
 #else
         sa_log(NULL, SA_LOG_ERROR, "%s: built without network support\n", path);
@@ -103,6 +105,7 @@ int sacd_input_open(const char *path, sacd_input_t **out)
 #endif
     }
 
+    sa_log(NULL, SA_LOG_VERBOSE, "sacd: opening the image %s\n", path);
     return sacd_input_open_file(path, out);
 }
 

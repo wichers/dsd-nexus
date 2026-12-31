@@ -111,6 +111,8 @@
     <property name="title">
      <string>&amp;Help</string>
     </property>
+    <addaction name="actionOpenLogFile"/>
+    <addaction name="separator"/>
     <addaction name="actionAbout"/>
     <addaction name="actionAboutQt"/>
    </widget>
@@ -226,6 +228,14 @@
    </property>
    <property name="statusTip">
     <string>Edit conversion parameters of selected files.</string>
+   </property>
+  </action>
+  <action name="actionOpenLogFile">
+   <property name="text">
+    <string>Open &amp;Log File</string>
+   </property>
+   <property name="statusTip">
+    <string>Show what the program did, for a bug report. The file contains file paths.</string>
    </property>
   </action>
   <action name="actionAboutQt">
