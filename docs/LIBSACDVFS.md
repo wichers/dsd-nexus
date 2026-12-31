@@ -119,7 +119,7 @@ Edits of `Disc.iso` are saved in `Disc.iso.xml`:
 sacd-vfs [options] <source_dir> <mount_point>
 ```
 
-`sacd-vfs --help` lists the options. The Linux packages set them in `/etc/sacd-vfs/sacd-vfs.conf`; other
+`sacd-vfs --help` lists the options, and `sacd-vfs /help` on Windows. The Linux packages set them in `/etc/sacd-vfs/sacd-vfs.conf`; other
 options go in `EXTRA_OPTS` there.
 
 ## Internals
