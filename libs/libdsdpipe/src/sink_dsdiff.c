@@ -48,7 +48,7 @@ typedef struct dsdpipe_sink_dsdiff_ctx_s {
     char *base_path;                    /**< Base output path */
     bool write_dst;                     /**< Keep DST compression */
     bool edit_master;                   /**< Create edit master */
-    bool write_id3;                     /**< Write ID3 tag */
+    int id3_version;                     /**< Of the ID3 tags, 0 for none */
     uint8_t track_selection_count;      /**< Track count for edit master renumbering */
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
 
@@ -348,13 +348,14 @@ static int close_file(dsdpipe_sink_dsdiff_ctx_t *ctx)
 /**
  * @brief Store metadata as the ID3 tag of the file or of a track
  * @param track_index 0-based index of the track, or FILE_TAG
+ * @param version 3 for ID3v2.3 or 4 for ID3v2.4
  */
 static int set_id3_tag(dsdiff_t *handle, uint32_t track_index,
-                       const dsdpipe_metadata_t *metadata, uint8_t track_number)
+                       const dsdpipe_metadata_t *metadata, uint8_t track_number, int version)
 {
     uint8_t *data = NULL;
     size_t size = 0;
-    int result = dsdpipe_id3_render(metadata, track_number, &data, &size);
+    int result = dsdpipe_id3_render_version(metadata, track_number, version, &data, &size);
 
     if (result != DSDPIPE_OK) {
         return result;
@@ -430,14 +431,14 @@ static int create_dsdiff_file(dsdpipe_sink_dsdiff_ctx_t *ctx, const char *filena
     }
 
     /* Set ID3 tag if enabled */
-    if (ctx->write_id3) {
+    if (ctx->id3_version) {
         const dsdpipe_metadata_t *meta = metadata;
         if (!meta && ctx->have_album_metadata) {
             meta = &ctx->album_metadata;
         }
         if (meta) {
             return set_id3_tag(ctx->dsdiff_handle, FILE_TAG, meta,
-                               track_number > 0 ? track_number : 1);
+                               track_number > 0 ? track_number : 1, ctx->id3_version);
         }
     }
 
@@ -630,7 +631,7 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
         dsdiff_ctx->track_is_open = false;
 
         /* Write per-track ID3 tag if enabled */
-        if (result == DSDPIPE_OK && dsdiff_ctx->write_id3) {
+        if (result == DSDPIPE_OK && dsdiff_ctx->id3_version) {
             /* Override track numbering for edit master mode
              * Selection "1,2,3,5" becomes sequential "1/4, 2/4, 3/4, 4/4"
              * tracks_written is 0-indexed at this point (before increment) */
@@ -650,7 +651,8 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
             /* track_metadata contains both album and track info */
             result = set_id3_tag(dsdiff_ctx->dsdiff_handle,
                                  (uint32_t)dsdiff_ctx->tracks_written,
-                                 &dsdiff_ctx->track_metadata, sequential_track);
+                                 &dsdiff_ctx->track_metadata, sequential_track,
+                                 dsdiff_ctx->id3_version);
         }
     } else {
         /* Per-track mode: finalize and close file */
@@ -794,7 +796,7 @@ int dsdpipe_sink_dsdiff_create(dsdpipe_sink_t **sink,
     /* Store configuration */
     ctx->write_dst = config->opts.dsdiff.write_dst;
     ctx->edit_master = config->opts.dsdiff.edit_master;
-    ctx->write_id3 = config->opts.dsdiff.write_id3;
+    ctx->id3_version = config->opts.dsdiff.id3_version;
     ctx->track_filename_format = config->track_filename_format;
 
     /* Initialize metadata structures */

@@ -37,6 +37,8 @@ one window for all files.
 - **No padding between DSF tracks** is for players that click between tracks. The last milliseconds of
   a track move to the start of the next one. The last track, and one whose next track is not chosen,
   stay as they are.
+- **ID3v2.3** next to *Write ID3 tags* is for players that do not show the tags. A few texts that only
+  ID3v2.4 has, such as the mood, are left out.
 - Tags of an SACD image that were edited through `sacd-vfs` are used for the output and its names.
 - The cover is the one in the tags, or else an image next to the source: with the name of the source,
   `cover` or `folder`, as `.jpg`, `.jpeg` or `.png`. WAV files get no cover.

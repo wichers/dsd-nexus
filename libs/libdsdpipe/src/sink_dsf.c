@@ -36,7 +36,7 @@
 typedef struct dsdpipe_sink_dsf_ctx_s {
     /* Configuration */
     char *base_path;                    /**< Base output path */
-    bool write_id3;                     /**< Whether to write ID3 tags */
+    int id3_version;                     /**< Of the ID3 tags, 0 for none */
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
     bool no_padding;                    /**< Move an incomplete block group to the next track */
 
@@ -350,10 +350,10 @@ static int write_id3_tag(dsdpipe_sink_dsf_ctx_t *dsf_ctx)
     const dsdpipe_metadata_t *metadata = &dsf_ctx->track_metadata;
     uint8_t *data = NULL;
     size_t size = 0;
-    int result = dsdpipe_id3_render(metadata,
-                                    metadata->track_number > 0 ? metadata->track_number
-                                                               : dsf_ctx->current_track,
-                                    &data, &size);
+    int result = dsdpipe_id3_render_version(metadata,
+                                            metadata->track_number > 0 ? metadata->track_number
+                                                                       : dsf_ctx->current_track,
+                                            dsf_ctx->id3_version, &data, &size);
 
     if (result != DSDPIPE_OK) {
         return result;
@@ -384,7 +384,7 @@ static int dsf_sink_track_end(void *ctx, uint8_t track_number)
     (void)track_number;  /* Unused, we track current_track internally */
 
     /* Write ID3 metadata if enabled */
-    if (dsf_ctx->write_id3 && dsf_ctx->have_track_metadata) {
+    if (dsf_ctx->id3_version && dsf_ctx->have_track_metadata) {
         result = write_id3_tag(dsf_ctx);
     }
 
@@ -498,7 +498,7 @@ int dsdpipe_sink_dsf_create(dsdpipe_sink_t **sink,
     }
 
     /* Store configuration */
-    ctx->write_id3 = config->opts.dsf.write_id3;
+    ctx->id3_version = config->opts.dsf.id3_version;
     ctx->track_filename_format = config->track_filename_format;
     ctx->no_padding = config->opts.dsf.no_padding;
 

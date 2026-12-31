@@ -60,6 +60,7 @@ typedef struct {
     int flac_compression;
     int write_dst;
     int write_id3;
+    int id3_version;            /* 3 for ID3v2.3 or 4 for ID3v2.4 */
     int keep_pauses;
     int dsf_no_padding;
     int artist_flag;
@@ -85,6 +86,7 @@ enum {
     OPT_DECODE_DST,
     OPT_ID3,
     OPT_NO_ID3,
+    OPT_ID3_VERSION,
     OPT_PAUSES,
     OPT_DSF_NOPAD,
     OPT_XML,
@@ -129,6 +131,7 @@ static struct option long_options[] = {
     /* Metadata options */
     {"id3",         no_argument,       NULL, OPT_ID3},
     {"no-id3",      no_argument,       NULL, OPT_NO_ID3},
+    {"id3-version", required_argument, NULL, OPT_ID3_VERSION},
     /* Output directory options */
     {"artist",      no_argument,       NULL, 'A'},
     {"track-format", required_argument, NULL, OPT_TRACK_FORMAT},
@@ -191,7 +194,9 @@ static void print_convert_help(void)
 
     printf("Metadata Options:\n");
     printf("  -i, --id3               Write ID3v2 metadata tags (default)\n");
-    printf("  -n, --no-id3            Disable ID3v2 tags\n\n");
+    printf("  -n, --no-id3            Disable ID3v2 tags\n");
+    printf("  --id3-version <version> Version of the tags: 2.4 (default), or 2.3 for players\n");
+    printf("                          that cannot read 2.4\n\n");
 
     printf("Copy Options (PS3 drive or network address):\n");
     printf("  --save-iso <path>       Copy the whole disc to an ISO file at the same time.\n");
@@ -516,6 +521,8 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
     result = DSDPIPE_OK;
     int sink_count = 0;
 
+    dsdpipe_set_id3_version(pipe, opts->id3_version);
+
     /* Print sink (first, for immediate visibility) */
     if ((opts->out_formats & CLI_FORMAT_PRINT) && result == DSDPIPE_OK) {
         printf("\n[Sink %d] Text Metadata\n", ++sink_count);
@@ -821,6 +828,7 @@ int cmd_convert(int argc, char *argv[])
         .flac_compression = 5,
         .write_dst = 0,
         .write_id3 = 1,
+        .id3_version = 4,
         .artist_flag = 1,
         .track_format = DSDPIPE_TRACK_NUM_ARTIST_TITLE,
         .list_only = 0,
@@ -940,6 +948,16 @@ int cmd_convert(int argc, char *argv[])
         case 'n':
         case OPT_NO_ID3:
             opts.write_id3 = 0;
+            break;
+        case OPT_ID3_VERSION:
+            if (strcmp(optarg, "2.3") == 0) {
+                opts.id3_version = 3;
+            } else if (strcmp(optarg, "2.4") == 0) {
+                opts.id3_version = 4;
+            } else {
+                cli_error("Invalid ID3 version: %s (use 2.3 or 2.4)", optarg);
+                return 1;
+            }
             break;
 
         case OPT_SAVE_ISO:

@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief ID3v2.4 tag rendering from pipeline metadata
+ * @brief ID3v2 tag rendering from pipeline metadata
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -47,6 +47,11 @@ static const char *const s_dropped_keys[] = {
     "TYER", "TDAT", "TIME", "TORY", "TRDA", "TSIZ", "TENC", "TLEN",
 };
 
+/** Frames that ID3v2.3 does not have. The ones for sorting (TSOA, TSOP, TSOT) are used there too. */
+static const char *const s_v24_keys[] = {
+    "TDEN", "TDOR", "TDRL", "TDTG", "TIPL", "TMCL", "TMOO", "TPRO", "TSST",
+};
+
 static bool contains(const char *const *keys, size_t count, const char *key)
 {
     for (size_t i = 0; i < count; i++) {
@@ -65,6 +70,15 @@ static int add_other_text(void *ctx, const char *key, const char *value)
         contains(s_dropped_keys, sizeof(s_dropped_keys) / sizeof(s_dropped_keys[0]), key)) {
         return 0;
     }
+    if (writer->version == 3 &&
+        contains(s_v24_keys, sizeof(s_v24_keys) / sizeof(s_v24_keys[0]), key)) {
+        if (strcmp(key, "TDOR") == 0) {
+            char year[5];
+            sa_strlcpy(year, value, sizeof(year));
+            dsd_id3_add_text(writer, "TORY", year);
+        }
+        return 0;
+    }
     if (strncmp(key, "TXXX:", 5) == 0) {
         dsd_id3_add_user_text(writer, key + 5, value);
     } else if (key[0] == 'T' && strlen(key) == 4) {
@@ -73,14 +87,44 @@ static int add_other_text(void *ctx, const char *key, const char *value)
     return 0;
 }
 
+static void add_date(dsd_id3_writer_t *writer, const dsdpipe_metadata_t *metadata)
+{
+    const bool has_day = metadata->month > 0 && metadata->day > 0;
+    char year[8], text[32];
+
+    if (metadata->year == 0) {
+        return;
+    }
+    snprintf(year, sizeof(year), "%04d", metadata->year);
+
+    if (writer->version == 3) {
+        dsd_id3_add_text(writer, "TYER", year);
+        if (has_day) {
+            snprintf(text, sizeof(text), "%02d%02d", metadata->day, metadata->month);
+            dsd_id3_add_text(writer, "TDAT", text);
+        }
+    } else if (has_day) {
+        snprintf(text, sizeof(text), "%s-%02d-%02d", year, metadata->month, metadata->day);
+        dsd_id3_add_text(writer, "TDRC", text);
+    } else {
+        dsd_id3_add_text(writer, "TDRC", year);
+    }
+}
+
 /*============================================================================
- * Public API
+ * Rendering
  *============================================================================*/
 
 int dsdpipe_id3_render(const dsdpipe_metadata_t *metadata,
                         uint8_t track_number,
                         uint8_t **out_data,
                         size_t *out_size)
+{
+    return dsdpipe_id3_render_version(metadata, track_number, 4, out_data, out_size);
+}
+
+int dsdpipe_id3_render_version(const dsdpipe_metadata_t *metadata, uint8_t track_number,
+                               int version, uint8_t **out_data, size_t *out_size)
 {
     char tmp[64];
 
@@ -89,7 +133,7 @@ int dsdpipe_id3_render(const dsdpipe_metadata_t *metadata,
     }
 
     dsd_id3_writer_t writer;
-    dsd_id3_begin(&writer);
+    dsd_id3_begin(&writer, version);
 
     /* TIT2: Track title */
     if (metadata->track_title && metadata->track_title[0]) {
@@ -154,15 +198,7 @@ int dsdpipe_id3_render(const dsdpipe_metadata_t *metadata,
         dsd_id3_add_text(&writer, "TCON", metadata->genre);
     }
 
-    /* TDRC: Recording date (ISO 8601) */
-    if (metadata->year > 0) {
-        if (metadata->month > 0 && metadata->day > 0) {
-            snprintf(tmp, sizeof(tmp), "%04d-%02d-%02d", metadata->year, metadata->month, metadata->day);
-        } else {
-            snprintf(tmp, sizeof(tmp), "%04d", metadata->year);
-        }
-        dsd_id3_add_text(&writer, "TDRC", tmp);
-    }
+    add_date(&writer, metadata);
 
     /* TRCK: Track number/total */
     if (metadata->track_total > 0) {

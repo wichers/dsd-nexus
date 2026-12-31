@@ -22,6 +22,8 @@
   still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
   extract window is available during the copy.
 - **Network input:** `dsdctl convert` accepts the address of a PS3 server, such as `192.168.1.10:2002`.
+- **ID3v2.3 tags:** `dsdctl convert --id3-version 2.3`, a choice next to *Write ID3 tags* in Nexus Forge and
+  `dsdpipe_set_id3_version()` are for players that cannot read ID3v2.4, which stays the default.
 - **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and
   `dsdpipe_set_keep_pauses()` keep what is between two tracks, such as applause. It becomes the end of the
   track before it. In an Edit Master the track markers leave the pause out.
@@ -37,6 +39,7 @@
 
 ### Fixed
 
+- **Tags:** the day and month in an ID3v2.3 tag were lost; only the year was read.
 - **CUE:** the times were positions on the disc. Next to an Edit Master they were wrong if the disc has
   pauses or if only some tracks were converted.
 - **CUE:** without an Edit Master it named an audio file that does not exist. It now lists the file of each

@@ -198,6 +198,7 @@ dsdpipe_t *dsdpipe_create(void)
     pipe->pcm_quality = DSDPIPE_PCM_QUALITY_NORMAL;
     pipe->pcm_use_fp64 = false;
     pipe->track_filename_format = DSDPIPE_TRACK_NUM_TITLE;  /* Default format */
+    pipe->id3_version = 4;
 
     /* Initialize track selection */
     if (dsdpipe_track_selection_init(&pipe->tracks) != DSDPIPE_OK) {
@@ -681,7 +682,7 @@ int dsdpipe_add_sink_dsf(dsdpipe_t *pipe, const char *output_path, bool write_id
     config.type = DSDPIPE_SINK_DSF;
     config.path = (char *)output_path;
     config.track_filename_format = pipe->track_filename_format;
-    config.opts.dsf.write_id3 = write_id3;
+    config.opts.dsf.id3_version = write_id3 ? pipe->id3_version : 0;
     config.opts.dsf.no_padding = pipe->dsf_no_padding;
 
     dsdpipe_sink_t *sink = NULL;
@@ -702,7 +703,7 @@ int dsdpipe_add_sink_dsdiff(dsdpipe_t *pipe, const char *output_path,
     config.track_filename_format = pipe->track_filename_format;
     config.opts.dsdiff.write_dst = write_dst;
     config.opts.dsdiff.edit_master = edit_master;
-    config.opts.dsdiff.write_id3 = write_id3;
+    config.opts.dsdiff.id3_version = write_id3 ? pipe->id3_version : 0;
 
     dsdpipe_sink_t *sink = NULL;
     int result = dsdpipe_sink_dsdiff_create(&sink, &config);
@@ -852,7 +853,8 @@ int dsdpipe_add_sink_id3(dsdpipe_t *pipe, const char *output_path, bool per_trac
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    int result = dsdpipe_sink_id3_create(sink, per_track, pipe->track_filename_format);
+    int result = dsdpipe_sink_id3_create(sink, per_track, pipe->track_filename_format,
+                                         pipe->id3_version);
     return dsdpipe_add_sink(pipe, sink, result, "ID3");
 }
 
@@ -926,6 +928,16 @@ int dsdpipe_set_dsf_no_padding(dsdpipe_t *pipe, bool no_padding)
     }
 
     pipe->dsf_no_padding = no_padding;
+    return DSDPIPE_OK;
+}
+
+int dsdpipe_set_id3_version(dsdpipe_t *pipe, int version)
+{
+    if (!pipe || (version != 3 && version != 4)) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    pipe->id3_version = version;
     return DSDPIPE_OK;
 }
 

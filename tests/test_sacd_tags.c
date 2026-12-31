@@ -429,6 +429,8 @@ static void test_other_text_frames_are_copied(void **state)
     dsdpipe_metadata_t metadata = read_metadata(DSF, "out/01.dsf", 1);
     assert_string_equal(metadata.track_message, "A remark");
     assert_int_equal(metadata.year, 1999);
+    assert_int_equal(metadata.month, 12);
+    assert_int_equal(metadata.day, 31);
     assert_string_equal(dsdpipe_metadata_get_tag(&metadata, "TIT1"), "Grouping text");
     assert_string_equal(dsdpipe_metadata_get_tag(&metadata, "TXXX:Mood"), "Blue");
     assert_null(dsdpipe_metadata_get_tag(&metadata, "TLEN"));
@@ -443,6 +445,46 @@ static void test_other_text_frames_are_copied(void **state)
         assert_int_equal(count_in_file("out/01.flac", "A remark"), 1);
         assert_int_equal(count_in_file("out/01.flac", "Not the title"), 0);
         assert_int_equal(count_in_file("out/01.flac", "Odd"), 0);
+    }
+}
+
+static void test_id3v23_in_every_output(void **state)
+{
+    static const char *const files[] = {
+        "out/01.dsf", "out/01.dff", "master/Artist - Album.dff", "out/01.id3",
+    };
+    tag_t tag;
+    (void)state;
+
+    tag_begin(&tag, 4);
+    add_text(&tag, "TIT2", NULL, "Title");
+    add_text(&tag, "TPE2", NULL, "Artist");
+    add_text(&tag, "TALB", NULL, "Album");
+    add_text(&tag, "TDRC", NULL, "1999-12-31");
+    add_text(&tag, "TDOR", NULL, "1965-03-01");
+    add_text(&tag, "TMOO", NULL, "Blue");
+    add_text(&tag, "TSOA", NULL, "Album, The");
+    write_tagged_dsf("in.dsf", &tag);
+
+    dsdpipe_t *pipe = open_source(DSF, "in.dsf");
+    assert_int_equal(dsdpipe_set_id3_version(pipe, 2), DSDPIPE_ERROR_INVALID_ARG);
+    assert_int_equal(dsdpipe_set_id3_version(pipe, 3), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", true), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "out", false, false, true), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "master", false, true, true), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_id3(pipe, "out", true), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        assert_true(count_in_file(files[i], "ID3\3\0") > 0);
+        assert_int_equal(count_in_file(files[i], "ID3\4\0"), 0);
+        assert_true(count_in_file(files[i], "TYER\0\0\0\6\0\0\0" "1999") > 0);
+        assert_true(count_in_file(files[i], "TDAT\0\0\0\6\0\0\0" "3112") > 0);
+        assert_true(count_in_file(files[i], "TORY\0\0\0\6\0\0\0" "1965\0") > 0);
+        assert_true(count_in_file(files[i], "Album, The") > 0);
+        assert_int_equal(count_in_file(files[i], "TDRC"), 0);
+        assert_int_equal(count_in_file(files[i], "TDOR"), 0);
+        assert_int_equal(count_in_file(files[i], "TMOO"), 0);
     }
 }
 
@@ -687,6 +729,7 @@ int main(void)
         tag_test(test_picture_without_texts_keeps_the_disc_texts),
         tag_test(test_damaged_sidecar),
         tag_test(test_other_text_frames_are_copied),
+        tag_test(test_id3v23_in_every_output),
         tag_test(test_picture_goes_to_every_output),
         tag_test(test_choice_of_the_picture),
         tag_test(test_damaged_pictures_are_skipped),

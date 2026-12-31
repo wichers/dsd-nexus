@@ -720,6 +720,20 @@ int DSDPIPE_API dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64);
 int DSDPIPE_API dsdpipe_set_dsf_no_padding(dsdpipe_t *pipe, bool no_padding);
 
 /**
+ * @brief Choose the version of the ID3 tags
+ *
+ * Some players only read ID3v2.3. It has no frame for some texts of ID3v2.4,
+ * such as the mood; these are left out.
+ *
+ * Applies to DSF, DSDIFF and ID3 sinks that are added after this call.
+ *
+ * @param pipe Pipeline handle
+ * @param version 3 for ID3v2.3 or 4 for ID3v2.4 (default)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_id3_version(dsdpipe_t *pipe, int version);
+
+/**
  * @brief Set track filename format for output sinks
  *
  * Controls how track filenames are generated from metadata.

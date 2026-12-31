@@ -140,7 +140,15 @@ QWidget *OutputOptionsWidget::createDsdOptions()
     m_chkWriteDst = new QCheckBox(tr("Keep DST compression"), group);
     m_chkWriteDst->setToolTip(tr("Makes DSDIFF files and edit masters smaller, but not every "
                                  "player can play them."));
-    layout->addWidget(m_chkWriteId3);
+    m_cboId3Version = new QComboBox(group);
+    m_cboId3Version->setObjectName("id3Version");
+    m_cboId3Version->addItem(tr("ID3v2.4"), 4);
+    m_cboId3Version->addItem(tr("ID3v2.3"), 3);
+    m_cboId3Version->setToolTip(tr("Choose ID3v2.3 if a player does not show the tags."));
+    auto *id3 = new QHBoxLayout();
+    id3->addWidget(m_chkWriteId3, 1);
+    id3->addWidget(m_cboId3Version);
+    layout->addLayout(id3);
     layout->addWidget(m_chkWriteDst);
     m_chkDsfNoPadding = new QCheckBox(tr("No padding between DSF tracks"), group);
     m_chkDsfNoPadding->setToolTip(tr("For players that click between tracks. The last milliseconds "
@@ -202,6 +210,7 @@ void OutputOptionsWidget::setParameters(const DsdPipeParameters &param)
     select(m_cboSampleRate, param.pcmSampleRate);
     m_spinFlacCompression->setValue(param.flacCompression);
     m_chkWriteId3->setChecked(param.writeId3);
+    select(m_cboId3Version, param.id3Version);
     m_chkWriteDst->setChecked(param.writeDst);
     m_chkKeepPauses->setChecked(param.keepPauses);
     m_chkDsfNoPadding->setChecked(param.dsfNoPadding);
@@ -220,6 +229,7 @@ DsdPipeParameters OutputOptionsWidget::parameters() const
     param.pcmSampleRate = m_cboSampleRate->currentData().toInt();
     param.flacCompression = m_spinFlacCompression->value();
     param.writeId3 = m_chkWriteId3->isChecked();
+    param.id3Version = m_cboId3Version->currentData().toInt();
     param.writeDst = m_chkWriteDst->isChecked();
     param.keepPauses = m_chkKeepPauses->isChecked();
     param.dsfNoPadding = m_chkDsfNoPadding->isChecked();
@@ -247,6 +257,7 @@ void OutputOptionsWidget::updateEnabled()
     m_chkDsfNoPadding->setEnabled(chosen & DSD_FORMAT_DSF);
     m_chkWriteId3->setEnabled(chosen & (DSD_FORMAT_DSF | DSD_FORMAT_DSDIFF
                                         | DSD_FORMAT_EDIT_MASTER));
+    m_cboId3Version->setEnabled(m_chkWriteId3->isEnabled() && m_chkWriteId3->isChecked());
     emit changed();
 }
 
@@ -276,6 +287,7 @@ DsdPipeParameters OutputOptionsWidget::defaults()
     param.flacCompression = settings.value("options/default_flac_compression",
                                            param.flacCompression).toInt();
     param.writeId3 = settings.value("options/default_write_id3", param.writeId3).toBool();
+    param.id3Version = settings.value("options/default_id3_version", param.id3Version).toInt();
     param.writeDst = settings.value("options/default_write_dst", param.writeDst).toBool();
     param.keepPauses = settings.value("options/default_keep_pauses", param.keepPauses).toBool();
     param.dsfNoPadding = settings.value("options/default_dsf_no_padding",
@@ -298,6 +310,7 @@ void OutputOptionsWidget::saveDefaults(const DsdPipeParameters &param)
     settings.setValue("options/default_pcm_samplerate", param.pcmSampleRate);
     settings.setValue("options/default_flac_compression", param.flacCompression);
     settings.setValue("options/default_write_id3", param.writeId3);
+    settings.setValue("options/default_id3_version", param.id3Version);
     settings.setValue("options/default_write_dst", param.writeDst);
     settings.setValue("options/default_keep_pauses", param.keepPauses);
     settings.setValue("options/default_dsf_no_padding", param.dsfNoPadding);

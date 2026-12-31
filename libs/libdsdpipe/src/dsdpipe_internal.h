@@ -324,13 +324,13 @@ typedef struct dsdpipe_sink_config_s {
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
     union {
         struct {
-            bool write_id3;         /**< Write ID3 tag */
+            int id3_version;        /**< Of the ID3 tags, 0 for none */
             bool no_padding;        /**< See dsdpipe_set_dsf_no_padding() */
         } dsf;
         struct {
             bool write_dst;         /**< Keep DST compression */
             bool edit_master;       /**< Create edit master */
-            bool write_id3;         /**< Write ID3 tag */
+            int id3_version;        /**< Of the ID3 tags, 0 for none */
         } dsdiff;
         struct {
             int bit_depth;          /**< PCM bit depth */
@@ -472,6 +472,7 @@ struct dsdpipe_s {
     dsdpipe_track_format_t track_filename_format;  /**< Track filename format */
 
     bool dsf_no_padding;            /**< Applied to every DSF sink that is added */
+    int id3_version;                /**< Applied to every sink with ID3 tags that is added */
 
     /* Progress */
     dsdpipe_progress_cb progress_callback; /**< Progress callback */
@@ -644,7 +645,14 @@ int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename,
  * @brief Create ID3 tag file sink
  */
 int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track,
-                            dsdpipe_track_format_t name_format);
+                            dsdpipe_track_format_t name_format, int version);
+
+/**
+ * @brief As dsdpipe_id3_render(), with a choice of the version
+ * @param version 3 for ID3v2.3 or 4 for ID3v2.4
+ */
+int dsdpipe_id3_render_version(const dsdpipe_metadata_t *metadata, uint8_t track_number,
+                               int version, uint8_t **out_data, size_t *out_size);
 
 /**
  * @brief Destroy sink (may be NULL)

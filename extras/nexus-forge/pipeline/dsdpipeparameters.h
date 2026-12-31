@@ -70,6 +70,7 @@ struct DsdPipeParameters {
     // DSD options
     bool writeDst;              ///< Preserve DST compression (DSDIFF output)
     bool writeId3;              ///< Write ID3v2 metadata tags
+    int id3Version;             ///< 3 for ID3v2.3 or 4 for ID3v2.4
 
     // Output naming
     int trackFormat;            ///< DSDPIPE_TRACK_NUM_ONLY/NUM_TITLE/NUM_ARTIST_TITLE

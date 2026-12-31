@@ -200,6 +200,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     emit outputDirChosen(finalOutputDir);
 
     /* === Add sinks === */
+    dsdpipe_set_id3_version(m_pipe, param.id3Version);
     if (param.outputFormats & DSD_FORMAT_DSF) {
         dsdpipe_set_dsf_no_padding(m_pipe, param.dsfNoPadding);
         rc = dsdpipe_add_sink_dsf(m_pipe, outDir.constData(), param.writeId3);

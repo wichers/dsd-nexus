@@ -18,7 +18,10 @@
 
 /**
  * @file dsd_id3.h
- * @brief Writer for ID3v2.4 tags with UTF-8 text frames and a cover
+ * @brief Writer for ID3v2.3 and ID3v2.4 tags with text frames and a cover
+ *
+ * ID3v2.4 tags have UTF-8 texts. ID3v2.3 does not know those: texts are ISO-8859-1 if they are
+ * plain ASCII, which every player reads, and UTF-16 with a byte order mark if not.
  *
  * The setters of id3v2lib write ISO-8859-1 or UTF-16 and keep one frame per id,
  * which leaves no room for a second user-defined text.
@@ -36,11 +39,15 @@
 /** A tag in the making. It remembers a failure, so only dsd_id3_finish() needs a check. */
 typedef struct dsd_id3_writer_s {
     ID3v2_Tag *tag;
+    int version;
     bool failed;
 } dsd_id3_writer_t;
 
-/** Start a tag, end it with dsd_id3_finish() */
-void dsd_id3_begin(dsd_id3_writer_t *writer);
+/**
+ * Start a tag, end it with dsd_id3_finish().
+ * @param version 3 or 4. The caller only adds frames that this version has.
+ */
+void dsd_id3_begin(dsd_id3_writer_t *writer, int version);
 
 /**
  * Add a text frame.

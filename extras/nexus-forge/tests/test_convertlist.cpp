@@ -40,6 +40,7 @@ private slots:
     void showsEveryState();
     void keepsPauses();
     void movesPadding();
+    void writesId3Version();
     void convertsWhileCopying();
     void failsWithTheCopy();
     void stopsWithoutTheCopy();
@@ -143,6 +144,21 @@ void TestConvertList::movesPadding()
     QCOMPARE(moved.size(), 2);
     QCOMPARE(plain.at(0) - moved.at(0), qint64(2 * 4096));
     QCOMPARE(moved.at(1), plain.at(1));
+}
+
+void TestConvertList::writesId3Version()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    QCOMPARE(sizesWithSavedOptions(task(*m_dir, path, DSD_FORMAT_DSF, "v24")).size(), 2);
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF, "v23");
+    param.id3Version = 3;
+    QCOMPARE(sizesWithSavedOptions(param).size(), 2);
+
+    const auto count = [this](const QString &folder, const char *header) {
+        return contents(filesIn(m_dir->filePath(folder), "dsf").first()).count(QByteArray(header, 4));
+    };
+    QCOMPARE(count("v24", "ID3\4"), 1);
+    QCOMPARE(count("v23", "ID3\3"), 1);
 }
 
 void TestConvertList::convertsWhileCopying()

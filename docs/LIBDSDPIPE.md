@@ -221,7 +221,19 @@ The audio of a DSF file is a number of whole blocks (`DSF_BLOCK_SIZE_PER_CHANNEL
 - The texts of a track's tag come before those of the album's tag.
 - `TXXX:Comment` is the track message if the tag has no `COMM`, because libsacdvfs stores it there.
 
-`src/id3_render.c` writes ID3v2.4 tags through `libs/libdsdid3`, which libsacdvfs shares. Text frames without a field in `dsdpipe_metadata_t` are copied, except those that ID3v2.4 dropped or that describe the old file (`s_dropped_keys`). A FLAC file gets the `TXXX` ones as `NAME=value`.
+- The date of an ID3v2.3 tag is `TYER` with `TDAT`; it replaces `TDRC` if a tag has both.
+
+`src/id3_render.c` writes tags through `libs/libdsdid3`, which libsacdvfs shares. Text frames without a field in `dsdpipe_metadata_t` are copied, except those that ID3v2.4 dropped or that describe the old file (`s_dropped_keys`). A FLAC file gets the `TXXX` ones as `NAME=value`.
+
+`dsdpipe_set_id3_version()` chooses the version for the DSF, DSDIFF and ID3 sinks that are added after it. `dsdpipe_id3_render()` always writes ID3v2.4, and so does libsacdvfs.
+
+| | ID3v2.4 (default) | ID3v2.3 |
+|---|---|---|
+| Texts | UTF-8 | ISO-8859-1 if they are plain ASCII, otherwise UTF-16 with a byte order mark |
+| Date | `TDRC` | `TYER`, and `TDAT` if day and month are known |
+| Original date | `TDOR` | `TORY`, only the year |
+| Frames that ID3v2.3 does not have (`s_v24_keys`) | Copied | Left out |
+| Frames for sorting (`TSOA`, `TSOP`, `TSOT`) | Copied | Copied: not in the standard, but common |
 
 ## API Summary
 
@@ -244,6 +256,7 @@ int dsdpipe_select_all_tracks(pipe);
 
 // Sinks
 int dsdpipe_set_dsf_no_padding(pipe, no_padding);     // before adding the sink
+int dsdpipe_set_id3_version(pipe, version);           // 3 or 4, before adding the sink
 int dsdpipe_add_sink_dsf(pipe, path, write_id3);
 int dsdpipe_add_sink_dsdiff(pipe, path, write_dst, edit_master, write_id3);
 int dsdpipe_add_sink_wav(pipe, path, bit_depth, sample_rate);
@@ -307,7 +320,7 @@ libs/libdsdpipe/
     ├── metadata_tags.c     # Metadata tag storage
     ├── cover_file.c        # Cover in a file next to the source
     ├── id3_parser.c        # ID3v2 tag to metadata
-    ├── id3_render.c        # Metadata to ID3v2.4 tag
+    ├── id3_render.c        # Metadata to ID3v2 tag
     ├── source_sacd.c       # SACD ISO source
     ├── source_dsdiff.c     # DSDIFF source
     ├── source_dsf.c        # DSF source
