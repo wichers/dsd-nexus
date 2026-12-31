@@ -68,6 +68,7 @@ static void print_info_help(void)
     printf("  SACD ISO images (.iso)\n");
     printf("  DSF files (.dsf)\n");
     printf("  DSDIFF files (.dff, .dsdiff)\n");
+    printf("  PS3 drives (/dev/sr0, D:) and PS3 network addresses (host:port)\n");
     printf("\n");
     printf("Examples:\n");
     printf("  dsdctl info album.iso\n");
@@ -75,6 +76,7 @@ static void print_info_help(void)
     printf("  dsdctl info --json album.iso\n");
     printf("  dsdctl info -a multichannel album.iso\n");
     printf("  dsdctl info -v album.iso\n");
+    printf("  dsdctl info 192.168.1.10:2002\n");
 }
 
 /* ==========================================================================
@@ -287,7 +289,8 @@ static int do_info(const info_opts_t *opts)
     switch (in_type) {
     case CLI_INPUT_SACD:
     case CLI_INPUT_PS3_DEVICE:
-        /* Before the pipeline has the drive open */
+    case CLI_INPUT_NETWORK:
+        /* Before the pipeline has the drive or the connection open */
         if (cli_read_disc(opts->input_path, NULL, &disc) != 0) {
             cli_error("Failed to read the disc: %s", opts->input_path);
             dsdpipe_destroy(pipe);

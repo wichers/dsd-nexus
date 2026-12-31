@@ -42,7 +42,7 @@ static void print_version(void)
 {
     printf("dsdctl %s\n", DSD_NEXUS_VERSION_STRING);
     printf("Copyright (c) 2024-2026\n");
-    printf("License: MIT\n");
+    printf("License: LGPL-2.1-or-later\n");
 }
 
 static void print_usage(const char *prog)

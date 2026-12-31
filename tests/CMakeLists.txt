@@ -127,7 +127,8 @@ target_include_directories(test_dsdctl PRIVATE ${DSDCTL_DIR} ${CMAKE_BINARY_DIR}
 # The images take a lot of space, so they are only there while the test runs
 set(SPEC_IMAGES_DIR ${CMAKE_BINARY_DIR}/tests/sacd-spec)
 add_unit_test(test_spec_images spec_images.c sha256.c virtual_files.c dsdpipe_fixtures.c iso_builder.c
-    ${DSDCTL_DIR}/cli_common.c ${DSDCTL_DIR}/cli_copy.c ${DSDCTL_DIR}/cmd_convert.c)
+    ${DSDCTL_DIR}/cli_common.c ${DSDCTL_DIR}/cli_copy.c ${DSDCTL_DIR}/cmd_convert.c
+    ${DSDCTL_DIR}/cmd_info.c)
 target_include_directories(test_spec_images PRIVATE ${DSDCTL_DIR} ${CMAKE_BINARY_DIR}/include)
 target_compile_definitions(test_spec_images PRIVATE SPEC_IMAGES_DIR="${SPEC_IMAGES_DIR}")
 add_test(NAME unpack_spec_images COMMAND ${CMAKE_COMMAND}
