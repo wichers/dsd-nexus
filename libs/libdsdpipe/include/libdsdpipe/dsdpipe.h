@@ -924,7 +924,7 @@ bool DSDPIPE_API dsdpipe_is_cancelled(dsdpipe_t *pipe);
 /*============================================================================
  * Playback
  *
- * Reads a source as PCM from any position, for players. Set the source and the
+ * Reads a source as PCM or DSD from any position, for players. Set the source and the
  * PCM settings first, and add no sinks:
  *
  *     dsdpipe_play_start(pipe, &format);
@@ -955,6 +955,19 @@ bool DSDPIPE_API dsdpipe_is_cancelled(dsdpipe_t *pipe);
  *         converted to the rate of dsdpipe_set_pcm_sample_rate(), another error code otherwise
  */
 int DSDPIPE_API dsdpipe_play_start(dsdpipe_t *pipe, dsdpipe_format_t *format);
+
+/**
+ * @brief Prepare the source for playback without conversion, for devices that play DSD
+ *
+ * Takes the place of dsdpipe_play_start(). DST is decompressed; the PCM settings have no
+ * effect. The samples are those that a conversion writes to a DSDIFF file: one byte for
+ * each channel in turn, with the first bit in the most significant place.
+ *
+ * @param pipe Pipeline handle
+ * @param format Receives the format of the samples: DSDPIPE_FORMAT_DSD_RAW
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_play_start_dsd(dsdpipe_t *pipe, dsdpipe_format_t *format);
 
 /**
  * @brief Choose what dsdpipe_play_read() returns next

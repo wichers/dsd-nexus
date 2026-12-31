@@ -146,7 +146,8 @@ The progress callback runs on the calling thread after every step. `dsdpipe_prog
 ## Playback
 
 `dsdpipe_play_start()`, `dsdpipe_play_seek()`, `dsdpipe_play_read()` and `dsdpipe_play_stop()` give a player the
-audio as PCM, from any position in a track (`play.c`).
+audio as PCM, from any position in a track (`play.c`). With `dsdpipe_play_start_dsd()` instead of the first one, it
+is DSD without conversion.
 
 - Playback is a run with one sink that keeps the samples in memory. `dsdpipe_play_read()` takes the place of the
   reader thread and does one step of `DSDPIPE_STEP_SIZE` frames, so decoding and conversion are those of
@@ -156,6 +157,8 @@ audio as PCM, from any position in a track (`play.c`).
 - Positions are whole frames. Sources find them with `seek_frame`.
 - After the end of a track, seek to the start of the next one. The two join without a gap with
   `dsdpipe_set_keep_pauses()`.
+- DSD has the byte order of a DSDIFF file: one byte for each channel in turn, with the first bit in the highest place.
+  DST is decompressed. The PCM settings have no effect.
 - Damaged frames are silent. Reading fails if nothing between the position and the end of the track was usable.
 - Playback cannot be combined with sinks. The metadata has to be read before it starts.
 

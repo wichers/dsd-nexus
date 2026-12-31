@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief Reading a source as PCM from any position, for players
+ * @brief Reading a source as PCM or DSD from any position, for players
  * Playback is a run whose only sink keeps the samples in memory. The caller
  * takes the place of the reader thread and asks for one step at a time.
  *
@@ -32,9 +32,10 @@
 #define PLAY_MAX_FRAMES (DSDPIPE_STEP_SIZE + 2)
 
 struct dsdpipe_play_s {
-    uint8_t *pcm;                   /**< Samples of the last step */
-    size_t pcm_size;
-    size_t pcm_capacity;
+    bool is_dsd;                    /**< Not converted, so that frames around the track are not needed */
+    uint8_t *samples;               /**< Samples of the last step */
+    size_t size;
+    size_t capacity;
     dsdpipe_buffer_t *before;       /**< Frame in front of the position, until it is converted */
     uint64_t first_frame;           /**< Position of the last seek */
     bool has_position;
@@ -48,19 +49,19 @@ struct dsdpipe_play_s {
 
 static uint32_t memory_sink_get_capabilities(void *ctx)
 {
-    (void)ctx;
-    return DSDPIPE_SINK_CAP_PCM;
+    const dsdpipe_play_t *play = (const dsdpipe_play_t *)ctx;
+    return play->is_dsd ? DSDPIPE_SINK_CAP_DSD : DSDPIPE_SINK_CAP_PCM;
 }
 
 static int memory_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
 {
     dsdpipe_play_t *play = (dsdpipe_play_t *)ctx;
 
-    if (buffer->size > play->pcm_capacity - play->pcm_size) {
+    if (buffer->size > play->capacity - play->size) {
         return DSDPIPE_ERROR_INTERNAL;
     }
-    memcpy(play->pcm + play->pcm_size, buffer->data, buffer->size);
-    play->pcm_size += buffer->size;
+    memcpy(play->samples + play->size, buffer->data, buffer->size);
+    play->size += buffer->size;
     return DSDPIPE_OK;
 }
 
@@ -90,7 +91,7 @@ static int fail(dsdpipe_t *pipe, int result)
     return result;
 }
 
-int dsdpipe_play_start(dsdpipe_t *pipe, dsdpipe_format_t *format)
+static int start(dsdpipe_t *pipe, dsdpipe_format_t *format, bool is_dsd)
 {
     if (!pipe || !format) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -117,6 +118,7 @@ int dsdpipe_play_start(dsdpipe_t *pipe, dsdpipe_format_t *format)
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
+    play->is_dsd = is_dsd;
     sink->ops = &s_memory_sink_ops;
     sink->ctx = play;
     pipe->sinks[pipe->sink_count++] = sink;
@@ -125,10 +127,16 @@ int dsdpipe_play_start(dsdpipe_t *pipe, dsdpipe_format_t *format)
 
     int result = dsdpipe_setup_run(pipe);
     if (result == DSDPIPE_OK) {
-        *format = pipe->dsd2pcm->output_format;
-        play->pcm_capacity = PLAY_MAX_FRAMES * dsdpipe_pcm_frame_bytes(format);
-        play->pcm = (uint8_t *)sa_malloc(play->pcm_capacity);
-        if (!play->pcm) {
+        if (is_dsd) {
+            *format = pipe->source.format;
+            format->type = DSDPIPE_FORMAT_DSD_RAW;
+            play->capacity = PLAY_MAX_FRAMES * dsdpipe_dsd_frame_bytes(format);
+        } else {
+            *format = pipe->dsd2pcm->output_format;
+            play->capacity = PLAY_MAX_FRAMES * dsdpipe_pcm_frame_bytes(format);
+        }
+        play->samples = (uint8_t *)sa_malloc(play->capacity);
+        if (!play->samples) {
             result = DSDPIPE_ERROR_OUT_OF_MEMORY;
             dsdpipe_set_error(pipe, result, NULL);
         }
@@ -141,6 +149,16 @@ int dsdpipe_play_start(dsdpipe_t *pipe, dsdpipe_format_t *format)
     dsdpipe_init_progress(pipe);
     pipe->track_log = &play->log;
     return DSDPIPE_OK;
+}
+
+int dsdpipe_play_start(dsdpipe_t *pipe, dsdpipe_format_t *format)
+{
+    return start(pipe, format, false);
+}
+
+int dsdpipe_play_start_dsd(dsdpipe_t *pipe, dsdpipe_format_t *format)
+{
+    return start(pipe, format, true);
 }
 
 int dsdpipe_play_seek(dsdpipe_t *pipe, uint8_t track_number, uint64_t frame)
@@ -168,7 +186,11 @@ int dsdpipe_play_seek(dsdpipe_t *pipe, uint8_t track_number, uint64_t frame)
         result = DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    if (result == DSDPIPE_OK && frame == 0) {
+    if (play->is_dsd) {
+        if (result == DSDPIPE_OK && frame > 0) {
+            result = source->ops->seek_frame(source->ctx, frame);
+        }
+    } else if (result == DSDPIPE_OK && frame == 0) {
         result = dsdpipe_read_outside_frame(pipe, DSDPIPE_FRAME_BEFORE, &play->before);
     } else if (result == DSDPIPE_OK) {
         play->before = dsdpipe_buffer_alloc(pipe->dsd_pool);
@@ -223,9 +245,12 @@ static int read_step(dsdpipe_t *pipe, dsdpipe_buffer_t **frames, size_t *count)
         int result = source->ops->read_frame(source->ctx, buffer);
         if (result == DSDPIPE_END_OF_TRACK) {
             dsdpipe_buffer_unref(buffer);
+            play->at_end = true;
+            if (play->is_dsd) {
+                return DSDPIPE_OK;
+            }
             result = dsdpipe_read_outside_frame(pipe, DSDPIPE_FRAME_AFTER, &frames[*count]);
             *count += (result == DSDPIPE_OK);
-            play->at_end = true;
             return result;
         }
         if (result != DSDPIPE_OK) {
@@ -264,9 +289,9 @@ int dsdpipe_play_read(dsdpipe_t *pipe, const void **samples, size_t *size)
     dsdpipe_buffer_t *decoded[PLAY_MAX_FRAMES];
     size_t count = 0;
 
-    play->pcm_size = 0;
+    play->size = 0;
     int result = read_step(pipe, frames, &count);
-    if (result == DSDPIPE_OK) {
+    if (result == DSDPIPE_OK && count > 0) {
         result = dsdpipe_process_batch(pipe, frames, decoded, count);
     }
     dsdpipe_buffers_unref(frames, count);
@@ -287,8 +312,8 @@ int dsdpipe_play_read(dsdpipe_t *pipe, const void **samples, size_t *size)
         return fail(pipe, result);
     }
 
-    *samples = play->pcm;
-    *size = play->pcm_size;
+    *samples = play->samples;
+    *size = play->size;
     return DSDPIPE_OK;
 }
 
@@ -300,7 +325,7 @@ void dsdpipe_play_stop(dsdpipe_t *pipe)
 
     drop_before(pipe->play);
     dsdpipe_release_run(pipe);
-    sa_free(pipe->play->pcm);
+    sa_free(pipe->play->samples);
     sa_freep(&pipe->play);
     pipe->track_log = NULL;
     pipe->state = DSDPIPE_STATE_CONFIGURED;

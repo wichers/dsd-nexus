@@ -33,6 +33,7 @@
 
 #define FRAME_SAMPLES (DSD64_RATE / FRAME_RATE)
 #define PCM_FRAME_BYTES (DSD64_RATE / 32 / FRAME_RATE * 2 * sizeof(float))
+#define DSD_FRAME_BYTES (DSD64_RATE / 8 / FRAME_RATE * 2)
 
 static void open_source(dsdpipe_t *pipe, const char *path)
 {
@@ -51,24 +52,26 @@ static void open_source(dsdpipe_t *pipe, const char *path)
     }
 }
 
-static dsdpipe_t *start_playback(const char *path)
+static dsdpipe_t *start_playback(const char *path, bool is_dsd)
 {
     dsdpipe_t *pipe = dsdpipe_create();
     dsdpipe_format_t format;
     assert_non_null(pipe);
     open_source(pipe, path);
     assert_int_equal(dsdpipe_set_keep_pauses(pipe, true), DSDPIPE_OK);
-    assert_int_equal(dsdpipe_play_start(pipe, &format), DSDPIPE_OK);
-    assert_int_equal(format.type, DSDPIPE_FORMAT_PCM_FLOAT32);
-    assert_int_equal(format.sample_rate, DSD64_RATE / 32);
+    assert_int_equal(is_dsd ? dsdpipe_play_start_dsd(pipe, &format)
+                            : dsdpipe_play_start(pipe, &format), DSDPIPE_OK);
+    assert_int_equal(format.type, is_dsd ? DSDPIPE_FORMAT_DSD_RAW : DSDPIPE_FORMAT_PCM_FLOAT32);
+    assert_int_equal(format.sample_rate, is_dsd ? DSD64_RATE : DSD64_RATE / 32);
     assert_int_equal(format.channel_count, 2);
     return pipe;
 }
 
-/** Read to the end of the track and compare with the end of a WAV file */
-static void assert_plays(dsdpipe_t *pipe, uint8_t track, uint32_t frame, const wav_file_t *wav)
+/** Read to the end of the track and compare with the end of the converted audio */
+static void assert_plays(dsdpipe_t *pipe, uint8_t track, uint32_t frame, size_t frame_bytes,
+                         const uint8_t *audio, size_t audio_size)
 {
-    size_t position = frame * PCM_FRAME_BYTES;
+    size_t position = frame * frame_bytes;
     const void *samples;
     size_t size;
 
@@ -78,11 +81,23 @@ static void assert_plays(dsdpipe_t *pipe, uint8_t track, uint32_t frame, const w
         if (size == 0) {
             break;
         }
-        assert_true(size <= wav->size - position);
-        assert_memory_equal(samples, wav->data + position, size);
+        assert_true(size <= audio_size - position);
+        assert_memory_equal(samples, audio + position, size);
         position += size;
     }
-    assert_int_equal(position, wav->size);
+    assert_int_equal(position, audio_size);
+}
+
+static void assert_plays_from_anywhere(dsdpipe_t *pipe, uint8_t track, size_t frame_bytes,
+                                       const uint8_t *audio, size_t audio_size)
+{
+    const uint32_t frames = (uint32_t)((audio_size + frame_bytes - 1) / frame_bytes);
+    const uint32_t positions[] = {0, frames - 1, 1, frames / 2, 0};
+
+    for (size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); i++) {
+        assert_plays(pipe, track, positions[i], frame_bytes, audio, audio_size);
+    }
+    assert_int_equal(dsdpipe_play_seek(pipe, track, frames), DSDPIPE_ERROR_INVALID_ARG);
 }
 
 /** Every track, from several positions and in an order that goes back */
@@ -94,24 +109,28 @@ static void check_playback(const char *path, uint8_t tracks)
     dsdpipe_set_keep_pauses(pipe, true);
     dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
     assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "out", false, false, false), DSDPIPE_OK);
     assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
     dsdpipe_destroy(pipe);
 
-    pipe = start_playback(path);
+    dsdpipe_t *pcm = start_playback(path, false);
+    dsdpipe_t *dsd = start_playback(path, true);
     for (uint8_t track = tracks; track > 0; track--) {
         char name[32];
+        size_t size;
+        uint32_t frame_count;
         snprintf(name, sizeof(name), "out/%02d.wav", track);
         wav_file_t wav = read_wav(name);
-        const uint32_t frames = (uint32_t)((wav.size + PCM_FRAME_BYTES - 1) / PCM_FRAME_BYTES);
-        const uint32_t positions[] = {0, frames - 1, 1, frames / 2, 0};
-
-        for (size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); i++) {
-            assert_plays(pipe, track, positions[i], &wav);
-        }
-        assert_int_equal(dsdpipe_play_seek(pipe, track, frames), DSDPIPE_ERROR_INVALID_ARG);
+        assert_plays_from_anywhere(pcm, track, PCM_FRAME_BYTES, wav.data, wav.size);
         free_wav(&wav);
+
+        snprintf(name, sizeof(name), "out/%02d.dff", track);
+        uint8_t *dff = read_dff(name, false, &size, &frame_count);
+        assert_plays_from_anywhere(dsd, track, DSD_FRAME_BYTES, dff, size);
+        free(dff);
     }
-    dsdpipe_destroy(pipe);
+    dsdpipe_destroy(pcm);
+    dsdpipe_destroy(dsd);
 }
 
 static void test_dsf(void **state)
@@ -183,7 +202,7 @@ static void test_damaged_frames_are_silent(void **state)
     free(dsd);
     free(good);
 
-    dsdpipe_t *pipe = start_playback("in.dff");
+    dsdpipe_t *pipe = start_playback("in.dff", false);
     const void *samples;
     size_t size;
     size_t total = 0;
