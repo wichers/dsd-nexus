@@ -19,10 +19,7 @@
 
 /**
  * @file test_network_input.c
- * @brief The client for the sacd_ripper daemon, against a daemon that can misbehave
- *
- * The fake daemon writes the wire format by hand, so it does not share mistakes with the client:
- * protobuf fields, with a zero byte after each message.
+ * @brief The client for the sacd_ripper daemon, against the original and one that can misbehave
  */
 
 #include <stdarg.h>
@@ -33,7 +30,6 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -44,272 +40,16 @@
 
 #include <libsacd/sacd.h>
 
+#include "fake_daemon.h"
 #include "iso_builder.h"
+#include "ripper_daemon.h"
 #include "sacd_input.h"
 
 /* The size of the daemon's read buffer, which it does not check */
 #define DAEMON_MAX_SECTORS 256
 /* Threads on Windows and macOS have between 512 KB and 1 MB */
 #define SMALL_STACK (512 * 1024)
-
-enum { DISC_OPEN = 1, DISC_CLOSE, DISC_READ, DISC_SIZE };
-
-typedef enum {
-    BEHAVE,
-    INTERRUPT,              /* Sends the client a signal while it waits for a reply */
-    SHORT_READS,            /* Returns fewer sectors than requested */
-    READ_ERROR,
-    TOO_MANY_SECTORS,       /* Claims and sends more than requested */
-    RESULT_WITHOUT_DATA,
-    WRONG_DATA_SIZE,
-    WRONG_TYPE,
-    HUGE_LENGTH,            /* Data longer than any reply can be */
-    GARBAGE,
-    HANG_UP,                /* Closes the connection halfway a reply */
-    HANG_UP_IN_AUDIO,       /* As HANG_UP, for the second half of the stereo audio */
-    SILENCE,
-    NO_DISC,
-    EMPTY_DISC,
-    IGNORE_CLOSE
-} behaviour_t;
-
-typedef struct {
-    behaviour_t behaviour;
-    const iso_image_t *image;
-    int listener;
-    pthread_t thread;
-    pthread_t client;       /* The thread that starts the daemon */
-    char address[32];
-    /* What the client did */
-    int connections;
-    int closes;
-    uint32_t largest_request;
-} fake_daemon_t;
-
-/* ---- Fake daemon ---- */
-
-static bool receive_varint(int fd, uint64_t *value)
-{
-    *value = 0;
-    for (int shift = 0; shift < 64; shift += 7) {
-        uint8_t byte;
-
-        if (recv(fd, &byte, 1, MSG_WAITALL) != 1) {
-            return false;
-        }
-        *value |= (uint64_t)(byte & 0x7F) << shift;
-        if (!(byte & 0x80)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool receive_request(int fd, uint64_t fields[4])
-{
-    uint64_t tag;
-
-    memset(fields, 0, 4 * sizeof(*fields));
-    while (receive_varint(fd, &tag)) {
-        if (tag == 0) {
-            return true;
-        }
-        if ((tag & 7) != 0 || tag >> 3 > 3 || !receive_varint(fd, &fields[tag >> 3])) {
-            return false;
-        }
-    }
-    return false;
-}
-
-static size_t put_varint(uint8_t *out, uint64_t value)
-{
-    size_t size = 0;
-
-    while (value >= 0x80) {
-        out[size++] = (uint8_t)(value | 0x80);
-        value >>= 7;
-    }
-    out[size++] = (uint8_t)value;
-    return size;
-}
-
-static void send_all(int fd, const uint8_t *data, size_t size)
-{
-    while (size > 0) {
-        const ssize_t sent = send(fd, data, size, MSG_NOSIGNAL);
-
-        if (sent <= 0) {
-            return;
-        }
-        data += sent;
-        size -= (size_t)sent;
-    }
-}
-
-static void send_response(int fd, int type, int64_t result, const uint8_t *data, size_t size)
-{
-    uint8_t header[32];
-    size_t length = 0;
-
-    header[length++] = 1 << 3;
-    length += put_varint(header + length, (uint64_t)type);
-    header[length++] = 2 << 3;
-    length += put_varint(header + length, (uint64_t)result);
-    if (data) {
-        header[length++] = 3 << 3 | 2;
-        length += put_varint(header + length, size);
-    }
-    send_all(fd, header, length);
-    if (data) {
-        send_all(fd, data, size);
-    }
-    header[0] = 0;
-    send_all(fd, header, 1);
-}
-
-/* Returns false when the daemon ends the connection */
-static bool answer_read(fake_daemon_t *daemon, int fd, uint32_t lsn, uint32_t count)
-{
-    static const uint8_t huge[] = {0x08, 3, 0x10, 1, 0x1A, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F};
-    static const uint8_t half[] = {0x08, 3, 0x10, 1, 0x1A, 0x80, 0x10, 1, 2, 3};
-    static const uint8_t garbage[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                                      0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
-    const uint8_t *data = iso_sector(daemon->image, 0);
-
-    if (lsn < daemon->image->sectors) {
-        data = iso_sector(daemon->image, lsn);
-        if (count > daemon->image->sectors - lsn) {
-            count = daemon->image->sectors - lsn;
-        }
-    } else {
-        count = 0;
-    }
-
-    if (daemon->behaviour == HANG_UP_IN_AUDIO &&
-        lsn > (daemon->image->stereo.audio_start + daemon->image->stereo.audio_end) / 2 &&
-        lsn <= daemon->image->stereo.audio_end) {
-        send_all(fd, half, sizeof(half));
-        return false;
-    }
-
-    switch (daemon->behaviour) {
-    case INTERRUPT:
-        usleep(20 * 1000);
-        pthread_kill(daemon->client, SIGUSR1);
-        usleep(1000);
-        break;
-    case SHORT_READS:
-        count = count > 5 ? 5 : count;
-        break;
-    case READ_ERROR:
-        send_response(fd, DISC_READ, -1, NULL, 0);
-        return true;
-    case TOO_MANY_SECTORS:
-        send_response(fd, DISC_READ, count + 20, iso_sector(daemon->image, 0),
-                      (size_t)(count + 20) * ISO_SECTOR);
-        return true;
-    case RESULT_WITHOUT_DATA:
-        send_response(fd, DISC_READ, count, NULL, 0);
-        return true;
-    case WRONG_DATA_SIZE:
-        send_response(fd, DISC_READ, count, data, 100);
-        return true;
-    case WRONG_TYPE:
-        send_response(fd, DISC_SIZE, count, data, (size_t)count * ISO_SECTOR);
-        return true;
-    case HUGE_LENGTH:
-        send_all(fd, huge, sizeof(huge));
-        return false;
-    case HANG_UP:
-        send_all(fd, half, sizeof(half));
-        return false;
-    case GARBAGE:
-        send_all(fd, garbage, sizeof(garbage));
-        return true;
-    case SILENCE:
-        return true;
-    default:
-        break;
-    }
-    send_response(fd, DISC_READ, count, data, (size_t)count * ISO_SECTOR);
-    return true;
-}
-
-static void serve(fake_daemon_t *daemon, int fd)
-{
-    uint64_t request[4];
-
-    while (receive_request(fd, request)) {
-        switch (request[1]) {
-        case DISC_OPEN:
-            send_response(fd, DISC_OPEN, daemon->behaviour == NO_DISC ? -1 : 0, NULL, 0);
-            break;
-        case DISC_SIZE:
-            send_response(fd, DISC_SIZE,
-                          daemon->behaviour == EMPTY_DISC ? 0 : daemon->image->sectors, NULL, 0);
-            break;
-        case DISC_CLOSE:
-            daemon->closes++;
-            if (daemon->behaviour != IGNORE_CLOSE) {
-                send_response(fd, DISC_CLOSE, 0, NULL, 0);
-            }
-            break;
-        case DISC_READ:
-            if (request[3] > daemon->largest_request) {
-                daemon->largest_request = (uint32_t)request[3];
-            }
-            if (!answer_read(daemon, fd, (uint32_t)request[2], (uint32_t)request[3])) {
-                return;
-            }
-            break;
-        default:
-            return;
-        }
-    }
-}
-
-static void *daemon_main(void *opaque)
-{
-    fake_daemon_t *daemon = opaque;
-    int fd;
-
-    while ((fd = accept(daemon->listener, NULL, NULL)) >= 0) {
-        const int on = 1;
-
-        daemon->connections++;
-        /* Replies are sent in pieces, which would otherwise wait for each other */
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-        serve(daemon, fd);
-        close(fd);
-    }
-    return NULL;
-}
-
-static void start_daemon(fake_daemon_t *daemon, behaviour_t behaviour, const iso_image_t *image)
-{
-    struct sockaddr_in address = {.sin_family = AF_INET};
-    socklen_t size = sizeof(address);
-
-    memset(daemon, 0, sizeof(*daemon));
-    daemon->behaviour = behaviour;
-    daemon->image = image;
-    daemon->client = pthread_self();
-    daemon->listener = socket(AF_INET, SOCK_STREAM, 0);
-    assert_true(daemon->listener >= 0);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    assert_int_equal(bind(daemon->listener, (struct sockaddr *)&address, sizeof(address)), 0);
-    assert_int_equal(listen(daemon->listener, 4), 0);
-    assert_int_equal(getsockname(daemon->listener, (struct sockaddr *)&address, &size), 0);
-    snprintf(daemon->address, sizeof(daemon->address), "127.0.0.1:%u", ntohs(address.sin_port));
-    assert_int_equal(pthread_create(&daemon->thread, NULL, daemon_main, daemon), 0);
-}
-
-static void stop_daemon(fake_daemon_t *daemon)
-{
-    shutdown(daemon->listener, SHUT_RDWR);
-    pthread_join(daemon->thread, NULL);
-    close(daemon->listener);
-}
+#define ISO_PATH "disc.iso"
 
 /* ---- Tests ---- */
 
@@ -325,14 +65,14 @@ static int build_disc(void **state)
     s_disc.stereo.tracks = &track;
     s_disc.stereo.track_count = 1;
     iso_build(&s_disc, &s_image);
-    return 0;
+    return iso_write(&s_image, ISO_PATH, 0, 0) ? 0 : -1;
 }
 
 static int free_disc(void **state)
 {
     (void)state;
     iso_free(&s_image);
-    return 0;
+    return remove(ISO_PATH);
 }
 
 typedef struct {
@@ -393,6 +133,111 @@ static void test_plays_disc_on_small_stack(void **state)
 
     (void)state;
     play_on_small_stack(BEHAVE, &daemon);
+}
+
+static void test_plays_disc_of_the_original_daemon(void **state)
+{
+    ripper_daemon_t daemon;
+    play_t play = {0};
+
+    (void)state;
+    start_ripper_daemon(&daemon, ISO_PATH);
+    play.address = daemon.address;
+    play_disc(&play);
+    stop_ripper_daemon(&daemon);
+    assert_int_equal(play.init_result, SACD_OK);
+    assert_int_equal(play.bad_frames, 0);
+}
+
+/* The original closes the connection of a client that comes while it still ends the previous one */
+static void test_connects_again_at_once(void **state)
+{
+    ripper_daemon_t daemon;
+    int failures = 0;
+
+    (void)state;
+    start_ripper_daemon(&daemon, ISO_PATH);
+    for (int i = 0; i < 500; i++) {
+        sacd_input_t *input = NULL;
+
+        failures += sacd_input_open(daemon.address, &input) != SACD_INPUT_OK;
+        sacd_input_close(input);
+    }
+    stop_ripper_daemon(&daemon);
+    assert_int_equal(failures, 0);
+}
+
+/* Sends requests and receives until the daemon hangs up */
+static uint8_t *talk(const char *address, const uint8_t *requests, size_t size, size_t *received)
+{
+    const size_t capacity = 8 * 1024 * 1024;
+    struct sockaddr_in to = {.sin_family = AF_INET};
+    uint8_t *replies = malloc(capacity);
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ssize_t count;
+
+    assert_non_null(replies);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    to.sin_port = htons((uint16_t)atoi(strchr(address, ':') + 1));
+    assert_int_equal(connect(fd, (struct sockaddr *)&to, sizeof(to)), 0);
+    assert_int_equal(send(fd, requests, size, 0), size);
+    *received = 0;
+    while ((count = recv(fd, replies + *received, capacity - *received, 0)) > 0) {
+        *received += (size_t)count;
+    }
+    close(fd);
+    return replies;
+}
+
+static size_t put_number(uint8_t *out, uint32_t value)
+{
+    size_t size = 0;
+
+    for (; value >= 0x80; value >>= 7) {
+        out[size++] = (uint8_t)(value | 0x80);
+    }
+    out[size++] = (uint8_t)value;
+    return size;
+}
+
+/* The tests of a daemon that misbehaves only mean something if the rest of it is right */
+static void test_fake_daemon_answers_like_the_original(void **state)
+{
+    const uint32_t audio = s_image.stereo.audio_start;
+    const uint32_t end = s_image.stereo.audio_end;
+    const uint32_t requests[][3] = {
+        {4, 0, 0}, {3, 510, 1}, {1, 0, 0}, {4, 0, 0}, {3, 510, 1}, {3, 0, 256}, {3, 0, 300},
+        {3, audio - 3, 10}, {3, audio, 5}, {3, audio + 1, 256}, {3, end - 1, 7}, {3, end, 1},
+        {3, end + 1, 4}, {3, 510, 8}, {3, end + 1, 20}, {3, s_image.sectors - 1, 5},
+        {3, s_image.sectors, 1}, {3, 510, 0}, {2, 0, 0}
+    };
+    uint8_t message[512];
+    size_t size = 0, fake_size, original_size;
+    uint8_t *fake_replies, *original_replies;
+    fake_daemon_t fake;
+    ripper_daemon_t original;
+
+    (void)state;
+    for (size_t i = 0; i < sizeof(requests) / sizeof(requests[0]); i++) {
+        for (int field = 0; field < 3; field++) {
+            message[size++] = (uint8_t)((field + 1) << 3);
+            size += put_number(message + size, requests[i][field]);
+        }
+        message[size++] = 0;
+    }
+
+    start_daemon(&fake, BEHAVE, &s_image);
+    fake_replies = talk(fake.address, message, size, &fake_size);
+    stop_daemon(&fake);
+    start_ripper_daemon(&original, ISO_PATH);
+    original_replies = talk(original.address, message, size, &original_size);
+    stop_ripper_daemon(&original);
+
+    assert_true(original_size > 500 * ISO_SECTOR);
+    assert_int_equal(fake_size, original_size);
+    assert_memory_equal(fake_replies, original_replies, original_size);
+    free(fake_replies);
+    free(original_replies);
 }
 
 static void test_continues_after_short_reads(void **state)
@@ -548,6 +393,9 @@ static void test_close_does_not_wait_forever(void **state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_fake_daemon_answers_like_the_original),
+        cmocka_unit_test(test_plays_disc_of_the_original_daemon),
+        cmocka_unit_test(test_connects_again_at_once),
         cmocka_unit_test(test_plays_disc_on_small_stack),
         cmocka_unit_test(test_continues_after_short_reads),
         cmocka_unit_test(test_never_requests_more_than_the_daemon_can_hold),

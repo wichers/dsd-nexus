@@ -78,6 +78,25 @@ not from messages.
 `tests/gated_input.c` is a disc in memory that holds back a part of its sectors until the test releases
 them or lets them fail. Tests of the copy use it instead of delays.
 
+## libsacd: discs on a network server
+
+`sacd_input_network.c` is the client for the daemon of SACD Ripper on a PS3. The daemon serves one client at a
+time, so closing the input waits until the daemon has hung up: it would end the connection of a client that
+comes earlier.
+
+Two daemons test it, on Linux only:
+
+- `tests/sacd_ripper/` is the original one, built as a separate program. See its `README.md`, also for its
+  licence.
+- `tests/fake_daemon.c` can misbehave: short, wrong or missing replies and lost connections.
+  `test_network_input.c` checks that it otherwise gives the same replies as the original, byte for byte.
+
+## Test discs
+
+- `tests/iso_builder.c` makes small discs in memory. Most tests use it.
+- `tests/sacd-spec/` has images from another project with published checksums of their audio. Its `README.md`
+  says what is checked with them and what differs from real discs.
+
 ## libdst: DST decoding
 
 | Module | Responsibility |

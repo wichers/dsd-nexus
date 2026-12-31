@@ -124,17 +124,52 @@ add_unit_test(test_dsdctl dsdpipe_fixtures.c iso_builder.c dst_encoder.c dsf_exp
     ${DSDCTL_DIR}/cli_common.c ${DSDCTL_DIR}/cli_copy.c ${DSDCTL_DIR}/cmd_convert.c)
 target_include_directories(test_dsdctl PRIVATE ${DSDCTL_DIR} ${CMAKE_BINARY_DIR}/include)
 
+# The images take a lot of space, so they are only there while the test runs
+set(SPEC_IMAGES_DIR ${CMAKE_BINARY_DIR}/tests/sacd-spec)
+add_unit_test(test_spec_images spec_images.c sha256.c dsdpipe_fixtures.c iso_builder.c
+    ${DSDCTL_DIR}/cli_common.c ${DSDCTL_DIR}/cli_copy.c ${DSDCTL_DIR}/cmd_convert.c)
+target_include_directories(test_spec_images PRIVATE ${DSDCTL_DIR} ${CMAKE_BINARY_DIR}/include)
+target_compile_definitions(test_spec_images PRIVATE SPEC_IMAGES_DIR="${SPEC_IMAGES_DIR}")
+add_test(NAME unpack_spec_images COMMAND ${CMAKE_COMMAND}
+    -DARCHIVE=${CMAKE_CURRENT_SOURCE_DIR}/sacd-spec/images.tar.xz -DDESTINATION=${SPEC_IMAGES_DIR}
+    -P ${CMAKE_SOURCE_DIR}/cmake/unpack_test_images.cmake)
+add_test(NAME remove_spec_images COMMAND ${CMAKE_COMMAND} -E rm -rf ${SPEC_IMAGES_DIR})
+set_tests_properties(unpack_spec_images PROPERTIES FIXTURES_SETUP spec_images)
+set_tests_properties(remove_spec_images PROPERTIES FIXTURES_CLEANUP spec_images)
+set_tests_properties(test_spec_images PROPERTIES FIXTURES_REQUIRED spec_images)
+
 # The simulated drive replaces the POSIX pass-through functions only
 if(BUILD_PS3DRIVE AND NOT WIN32)
     add_unit_test(test_ps3drive)
     target_include_directories(test_ps3drive PRIVATE ${CMAKE_SOURCE_DIR}/libs/libps3drive/src)
 
     # Built with its own copy of the client, which does not wait long for a silent daemon
-    add_unit_test(test_network_input iso_builder.c ${LIBSACD_PRIVATE_DIR}/sacd_input_network.c)
+    # The original daemon: a program of its own, because of its licence
+    set(RIPPER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/sacd_ripper)
+    file(GLOB _ripper_sources ${RIPPER_DIR}/upstream/libs/*/*.c)
+    find_package(Threads REQUIRED)
+    add_executable(sacd_ripper_daemon ${RIPPER_DIR}/daemon.c ${_ripper_sources})
+    target_include_directories(sacd_ripper_daemon PRIVATE ${RIPPER_DIR}/ps3
+        ${RIPPER_DIR}/upstream/libs/libcommon ${RIPPER_DIR}/upstream/libs/libsacd)
+    target_compile_options(sacd_ripper_daemon PRIVATE -std=gnu11 -w -fno-sanitize=all)
+    target_link_libraries(sacd_ripper_daemon PRIVATE Threads::Threads)
+    set_target_properties(sacd_ripper_daemon PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
+
+    add_unit_test(test_network_input
+        fake_daemon.c iso_builder.c ripper_daemon.c ${LIBSACD_PRIVATE_DIR}/sacd_input_network.c)
     target_compile_definitions(test_network_input PRIVATE
         REPLY_TIMEOUT_MS=300 CLOSE_TIMEOUT_MS=300)
     target_include_directories(test_network_input PRIVATE ${CMAKE_SOURCE_DIR}/libs/libsacd/proto)
     target_link_libraries(test_network_input PRIVATE nanopb tinycsocket)
+
+    target_sources(test_spec_images PRIVATE ripper_daemon.c)
+    target_compile_definitions(test_spec_images PRIVATE HAVE_RIPPER_DAEMON)
+    foreach(_test test_network_input test_spec_images)
+        target_compile_definitions(${_test} PRIVATE
+            RIPPER_DAEMON_PATH="$<TARGET_FILE:sacd_ripper_daemon>")
+        add_dependencies(${_test} sacd_ripper_daemon)
+    endforeach()
 endif()
 
 if(TARGET nexus-forge)
