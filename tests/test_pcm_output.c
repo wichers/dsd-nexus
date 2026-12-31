@@ -325,17 +325,11 @@ static void test_tracks_that_are_too_loud(void **state)
     assert_int_equal(quiet.loud_samples, 0);
     assert_true(quiet.peak < 0.01);
 
-    size_t size;
-    uint8_t *data = read_file("disc.log", &size);
-    char *log = malloc(size + 1);
-    assert_non_null(log);
-    memcpy(log, data, size);
-    log[size] = '\0';
+    char *log = read_text("disc.log");
     assert_non_null(strstr(log, "volume +12.0 dB\n"));
     assert_non_null(strstr(log, " samples too loud; peak +"));
     assert_non_null(strstr(log, "all tracks complete, 1 of 2 tracks too loud\n"));
     free(log);
-    free(data);
 }
 
 static void check_wav_format(uint16_t channels, int bits, uint32_t mask)
