@@ -751,7 +751,8 @@ int DSDPIPE_API dsdpipe_set_disc_log(dsdpipe_t *pipe, const char *path, const ch
 /**
  * @brief Set track filename format for output sinks
  *
- * Controls how track filenames are generated from metadata.
+ * Controls how track filenames are generated from metadata. Applies to the
+ * outputs that are added after this call.
  * Default is DSDPIPE_TRACK_NUM_TITLE.
  *
  * @param pipe Pipeline handle

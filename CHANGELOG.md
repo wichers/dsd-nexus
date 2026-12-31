@@ -51,6 +51,9 @@
   pauses or if only some tracks were converted.
 - **CUE:** without an Edit Master it named an audio file that does not exist. It now lists the file of each
   track; programs that use libdsdpipe call `dsdpipe_add_sink_cue_tracks()` for this.
+- **Names of tracks in Nexus Forge:** the choice under *Track* had no effect, and files were always named
+  "number - title". The default, "number - artist - title", is the same as in `dsdctl`. For the old names,
+  choose *Number - Title* in *File > Options*.
 - **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3

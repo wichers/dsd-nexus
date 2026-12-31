@@ -42,6 +42,7 @@ private slots:
     void movesPadding();
     void writesId3Version();
     void writesDiscLog();
+    void namesTracksAsChosen();
     void showsDamagedTracks();
     void convertsWhileCopying();
     void failsWithTheCopy();
@@ -178,6 +179,25 @@ void TestConvertList::writesDiscLog()
     /* With the album, not next to its folder */
     QCOMPARE(QFileInfo(logs.first()).path(),
              QFileInfo(filesIn(m_dir->filePath("with"), "dsf").first()).path());
+}
+
+void TestConvertList::namesTracksAsChosen()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    const QStringList names{"01.dsf", "01 - Track 1.dsf", "01 - Test artist - Track 1.dsf"};
+    for (int format = 0; format < names.size(); format++) {
+        const QString folder = QString::number(format);
+        DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF | DSD_FORMAT_CUE, folder);
+        param.trackFormat = format;
+        sizesWithSavedOptions(param);
+
+        const QStringList tracks = filesIn(m_dir->filePath(folder), "dsf");
+        QCOMPARE(tracks.size(), 2);
+        QCOMPARE(QFileInfo(tracks.first()).fileName(), names.at(format));
+        const QStringList cues = filesIn(m_dir->filePath(folder), "cue");
+        QCOMPARE(cues.size(), 1);
+        QVERIFY(contents(cues.first()).contains(names.at(format).toUtf8()));
+    }
 }
 
 /** The end of the image is missing, so the end of the last track is silent */

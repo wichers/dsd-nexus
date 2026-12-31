@@ -218,6 +218,16 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     QDir().mkpath(finalOutputDir);
     emit outputDirChosen(finalOutputDir);
 
+    /* === Set track filename format, which a sink copies when it is added === */
+    dsdpipe_track_format_t tfmt;
+    switch (param.trackFormat) {
+    case 0:  tfmt = DSDPIPE_TRACK_NUM_ONLY;         break;
+    case 1:  tfmt = DSDPIPE_TRACK_NUM_TITLE;         break;
+    default: tfmt = DSDPIPE_TRACK_NUM_ARTIST_TITLE;  break;
+    }
+    rc = dsdpipe_set_track_filename_format(m_pipe, tfmt);
+    if (rc != DSDPIPE_OK) return rc;
+
     /* === Add sinks === */
     dsdpipe_set_id3_version(m_pipe, param.id3Version);
     if (param.outputFormats & DSD_FORMAT_DSF) {
@@ -302,16 +312,6 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     if (rc != DSDPIPE_OK) return rc;
 
     rc = dsdpipe_set_pcm_sample_rate(m_pipe, param.pcmSampleRate);
-    if (rc != DSDPIPE_OK) return rc;
-
-    /* === Set track filename format === */
-    dsdpipe_track_format_t tfmt;
-    switch (param.trackFormat) {
-    case 0:  tfmt = DSDPIPE_TRACK_NUM_ONLY;         break;
-    case 1:  tfmt = DSDPIPE_TRACK_NUM_TITLE;         break;
-    default: tfmt = DSDPIPE_TRACK_NUM_ARTIST_TITLE;  break;
-    }
-    rc = dsdpipe_set_track_filename_format(m_pipe, tfmt);
     if (rc != DSDPIPE_OK) return rc;
 
     /* === Set progress callback === */
