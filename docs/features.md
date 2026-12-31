@@ -15,7 +15,7 @@ Shows the SACD images in a folder as folders of DSF files, for any program that 
   `<image>.xml` next to the image, so that folder must be writable. The image is never changed.
 - The stereo or the multichannel area can be hidden. The only area of a disc is always shown.
 - A damaged part of a disc plays as silence.
-- `sacd-vfs --help` lists the options. On Linux it can also
+- `sacd-vfs --help` lists the options, and `sacd-vfs /help` on Windows. On Linux it can also
   [run as a service](installation.md#sacd-vfs-as-a-service).
 
 ## WAV and FLAC
