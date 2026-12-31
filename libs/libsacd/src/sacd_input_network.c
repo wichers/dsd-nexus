@@ -51,6 +51,8 @@
 #ifndef CLOSE_TIMEOUT_MS
 #define CLOSE_TIMEOUT_MS 5000
 #endif
+/* A server that never hangs up itself must not slow down every close */
+#define HANG_UP_TIMEOUT_MS 1000
 
 typedef struct {
     sacd_input_t base;
@@ -119,7 +121,15 @@ static void network_close(sacd_input_t *input)
     if (self->sock != TCS_SOCKET_INVALID) {
         /* The daemon serves one client, so wait until it is done with this one */
         tcs_opt_receive_timeout_set(self->sock, CLOSE_TIMEOUT_MS);
-        transact(self, ServerRequest_Type_DISC_CLOSE, 0, 0, ServerResponse_Type_DISC_CLOSED);
+        if (transact(self, ServerRequest_Type_DISC_CLOSE, 0, 0, ServerResponse_Type_DISC_CLOSED)) {
+            /* If a client connects before the daemon hangs up, the daemon ends the new
+             * connection instead of this one */
+            pb_istream_t rest = pb_istream_from_tcs_socket(self->sock);
+            pb_byte_t byte;
+
+            tcs_opt_receive_timeout_set(self->sock, HANG_UP_TIMEOUT_MS);
+            pb_read(&rest, &byte, 1);
+        }
         tcs_close(&self->sock);
     }
     sa_free(self->response);

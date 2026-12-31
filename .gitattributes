@@ -2,3 +2,6 @@
 packaging/linux/**  text eol=lf
 packaging/arch/**   text eol=lf
 .devcontainer/**    text eol=lf
+
+# Kept as they are in the original project, with their own line endings
+tests/sacd_ripper/upstream/** -text linguist-vendored
