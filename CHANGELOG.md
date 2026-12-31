@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **dsdctl:** `dsdctl info` accepts the address of a PS3 server, such as `192.168.1.10:2002`, as its help says.
+- **dsdctl:** `--version` named the wrong licence. It is LGPL 2.1 or later, as in the `LICENSE` file.
+
 ## 0.4.0
 
 ### Changed for programs that use the libraries

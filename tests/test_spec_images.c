@@ -31,7 +31,10 @@
 #include "virtual_files.h"
 
 #ifdef HAVE_RIPPER_DAEMON
+#include "cmd_info.h"
 #include "ripper_daemon.h"
+
+#include <unistd.h>
 #endif
 
 #include <libsacd/sacd.h>
@@ -246,6 +249,43 @@ static void test_audio_has_the_published_checksums(void **state)
 }
 
 #ifdef HAVE_RIPPER_DAEMON
+/** What "dsdctl info --json" prints. Free with free(). */
+static char *read_info(const char *input)
+{
+    const char *argv[] = {"info", "--json", "-a", "multichannel", input};
+    FILE *output = fopen("info.json", "w");
+    int console, result;
+
+    assert_non_null(output);
+    fflush(stdout);
+    console = dup(STDOUT_FILENO);
+    dup2(fileno(output), STDOUT_FILENO);
+    result = cmd_info(5, (char **)argv);
+    fflush(stdout);
+    dup2(console, STDOUT_FILENO);
+    close(console);
+    fclose(output);
+    assert_int_equal(result, 0);
+    return read_text("info.json");
+}
+
+static void test_info_from_the_original_daemon(void **state)
+{
+    ripper_daemon_t daemon;
+    char *expected, *actual;
+
+    (void)state;
+    write_image("dst-features-2ch-6ch.iso", true, "disc.iso");
+    expected = read_info("disc.iso");
+    assert_non_null(strstr(expected, "DST features 2ch and 6ch"));
+    start_ripper_daemon(&daemon, "disc.iso");
+    actual = read_info(daemon.address);
+    stop_ripper_daemon(&daemon);
+    assert_string_equal(actual, expected);
+    free(actual);
+    free(expected);
+}
+
 static void test_from_the_original_daemon_to_virtual_files(void **state)
 {
     spec_image_t image;
@@ -441,6 +481,7 @@ int main(void)
         TEST(test_audio_has_the_published_checksums),
 #ifdef HAVE_RIPPER_DAEMON
         TEST(test_from_the_original_daemon_to_virtual_files),
+        TEST(test_info_from_the_original_daemon),
 #endif
         TEST(test_texts_in_every_character_set),
         TEST(test_every_image_is_read_or_refused),
