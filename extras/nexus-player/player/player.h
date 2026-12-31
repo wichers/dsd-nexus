@@ -23,7 +23,6 @@
 #define PLAYER_PLAYER_H
 
 #include <QAudioDevice>
-#include <QAudioFormat>
 #include <QList>
 #include <QObject>
 #include <QThread>
@@ -53,7 +52,7 @@ public:
     double duration() const;
 
     /** @brief Format that the device gets; not valid until the sound has started */
-    const QAudioFormat &format() const { return m_format; }
+    const StreamFormat &format() const { return m_format; }
     /** @brief The source has more channels than the device */
     bool isMixedDown() const { return m_isMixedDown; }
 
@@ -75,6 +74,9 @@ public:
     void setVolume(double volume);
     /** @param device A device that is null stands for the default one */
     void setDevice(const QAudioDevice &device);
+    QList<DsdOutputInfo> dsdOutputs() const { return m_output.dsdOutputs(); }
+    /** @param output Plays DSD without conversion, if it can; one that is null never does */
+    void setDsdOutput(const DsdOutputInfo &output);
 
 signals:
     void stateChanged();
@@ -103,7 +105,7 @@ private:
     double m_position = 0.0;
 
     quint64 m_stream = 0;
-    QAudioFormat m_format;
+    StreamFormat m_format;
     bool m_isMixedDown = false;
     bool m_isReady = false;         ///< The decoder has samples for the output
     bool m_isOutputStarted = false;

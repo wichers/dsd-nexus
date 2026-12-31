@@ -39,7 +39,7 @@ Player::Player(AudioOutput &output, QObject *parent)
     connect(&m_thread, &QThread::finished, m_decoder, &QObject::deleteLater);
 
     connect(m_decoder, &Decoder::ready, this,
-            [this](quint64 stream, const QAudioFormat &format, bool isMixedDown) {
+            [this](quint64 stream, const StreamFormat &format, bool isMixedDown) {
         if (stream != m_stream)
             return;
         m_format = format;
@@ -70,6 +70,7 @@ Player::Player(AudioOutput &output, QObject *parent)
 Player::~Player()
 {
     endStream();
+    m_output.close();
     m_thread.quit();
     m_thread.wait();
 }
@@ -135,6 +136,7 @@ void Player::stop()
     if (m_state == State::Stopped)
         return;
     endStream();
+    m_output.close();
     QMetaObject::invokeMethod(m_decoder, &Decoder::close);
     setState(State::Stopped);
     setPlace(m_index, 0.0);
@@ -149,6 +151,15 @@ void Player::setVolume(double volume)
 void Player::setDevice(const QAudioDevice &device)
 {
     m_output.setDevice(device);
+    /* The list of devices also changes when DSD takes one from the system */
+    const bool isUnused = m_isReady && m_format.isDsd();
+    if (m_state != State::Stopped && !isUnused)
+        startStream();
+}
+
+void Player::setDsdOutput(const DsdOutputInfo &output)
+{
+    m_output.setDsdOutput(output);
     if (m_state != State::Stopped)
         startStream();
 }
@@ -184,7 +195,11 @@ void Player::startStream()
     request.index = m_index;
     request.seconds = m_position;
     request.output = m_output.capabilities();
-    if (request.output.sampleRates.isEmpty()) {
+    if (!request.output.dsd.error.isEmpty()) {
+        fail(m_index, request.output.dsd.error);
+        return;
+    }
+    if (request.output.sampleRates.isEmpty() && request.output.dsd.sampleRates.isEmpty()) {
         fail(m_index, tr("There is no sound device that can be used."));
         return;
     }
@@ -213,7 +228,7 @@ void Player::update()
 {
     if (!m_isOutputStarted)
         return;
-    const AudioQueue::Position audible = m_output.queue().audible(m_output.latency());
+    const AudioQueue::Position audible = m_output.queue().audible();
     if (audible.item >= 0)
         setPlace(audible.item, audible.seconds);
     if (!audible.ended || !m_next)

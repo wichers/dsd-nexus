@@ -42,7 +42,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-              git ca-certificates dpkg-dev file libfuse3-dev qt6-base-dev libqt6svg6-dev \
+              git ca-certificates dpkg-dev file libasound2-dev libfuse3-dev qt6-base-dev libqt6svg6-dev \
               qt6-declarative-dev qt6-multimedia-dev qml6-module-qtqml-workerscript \
               qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts \
               qml6-module-qtquick-shapes qml6-module-qtquick-templates qml6-module-qtquick-window \
@@ -54,7 +54,7 @@ jobs:
           dnf config-manager --set-enabled crb
           dnf install -y gcc gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
               meson file qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel \
-              qt6-qtmultimedia-devel
+              qt6-qtmultimedia-devel alsa-lib-devel
       # Fedora has another version of the library than RHEL, and there is no static one to install
       - name: Build libfuse (CentOS)
         if: matrix.distro.package == 'rpm'

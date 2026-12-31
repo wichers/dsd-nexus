@@ -280,15 +280,21 @@ void PlayerController::setVolume(qreal volume)
 
 QString PlayerController::output() const
 {
-    const QAudioFormat &format = m_player.format();
+    const StreamFormat &format = m_player.format();
     if (!isActive() || !format.isValid())
         return QString();
-    const QString rate = tr("%1 kHz").arg(QLocale().toString(format.sampleRate() / 1000.0, 'g', 5));
+    QString rate;
+    if (!format.isDsd())
+        rate = tr("%1 kHz").arg(QLocale().toString(format.sampleRate / 1000.0, 'g', 5));
+    else if (m_dsdOutput.transport == DsdTransport::Dop)
+        rate = tr("%1 (DoP)").arg(dsdRateName(format.sampleRate));
+    else
+        rate = tr("%1 (native)").arg(dsdRateName(format.sampleRate));
     if (m_player.isMixedDown())
         return tr("%1, mixed down to stereo").arg(rate);
-    if (format.channelCount() == 2)
+    if (format.channels == 2)
         return tr("%1, stereo").arg(rate);
-    return tr("%1, %2 channels").arg(rate).arg(format.channelCount());
+    return tr("%1, %2 channels").arg(rate).arg(format.channels);
 }
 
 /* === Sound devices === */
@@ -303,25 +309,58 @@ QStringList PlayerController::audioDevices() const
 
 int PlayerController::audioDeviceIndex() const
 {
-    return static_cast<int>(QMediaDevices::audioOutputs().indexOf(m_device));
+    const QList<QAudioDevice> devices = QMediaDevices::audioOutputs();
+    for (int i = 0; i < devices.size(); ++i) {
+        if (devices.at(i).id() == m_device)
+            return i;
+    }
+    return -1;
 }
 
 void PlayerController::setAudioDevice(int index)
 {
-    const QList<QAudioDevice> devices = QMediaDevices::audioOutputs();
-    m_device = (index >= 0 && index < devices.size()) ? devices.at(index) : QAudioDevice();
+    m_device = QMediaDevices::audioOutputs().value(index).id();
     updateDevices();
 }
 
 /** Use the chosen device while it is there, and the default one otherwise */
 void PlayerController::updateDevices()
 {
-    if (!QMediaDevices::audioOutputs().contains(m_device))
-        m_device = QAudioDevice();
-    const QAudioDevice device = m_device.isNull() ? QMediaDevices::defaultAudioOutput() : m_device;
+    const int index = audioDeviceIndex();
+    const QAudioDevice chosen = QMediaDevices::audioOutputs().value(index);
+    const QAudioDevice device = chosen.isNull() ? QMediaDevices::defaultAudioOutput() : chosen;
     if (device != m_usedDevice) {
         m_usedDevice = device;
-        m_player.setDevice(m_device);
+        m_player.setDevice(chosen);
     }
     emit audioDevicesChanged();
+}
+
+QStringList PlayerController::dsdOutputs() const
+{
+    QStringList names;
+    for (const DsdOutputInfo &output : m_dsdOutputs) {
+        names << (output.transport == DsdTransport::Dop ? tr("%1 – DoP") : tr("%1 – native DSD"))
+                     .arg(output.name);
+    }
+    return names;
+}
+
+void PlayerController::updateDsdOutputs()
+{
+    m_dsdOutputs = m_player.dsdOutputs();
+    /* It stays chosen while it is unplugged or switched off */
+    if (!m_dsdOutput.isNull() && !m_dsdOutputs.contains(m_dsdOutput))
+        m_dsdOutputs << m_dsdOutput;
+    emit dsdOutputsChanged();
+}
+
+void PlayerController::setDsdOutput(int index)
+{
+    const DsdOutputInfo output = m_dsdOutputs.value(index);
+    if (output == m_dsdOutput)
+        return;
+    m_dsdOutput = output;
+    m_player.setDsdOutput(output);
+    emit dsdOutputsChanged();
 }

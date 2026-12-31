@@ -32,6 +32,9 @@ constexpr int MULTICHANNEL_COUNT = 5;
 
 /** @brief All samples of the files, after the conversion: a constant, so that any gap is noticed */
 constexpr float LEVEL = 0.5f;
+/** @brief That level in the files: five ones and three zeros are a quarter of full scale, which the
+ *         default volume doubles */
+constexpr char LEVEL_BYTE = static_cast<char>(0xB5);
 
 /** @brief Contents of a generated SACD image; an area without tracks is left out */
 struct Disc {
@@ -51,6 +54,9 @@ QString writeDsf(const QTemporaryDir &dir, const QString &name, double seconds,
 /** @brief A file with the name of a disc image that is not one */
 QString writeGarbage(const QTemporaryDir &dir, const QString &name);
 
+/** @brief Output for DSD that only FakeOutput knows */
+DsdOutputInfo dsdOutput(const QString &name, DsdTransport transport);
+
 } // namespace Fixtures
 
 /** @brief Output without a sound device: the test decides how much is played */
@@ -60,26 +66,30 @@ class FakeOutput : public AudioOutput
 
 public:
     void setDevice(const QAudioDevice &) override {}
-    OutputCapabilities capabilities() const override { return device; }
-    void start(quint64 stream, const QAudioFormat &format) override;
+    QList<DsdOutputInfo> dsdOutputs() const override { return dsdDevices; }
+    void setDsdOutput(const DsdOutputInfo &output) override { dsdOutput = output; }
+    OutputCapabilities capabilities() override;
+    void start(quint64 stream, const StreamFormat &format) override;
     void stop() override { isPlaying = false; }
+    void close() override;
     void suspend() override { isPlaying = false; }
     void resume() override { isPlaying = true; }
     void setVolume(double value) override { volume = value; }
-    qint64 latency() const override { return latencyBytes; }
 
     /** @brief Take samples from the queue as a sound device does; returns them */
     QByteArray play(double seconds);
     /** @brief Fail like a device that is unplugged */
     void unplug() { emit failed(stream, QStringLiteral("unplugged")); }
 
-    OutputCapabilities device{{48000}, 2};
-    QAudioFormat format;
+    OutputCapabilities device{{48000}, 2, {}};     ///< The part for DSD is that of dsdOutput
+    QList<DsdOutputInfo> dsdDevices;
+    DsdOutputInfo dsdOutput;
+    StreamFormat format;
     quint64 stream = 0;
     int starts = 0;
     bool isPlaying = false;
+    bool isOpen = false;
     double volume = -1.0;
-    qint64 latencyBytes = 0;
 };
 
 #endif // FIXTURES_H

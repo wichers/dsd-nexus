@@ -45,7 +45,7 @@ ApplicationWindow {
     readonly property color textMuted:    "#98938a"
     readonly property color textDisabled: "#555"
     readonly property int   radius:       6
-    readonly property bool  menuOpen:     fileMenu.visible || deviceMenu.visible
+    readonly property bool  menuOpen:     fileMenu.visible || deviceMenu.visible || dsdMenu.visible
 
     // SVG paths on a square of 24 units
     readonly property string iconPlay:     "M7 4 L20 12 L7 20 Z"
@@ -165,6 +165,40 @@ ApplicationWindow {
                         // Behind the default device and the separator
                         onObjectAdded: (index, object) => deviceMenu.insertItem(index + 2, object)
                         onObjectRemoved: (index, object) => deviceMenu.removeItem(object)
+                    }
+                }
+            }
+
+            MenuBarButton {
+                text: qsTr("DSD Output")
+                menu: dsdMenu
+
+                PlayerMenu {
+                    id: dsdMenu
+                    objectName: "dsdMenu"
+                    y: parent.height
+                    onAboutToShow: root.pc.updateDsdOutputs()
+
+                    PlayerMenuItem {
+                        text: qsTr("Convert to PCM")
+                        chosen: root.pc.dsdOutputIndex === -1
+                        onTriggered: root.pc.setDsdOutput(-1)
+                    }
+                    MenuSeparator {
+                        contentItem: Rectangle { implicitHeight: 1; color: root.line }
+                    }
+                    Instantiator {
+                        model: root.pc.dsdOutputs
+                        delegate: PlayerMenuItem {
+                            required property int index
+                            required property string modelData
+                            text: modelData
+                            chosen: index === root.pc.dsdOutputIndex
+                            onTriggered: root.pc.setDsdOutput(index)
+                        }
+                        // Behind the first item and the separator
+                        onObjectAdded: (index, object) => dsdMenu.insertItem(index + 2, object)
+                        onObjectRemoved: (index, object) => dsdMenu.removeItem(object)
                     }
                 }
             }
@@ -393,11 +427,14 @@ ApplicationWindow {
             Icon {
                 size: 20
                 path: root.iconSpeaker
-                color: root.pc.volume === 0 ? root.textDisabled : root.textPrimary
+                color: root.pc.volume === 0 || root.pc.volumeFixed ? root.textDisabled : root.textPrimary
             }
             PlayerSlider {
+                objectName: "volumeSlider"
                 from: 0; to: 1
                 value: root.pc.volume
+                enabled: !root.pc.volumeFixed
+                opacity: enabled ? 1 : 0.4
                 implicitWidth: 120
                 Accessible.name: qsTr("Volume")
                 onMoved: root.pc.volume = value
@@ -469,10 +506,12 @@ ApplicationWindow {
     }
     PlayerShortcut {
         sequence: "Down"
+        enabled: !root.menuOpen && !root.pc.volumeFixed
         onActivated: root.pc.volume = Math.max(0.0, root.pc.volume - 0.1)
     }
     PlayerShortcut {
         sequence: "Up"
+        enabled: !root.menuOpen && !root.pc.volumeFixed
         onActivated: root.pc.volume = Math.min(1.0, root.pc.volume + 0.1)
     }
 

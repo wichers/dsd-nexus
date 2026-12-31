@@ -23,7 +23,6 @@
 #define PLAYER_AUDIOOUTPUT_H
 
 #include <QAudioDevice>
-#include <QAudioFormat>
 #include <QObject>
 #include <QThread>
 
@@ -31,13 +30,16 @@
 #include <memory>
 
 #include "audioqueue.h"
+#include "dsddevice.h"
+#include "streamformat.h"
 
 class QAudioSink;
 
-/** @brief What a sound device can play, as 32-bit float samples */
+/** @brief What the chosen devices can play */
 struct OutputCapabilities {
-    QList<int> sampleRates;         ///< Best one first; empty without a device
-    int channels = 0;               ///< Number of speakers
+    QList<int> sampleRates;         ///< Of PCM, best one first; empty without a device
+    int channels = 0;               ///< Number of speakers for PCM
+    DsdSupport dsd;                 ///< Of DSD without conversion. An error only if that was chosen.
 };
 
 /** @brief Plays what is in its queue */
@@ -52,19 +54,22 @@ public:
 
     /** @brief Device for the next start(); one that is null stands for the default device */
     virtual void setDevice(const QAudioDevice &device) = 0;
-    virtual OutputCapabilities capabilities() const = 0;
+    /** @brief Outputs for DSD without conversion that are there now */
+    virtual QList<DsdOutputInfo> dsdOutputs() const = 0;
+    /** @brief Output for the DSD of the next start(); one that is null converts to PCM */
+    virtual void setDsdOutput(const DsdOutputInfo &output) = 0;
+    virtual OutputCapabilities capabilities() = 0;
 
     /** @brief Play a stream of the queue from its start */
-    virtual void start(quint64 stream, const QAudioFormat &format) = 0;
-    /** @brief Silence at once; what the device has not played yet is dropped */
+    virtual void start(quint64 stream, const StreamFormat &format) = 0;
+    /** @brief Silence, soon followed by another start() */
     virtual void stop() = 0;
+    /** @brief Silence, and give back a device that others cannot use at the same time */
+    virtual void close() = 0;
     virtual void suspend() = 0;
     virtual void resume() = 0;
-    /** @param volume Factor for the samples, up to 1 */
+    /** @param volume Factor for the samples, up to 1. Has no effect on DSD. */
     virtual void setVolume(double volume) = 0;
-
-    /** @brief Bytes that the device has read from the queue but not played */
-    virtual qint64 latency() const = 0;
 
 signals:
     void failed(quint64 stream, const QString &message);
@@ -74,9 +79,12 @@ protected:
 };
 
 /**
- * @brief Plays through Qt Multimedia
+ * @brief Plays PCM through Qt Multimedia, and DSD through a DsdDevice
  *
- * The device is served by a thread of its own, so that a busy window does not interrupt the sound.
+ * Between two streams of DSD in the same format the device stays open and gets silence. A DAC would
+ * have to find the signal again otherwise, which can take a second and click.
+ *
+ * The devices are served by a thread of its own, so that a busy window does not interrupt the sound.
  */
 class DeviceOutput : public AudioOutput
 {
@@ -87,24 +95,34 @@ public:
     ~DeviceOutput() override;
 
     void setDevice(const QAudioDevice &device) override;
-    OutputCapabilities capabilities() const override;
-    void start(quint64 stream, const QAudioFormat &format) override;
+    QList<DsdOutputInfo> dsdOutputs() const override;
+    void setDsdOutput(const DsdOutputInfo &output) override;
+    OutputCapabilities capabilities() override;
+    void start(quint64 stream, const StreamFormat &format) override;
     void stop() override;
+    void close() override;
     void suspend() override;
     void resume() override;
     void setVolume(double volume) override;
-    qint64 latency() const override { return m_latency; }
 
 private:
     QAudioDevice device() const;
+    void startPcm(quint64 stream, const StreamFormat &format, const QAudioDevice &device);
+    void startDsd(quint64 stream, const StreamFormat &format, const DsdOutputInfo &output);
     void dropSink();
 
     QAudioDevice m_device;
+    DsdOutputInfo m_dsdOutput;
+    DsdSupport m_dsdSupport;                ///< Asked once, because the device has to be free for that
     QThread m_thread;
     QObject m_context;                      ///< Lives in the thread, to run functions there
     std::unique_ptr<QAudioSink> m_sink;     ///< Only for the thread
     double m_volume = 1.0;                  ///< Only for the thread
-    std::atomic<qint64> m_latency{0};
+
+    std::unique_ptr<DsdDevice> m_dsd;       ///< Only for the thread
+    DsdOutputInfo m_usedOutput;             ///< Of m_dsd
+    StreamFormat m_usedFormat;              ///< Of m_dsd
+    std::atomic<quint64> m_dsdStream{0};
 };
 
 #endif // PLAYER_AUDIOOUTPUT_H

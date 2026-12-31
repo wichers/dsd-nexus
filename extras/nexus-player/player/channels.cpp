@@ -43,7 +43,65 @@ Gains gainsOf(int channels)
     }
 }
 
+/** The place of the surround channels of a disc is at the sides, and many devices call that the back */
+QList<Channels::Speaker> speakersOf(int channels)
+{
+    switch (channels) {
+    case 1:  return {QAudioFormat::FrontCenter};
+    case 2:  return {QAudioFormat::FrontLeft, QAudioFormat::FrontRight};
+    case 3:  return {QAudioFormat::FrontLeft, QAudioFormat::FrontRight, QAudioFormat::FrontCenter};
+    case 4:  return {QAudioFormat::FrontLeft, QAudioFormat::FrontRight, QAudioFormat::SideLeft,
+                     QAudioFormat::SideRight};
+    case 5:  return {QAudioFormat::FrontLeft, QAudioFormat::FrontRight, QAudioFormat::FrontCenter,
+                     QAudioFormat::SideLeft, QAudioFormat::SideRight};
+    case 6:  return {QAudioFormat::FrontLeft, QAudioFormat::FrontRight, QAudioFormat::FrontCenter,
+                     QAudioFormat::LFE, QAudioFormat::SideLeft, QAudioFormat::SideRight};
+    default: return {};
+    }
+}
+
+/** Speaker that can play the channel of another one that the device does not have */
+Channels::Speaker replacedBy(Channels::Speaker speaker, int channels)
+{
+    switch (speaker) {
+    case QAudioFormat::BackLeft:   return QAudioFormat::SideLeft;
+    case QAudioFormat::BackRight:  return QAudioFormat::SideRight;
+    case QAudioFormat::FrontLeft:
+    case QAudioFormat::FrontRight: return channels == 1 ? QAudioFormat::FrontCenter : speaker;
+    default:                       return speaker;
+    }
+}
+
 } // namespace
+
+QList<int> Channels::deviceCounts(int channels)
+{
+    return channels <= 2 ? QList<int>{2, 6, 8} : QList<int>{6, 8};
+}
+
+QList<Channels::Speaker> Channels::usualSpeakers(int deviceChannels)
+{
+    const QList<Speaker> speakers{QAudioFormat::FrontLeft, QAudioFormat::FrontRight,
+                                  QAudioFormat::FrontCenter, QAudioFormat::LFE,
+                                  QAudioFormat::BackLeft, QAudioFormat::BackRight,
+                                  QAudioFormat::SideLeft, QAudioFormat::SideRight};
+    return speakers.mid(0, deviceChannels);
+}
+
+QList<int> Channels::route(int channels, const QList<Speaker> &speakers)
+{
+    const QList<Speaker> source = speakersOf(channels);
+    QList<int> route;
+    for (const Speaker speaker : speakers) {
+        const Speaker replaced = replacedBy(speaker, channels);
+        route << static_cast<int>(source.indexOf(speakers.contains(replaced) ? speaker : replaced));
+    }
+    for (int channel = 0; channel < channels; ++channel) {
+        if (!route.contains(channel))
+            return {};
+    }
+    return route;
+}
 
 QAudioFormat::ChannelConfig Channels::config(int channels)
 {

@@ -50,9 +50,10 @@ void AudioQueue::restart(quint64 stream)
     m_isFinished = false;
 }
 
-void AudioQueue::play(quint64 stream)
+void AudioQueue::play(quint64 stream, char silence)
 {
     QMutexLocker locker(&m_mutex);
+    m_silence = silence;
     if (stream == m_stream)
         m_isPlaying = true;
 }
@@ -82,10 +83,16 @@ double AudioQueue::queuedSeconds() const
     return m_queuedSeconds;
 }
 
-AudioQueue::Position AudioQueue::audible(qint64 latency)
+void AudioQueue::setLatency(qint64 latency)
 {
     QMutexLocker locker(&m_mutex);
-    const qint64 offset = m_offset - latency;
+    m_latency = latency;
+}
+
+AudioQueue::Position AudioQueue::audible()
+{
+    QMutexLocker locker(&m_mutex);
+    const qint64 offset = m_offset - m_latency;
     while (m_marks.size() > 1 && m_marks.at(1).offset <= offset)
         m_marks.removeFirst();
 
@@ -108,10 +115,16 @@ qint64 AudioQueue::bytesAvailable() const
 
 qint64 AudioQueue::readData(char *data, qint64 size)
 {
+    take(data, size);
+    return size;
+}
+
+void AudioQueue::take(char *data, qint64 size)
+{
     QMutexLocker locker(&m_mutex);
     if (!m_isPlaying) {
-        memset(data, 0, static_cast<size_t>(size));
-        return size;
+        memset(data, m_silence, static_cast<size_t>(size));
+        return;
     }
 
     qint64 done = 0;
@@ -120,12 +133,12 @@ qint64 AudioQueue::readData(char *data, qint64 size)
         if (m_chunks.isEmpty()) {
             if (m_isFinished && m_endOffset < 0)
                 m_endOffset = m_offset;
-            memset(data + done, 0, static_cast<size_t>(count));
+            memset(data + done, m_silence, static_cast<size_t>(count));
         } else if (m_chunkOffset == 0 && m_offset % m_chunks.first().frameBytes != 0) {
             /* Silence can end inside a sample; the channels would change places */
             const int frameBytes = m_chunks.first().frameBytes;
             count = qMin(count, frameBytes - m_offset % frameBytes);
-            memset(data + done, 0, static_cast<size_t>(count));
+            memset(data + done, m_silence, static_cast<size_t>(count));
         } else {
             const Chunk &chunk = m_chunks.first();
             if (m_chunkOffset == 0) {
@@ -144,5 +157,4 @@ qint64 AudioQueue::readData(char *data, qint64 size)
         done += count;
         m_offset += count;
     }
-    return size;
 }

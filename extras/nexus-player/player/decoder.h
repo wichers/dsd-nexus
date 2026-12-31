@@ -19,7 +19,6 @@
 #ifndef PLAYER_DECODER_H
 #define PLAYER_DECODER_H
 
-#include <QAudioFormat>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -39,6 +38,7 @@ struct PlaylistItem {
 /**
  * @brief Fills the queue of an output with the items of a playlist
  *
+ * Audio is passed on as DSD if the output can play that, and converted to PCM otherwise.
  * Runs on a thread of its own. Items with the same output format follow each other without a gap.
  */
 class Decoder : public QObject
@@ -63,7 +63,7 @@ public:
 
 signals:
     /** @brief The queue holds enough to start the output */
-    void ready(quint64 stream, const QAudioFormat &format, bool isMixedDown);
+    void ready(quint64 stream, const StreamFormat &format, bool isMixedDown);
     /**
      * @brief No more samples follow
      * @param next Item that needs a stream of its own because of its format, or -1 at the end
@@ -73,7 +73,9 @@ signals:
 
 private:
     bool openItem(int index, QString *error);
-    bool startConversion(QString *error);
+    /** @brief Find a format that both the file and the device have */
+    bool startPipe(QString *error);
+    int startPcm(dsdpipe_format_t *format);
     bool seek(int index, double seconds, QString *error);
     void step();
     void goToNextItem();
@@ -87,12 +89,12 @@ private:
     Source::Pipe m_pipe;
     QString m_path;
     dsdpipe_channel_type_t m_area = DSDPIPE_CHANNEL_STEREO;
-    dsdpipe_format_t m_source = {};     ///< Samples from the pipe
-    QAudioFormat m_format;              ///< Samples for the queue
+    StreamFormat m_source;              ///< Samples from the pipe
+    StreamFormat m_format;              ///< Samples for the queue
     OutputCapabilities m_output;        ///< For which m_format was chosen
 
     double m_start = 0.0;               ///< Position of the last seek
-    qint64 m_samples = 0;               ///< Read since then, for each channel
+    qint64 m_frames = 0;                ///< Read since then
     bool m_isReady = false;
 };
 

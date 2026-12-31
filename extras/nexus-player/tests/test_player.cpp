@@ -63,6 +63,10 @@ private slots:
     void sampleRateOfTheDevice();
     void unreadableFile();
     void problemsWithTheDevice();
+    void dsdWithoutConversion();
+    void dsdThatTheDeviceCannotPlay();
+    void dsdDeviceStaysOpen();
+    void problemsWithTheDsdDevice();
 };
 
 /** All samples of these short lists fit in the queue */
@@ -180,7 +184,7 @@ void TestPlayer::otherFormatInTheList()
 
     for (const int channels : {2, 6, 2}) {
         WAIT_FOR_QUEUE(output, 1.0);
-        QCOMPARE(output.format.channelCount(), channels);
+        QCOMPARE(output.format.channels, channels);
         output.play(1.0);
         output.play(0.1);
         if (channels == 6)
@@ -220,8 +224,7 @@ void TestPlayer::multichannel()
                                DSDPIPE_CHANNEL_MULTICHANNEL), 0, 0.0);
     player.play();
     WAIT_FOR_QUEUE(output, 1.0);
-    QCOMPARE(output.format.channelCount(), Fixtures::MULTICHANNEL_COUNT);
-    QCOMPARE(output.format.channelConfig(), QAudioFormat::ChannelConfigSurround5Dot0);
+    QCOMPARE(output.format.channels, Fixtures::MULTICHANNEL_COUNT);
     QVERIFY(!player.isMixedDown());
 }
 
@@ -236,7 +239,7 @@ void TestPlayer::multichannelOnTwoSpeakers()
                                DSDPIPE_CHANNEL_MULTICHANNEL), 0, 0.0);
     player.play();
     WAIT_FOR_QUEUE(output, 1.0);
-    QCOMPARE(output.format.channelCount(), 2);
+    QCOMPARE(output.format.channels, 2);
     QVERIFY(player.isMixedDown());
 
     /* All channels have the same signal, so the mix has it too */
@@ -287,7 +290,7 @@ void TestPlayer::sampleRateOfTheDevice()
     player.setItems({item}, 0, 0.0);
     player.play();
     WAIT_FOR_QUEUE(output, 1.0);
-    QCOMPARE(output.format.sampleRate(), 96000);
+    QCOMPARE(output.format.sampleRate, 96000);
 
     player.stop();
     output.device.sampleRates = {16000};
@@ -334,6 +337,106 @@ void TestPlayer::problemsWithTheDevice()
     player.play();
     QCOMPARE(failures.size(), 2);
     QCOMPARE(player.state(), Player::State::Stopped);
+}
+
+/** The bytes of the file, from one track to the next, also when they come from DST */
+void TestPlayer::dsdWithoutConversion()
+{
+    QTemporaryDir dir;
+    Fixtures::Disc disc;
+    disc.framesPerTrack = 45;
+    disc.multichannelTracks = 2;
+    const QString path = Fixtures::writeDisc(dir, "disc.iso", disc);
+    FakeOutput output;
+    output.device.dsd = {{2822400}, 6, QString()};
+    Player player(output);
+    player.setDsdOutput(Fixtures::dsdOutput("DAC", DsdTransport::Native));
+
+    for (const auto &[area, channels] : {std::pair(DSDPIPE_CHANNEL_STEREO, 2),
+                                         std::pair(DSDPIPE_CHANNEL_MULTICHANNEL, 5)}) {
+        player.setItems(trackItems(path, 2, 0.6, area), 0, 0.0);
+        player.play();
+        WAIT_FOR_QUEUE(output, 1.2);
+        QCOMPARE(output.format, (StreamFormat{StreamFormat::Type::Dsd, 2822400, channels}));
+        QVERIFY(!player.isMixedDown());
+        QCOMPARE(output.play(1.2), QByteArray(static_cast<qsizetype>(channels) * 423360, Fixtures::LEVEL_BYTE));
+        QTRY_COMPARE(player.index(), 1);
+        QTRY_VERIFY(qAbs(player.position() - 0.6) < 1e-6);
+        QCOMPARE(output.play(0.1), QByteArray(static_cast<qsizetype>(channels) * 35280, 0x69));
+        QTRY_COMPARE(player.state(), Player::State::Stopped);
+    }
+}
+
+/** It is converted, and the next file that fits is not */
+void TestPlayer::dsdThatTheDeviceCannotPlay()
+{
+    QTemporaryDir dir;
+    FakeOutput output;
+    output.device.dsd = {{2822400}, 2, QString()};
+    Player player(output);
+    player.setDsdOutput(Fixtures::dsdOutput("DAC", DsdTransport::Dop));
+    const auto item = [&dir](const QString &name, int rate, int channels) {
+        return PlaylistItem{Fixtures::writeDsf(dir, name, 1.0, rate, channels),
+                            channels > 2 ? DSDPIPE_CHANNEL_MULTICHANNEL : DSDPIPE_CHANNEL_STEREO, 1, 1.0, 75};
+    };
+    player.setItems({item("1.dsf", 5644800, 2), item("2.dsf", 2822400, 2), item("3.dsf", 2822400, 6)}, 0, 0.0);
+    player.play();
+    for (const bool isDsd : {false, true, false}) {
+        QTRY_VERIFY(output.isPlaying && output.format.isDsd() == isDsd);
+        WAIT_FOR_QUEUE(output, 1.0);
+        output.play(1.0);
+        output.play(0.1);
+    }
+    QTRY_COMPARE(player.state(), Player::State::Stopped);
+    QCOMPARE(output.starts, 3);
+}
+
+void TestPlayer::dsdDeviceStaysOpen()
+{
+    QTemporaryDir dir;
+    FakeOutput output;
+    output.device.dsd = {{2822400}, 2, QString()};
+    Player player(output);
+    player.setDsdOutput(Fixtures::dsdOutput("DAC", DsdTransport::Dop));
+    player.setItems(trackItems(Fixtures::writeDisc(dir, "disc.iso"), 2, 1.0), 0, 0.0);
+    player.play();
+    WAIT_FOR_QUEUE(output, 2.0);
+
+    player.seek(0.5);
+    QVERIFY(output.isOpen && !output.isPlaying);
+    WAIT_FOR_QUEUE(output, 1.5);
+    /* The system loses the device that this output takes, and tells so */
+    const int starts = output.starts;
+    player.setDevice(QAudioDevice());
+    QVERIFY(output.isPlaying);
+    QCOMPARE(output.starts, starts);
+    player.pause();
+    QVERIFY(output.isOpen);
+    player.stop();
+    QVERIFY(!output.isOpen);
+}
+
+void TestPlayer::problemsWithTheDsdDevice()
+{
+    QTemporaryDir dir;
+    FakeOutput output;
+    output.device.dsd = {{}, 0, "in use"};
+    Player player(output);
+    QSignalSpy failures(&player, &Player::failed);
+    player.setItems(trackItems(Fixtures::writeDisc(dir, "disc.iso"), 2, 1.0), 0, 0.0);
+    player.setDsdOutput(Fixtures::dsdOutput("DAC", DsdTransport::Dop));
+    player.play();
+    QCOMPARE(failures.size(), 1);
+    QCOMPARE(failures.first().last().toString(), QString("in use"));
+    QCOMPARE(player.state(), Player::State::Stopped);
+
+    /* A system without another sound device */
+    output.device = {{}, 0, {{2822400}, 2, QString()}};
+    player.play();
+    WAIT_FOR_QUEUE(output, 2.0);
+    QVERIFY(output.format.isDsd());
+    player.setDsdOutput(DsdOutputInfo());
+    QCOMPARE(failures.size(), 2);
 }
 
 QTEST_GUILESS_MAIN(TestPlayer)

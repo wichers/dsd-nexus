@@ -68,6 +68,7 @@ private slots:
     void folder();
     void unreadableFile();
     void volume();
+    void dsdOutput();
 };
 
 void TestWindow::initTestCase()
@@ -190,6 +191,43 @@ void TestWindow::volume()
         QTest::keyClick(window.window(), Qt::Key_Down);
     QCOMPARE(window.controller.volume(), 0.0);
     QCOMPARE(window.output.volume, 0.0);
+}
+
+void TestWindow::dsdOutput()
+{
+    QTemporaryDir dir;
+    Window window;
+    QVERIFY(window.window());
+    window.output.device.dsd = {{2822400}, 2, QString()};
+    const DsdOutputInfo native = Fixtures::dsdOutput("DAC", DsdTransport::Native);
+    const DsdOutputInfo dop = Fixtures::dsdOutput("DAC", DsdTransport::Dop);
+    window.output.dsdDevices = {native, dop};
+
+    /* The outputs are looked up each time the menu opens */
+    QObject *menu = window.window()->findChild<QObject *>("dsdMenu");
+    QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+    QTRY_COMPARE(menu->property("count").toInt(), 4);
+    QCOMPARE(window.controller.dsdOutputIndex(), -1);
+    window.controller.setDsdOutput(1);
+    QCOMPARE(window.output.dsdOutput, dop);
+    QMetaObject::invokeMethod(menu, "close");
+
+    window.open(Fixtures::writeDisc(dir, "disc.iso"));
+    QTRY_VERIFY(window.output.isPlaying);
+    QVERIFY(window.output.format.isDsd());
+    QVERIFY(!window.item("volumeSlider")->isEnabled());
+
+    /* The choice stays while the device is away */
+    window.output.dsdDevices.clear();
+    window.controller.updateDsdOutputs();
+    QCOMPARE(window.controller.dsdOutputs().size(), 1);
+    QCOMPARE(window.controller.dsdOutputIndex(), 0);
+
+    window.controller.setDsdOutput(-1);
+    QTRY_VERIFY(window.output.isPlaying);
+    QVERIFY(!window.output.format.isDsd());
+    QVERIFY(window.item("volumeSlider")->isEnabled());
+    QCOMPARE(window.warnings, QStringList());
 }
 
 QTEST_MAIN(TestWindow)

@@ -73,24 +73,24 @@ void TestAudioQueue::oldStreamIsRefused()
 void TestAudioQueue::positionFollowsWhatIsAudible()
 {
     AudioQueue queue;
-    const qint64 latency = 50 * FRAME;
+    queue.setLatency(50 * FRAME);
     queue.restart(1);
     queue.play(1);
     queue.push(1, chunk(3, 10.0, 'a'));
     queue.push(1, chunk(4, 0.0, 'b'));
 
     queue.read(25 * FRAME);
-    QCOMPARE(queue.audible(latency).item, -1);
+    QCOMPARE(queue.audible().item, -1);
     queue.read(50 * FRAME);
-    QCOMPARE(queue.audible(latency).item, 3);
-    QCOMPARE(queue.audible(latency).seconds, 10.25);
+    QCOMPARE(queue.audible().item, 3);
+    QCOMPARE(queue.audible().seconds, 10.25);
     /* The next item has been read, but the device still plays the first one */
     queue.read(50 * FRAME);
-    QCOMPARE(queue.audible(latency).item, 3);
-    QCOMPARE(queue.audible(latency).seconds, 10.75);
+    QCOMPARE(queue.audible().item, 3);
+    QCOMPARE(queue.audible().seconds, 10.75);
     queue.read(50 * FRAME);
-    QCOMPARE(queue.audible(latency).item, 4);
-    QCOMPARE(queue.audible(latency).seconds, 0.25);
+    QCOMPARE(queue.audible().item, 4);
+    QCOMPARE(queue.audible().seconds, 0.25);
 }
 
 void TestAudioQueue::underrun()
@@ -102,8 +102,8 @@ void TestAudioQueue::underrun()
     queue.read(100 * FRAME);
     /* The position waits, and the samples behind the silence start on a whole sample */
     QCOMPARE(queue.read(10 * FRAME + 3), QByteArray(10 * FRAME + 3, 0));
-    QCOMPARE(queue.audible(0).seconds, 1.0);
-    QVERIFY(!queue.audible(0).ended);
+    QCOMPARE(queue.audible().seconds, 1.0);
+    QVERIFY(!queue.audible().ended);
 
     queue.push(1, chunk(0, 1.0, 'b'));
     QCOMPARE(queue.read(FRAME), QByteArray(FRAME - 3, 0) + QByteArray(3, 'b'));
@@ -112,15 +112,15 @@ void TestAudioQueue::underrun()
 void TestAudioQueue::end()
 {
     AudioQueue queue;
-    const qint64 latency = 10 * FRAME;
+    queue.setLatency(10 * FRAME);
     queue.restart(1);
     queue.play(1);
     queue.push(1, chunk(0, 0.0, 'a'));
     queue.finish(1);
     queue.read(105 * FRAME);
-    QVERIFY(!queue.audible(latency).ended);
+    QVERIFY(!queue.audible().ended);
     queue.read(5 * FRAME);
-    QVERIFY(queue.audible(latency).ended);
+    QVERIFY(queue.audible().ended);
 }
 
 QTEST_GUILESS_MAIN(TestAudioQueue)

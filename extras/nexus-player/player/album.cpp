@@ -113,8 +113,9 @@ QString sourceName(dsdpipe_source_type_t type)
     }
 }
 
-/** DSD64 is 64 times the rate of a CD; the 48 kHz family has the same names */
-QString rateName(int sampleRate)
+} // namespace
+
+QString dsdRateName(int sampleRate)
 {
     for (const int base : {44100, 48000}) {
         if (sampleRate > 0 && sampleRate % (64 * base) == 0)
@@ -122,8 +123,6 @@ QString rateName(int sampleRate)
     }
     return Text::tr("%1 Hz").arg(sampleRate);
 }
-
-} // namespace
 
 const Area &Album::area(dsdpipe_channel_type_t type) const
 {
@@ -141,7 +140,7 @@ bool Album::hasArea(dsdpipe_channel_type_t type) const
 
 QString Album::formatText(const Area &area) const
 {
-    QStringList parts{sourceName(sourceType), rateName(area.sampleRate)};
+    QStringList parts{sourceName(sourceType), dsdRateName(area.sampleRate)};
     if (area.dst)
         parts << QStringLiteral("DST");
     parts << area.speakers;

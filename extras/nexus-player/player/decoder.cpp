@@ -26,15 +26,6 @@ constexpr double READY_SECONDS = 0.4;
 constexpr int REFILL_MS = 100;
 constexpr int FRAMES_PER_SECOND = 75;
 
-QAudioFormat outputFormat(int sampleRate, int channels)
-{
-    QAudioFormat format;
-    format.setSampleFormat(QAudioFormat::Float);
-    format.setSampleRate(sampleRate);
-    format.setChannelConfig(Channels::config(channels));
-    return format;
-}
-
 } // namespace
 
 Decoder::Decoder(AudioQueue &queue)
@@ -75,7 +66,9 @@ bool Decoder::openItem(int index, QString *error)
     const PlaylistItem &item = m_request.items.at(index);
     const bool isOpen = m_pipe && m_path == item.path && m_area == item.area
         && m_output.sampleRates == m_request.output.sampleRates
-        && m_output.channels == m_request.output.channels;
+        && m_output.channels == m_request.output.channels
+        && m_output.dsd.sampleRates == m_request.output.dsd.sampleRates
+        && m_output.dsd.channels == m_request.output.dsd.channels;
     if (isOpen)
         return true;
 
@@ -83,21 +76,19 @@ bool Decoder::openItem(int index, QString *error)
     m_area = item.area;
     m_output = m_request.output;
     m_pipe = Source::open(item.path, item.area, error);
-    if (m_pipe && !startConversion(error))
+    if (m_pipe && !startPipe(error))
         m_pipe.reset();
     return m_pipe != nullptr;
 }
 
-bool Decoder::startConversion(QString *error)
+bool Decoder::startPipe(QString *error)
 {
-    int result = DSDPIPE_ERROR_UNSUPPORTED;
-    for (const int rate : m_output.sampleRates) {
-        result = dsdpipe_set_pcm_sample_rate(m_pipe.get(), rate);
-        if (result == DSDPIPE_OK)
-            result = dsdpipe_play_start(m_pipe.get(), &m_source);
-        if (result != DSDPIPE_ERROR_UNSUPPORTED)
-            break;
-    }
+    dsdpipe_format_t format = {};
+    int result = dsdpipe_get_source_format(m_pipe.get(), &format);
+    const bool isDsd = result == DSDPIPE_OK && format.channel_count <= m_output.dsd.channels
+        && m_output.dsd.sampleRates.contains(static_cast<int>(format.sample_rate));
+    if (result == DSDPIPE_OK)
+        result = isDsd ? dsdpipe_play_start_dsd(m_pipe.get(), &format) : startPcm(&format);
     if (result == DSDPIPE_ERROR_UNSUPPORTED) {
         *error = tr("The sound device has no sample rate that this file can be converted to.");
         return false;
@@ -107,11 +98,27 @@ bool Decoder::startConversion(QString *error)
         return false;
     }
 
-    const int channels = m_source.channel_count;
-    const bool hasSpeakers = channels <= m_output.channels
-        && Channels::config(channels) != QAudioFormat::ChannelConfigUnknown;
-    m_format = outputFormat(static_cast<int>(m_source.sample_rate), hasSpeakers ? channels : 2);
+    m_source = {isDsd ? StreamFormat::Type::Dsd : StreamFormat::Type::Pcm,
+                static_cast<int>(format.sample_rate), format.channel_count};
+    m_format = m_source;
+    const bool hasSpeakers = m_source.channels <= m_output.channels
+        && Channels::config(m_source.channels) != QAudioFormat::ChannelConfigUnknown;
+    if (!isDsd && !hasSpeakers)
+        m_format.channels = 2;
     return true;
+}
+
+int Decoder::startPcm(dsdpipe_format_t *format)
+{
+    int result = DSDPIPE_ERROR_UNSUPPORTED;
+    for (const int rate : m_output.sampleRates) {
+        result = dsdpipe_set_pcm_sample_rate(m_pipe.get(), rate);
+        if (result == DSDPIPE_OK)
+            result = dsdpipe_play_start(m_pipe.get(), format);
+        if (result != DSDPIPE_ERROR_UNSUPPORTED)
+            break;
+    }
+    return result;
 }
 
 bool Decoder::seek(int index, double seconds, QString *error)
@@ -126,7 +133,7 @@ bool Decoder::seek(int index, double seconds, QString *error)
         return false;
     }
     m_start = static_cast<double>(frame) / FRAMES_PER_SECOND;
-    m_samples = 0;
+    m_frames = 0;
     return true;
 }
 
@@ -149,21 +156,20 @@ void Decoder::step()
         return;
     }
 
-    const int channels = m_source.channel_count;
-    const size_t count = size / (channels * sizeof(float));
+    const size_t frames = size / static_cast<size_t>(m_source.frameBytes());
     AudioQueue::Chunk chunk;
-    chunk.frameBytes = m_format.bytesPerFrame();
+    chunk.frameBytes = m_format.frameBytes();
     chunk.item = m_index;
-    chunk.seconds = m_start + static_cast<double>(m_samples) / m_source.sample_rate;
-    chunk.duration = static_cast<double>(count) / m_source.sample_rate;
-    if (m_format.channelCount() == channels) {
+    chunk.seconds = m_start + static_cast<double>(m_frames) / m_source.frameRate();
+    chunk.duration = static_cast<double>(frames) / m_source.frameRate();
+    if (m_format == m_source) {
         chunk.samples = QByteArray(static_cast<const char *>(samples), static_cast<qsizetype>(size));
     } else {
-        chunk.samples.resize(static_cast<qsizetype>(count) * chunk.frameBytes);
-        Channels::mixToStereo(static_cast<const float *>(samples), channels, count,
+        chunk.samples.resize(static_cast<qsizetype>(frames) * chunk.frameBytes);
+        Channels::mixToStereo(static_cast<const float *>(samples), m_source.channels, frames,
                               reinterpret_cast<float *>(chunk.samples.data()));
     }
-    m_samples += static_cast<qint64>(count);
+    m_frames += static_cast<qint64>(frames);
 
     if (!m_queue.push(m_request.stream, chunk))
         return;
@@ -176,7 +182,7 @@ void Decoder::goToNextItem()
 {
     const int next = m_index + 1;
     const bool isLast = (next >= m_request.items.size());
-    const QAudioFormat format = m_format;
+    const StreamFormat format = m_format;
 
     setReady();
     /* An item that fails to open here fails again, with a message, in a stream of its own */
@@ -195,5 +201,5 @@ void Decoder::setReady()
     if (m_isReady)
         return;
     m_isReady = true;
-    emit ready(m_request.stream, m_format, m_format.channelCount() < m_source.channel_count);
+    emit ready(m_request.stream, m_format, m_format.channels < m_source.channels);
 }

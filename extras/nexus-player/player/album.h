@@ -70,4 +70,7 @@ struct Album {
     static Album read(const QString &path, QString *error);
 };
 
+/** @brief Usual name such as DSD64, for 64 times the rate of a CD; the 48 kHz family has the same names */
+QString dsdRateName(int sampleRate);
+
 #endif // PLAYER_ALBUM_H

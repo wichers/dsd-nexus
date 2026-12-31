@@ -32,6 +32,7 @@
  *
  * The sound device reads it on its own thread and never waits: it gets silence when there are
  * no samples. The queue remembers what it handed out, to tell which part is audible.
+ * Qt Multimedia reads it as a QIODevice, other devices use take().
  *
  * Everything belongs to a stream with a number. A new stream starts at each seek; what the
  * decoder still adds to the one before is refused.
@@ -61,7 +62,8 @@ public:
 
     /** @brief Drop everything and start another stream, which is silent until play() */
     void restart(quint64 stream);
-    void play(quint64 stream);
+    /** @param silence Byte for the places without samples, from now on */
+    void play(quint64 stream, char silence = 0);
 
     /** @return false if the stream is no longer the current one */
     bool push(quint64 stream, const Chunk &chunk);
@@ -69,8 +71,11 @@ public:
     void finish(quint64 stream);
     double queuedSeconds() const;
 
+    /** @brief Fill a buffer; what is missing is silent */
+    void take(char *data, qint64 size);
     /** @param latency Bytes that were read but are not audible yet */
-    Position audible(qint64 latency);
+    void setLatency(qint64 latency);
+    Position audible();
 
     bool isSequential() const override { return true; }
     qint64 bytesAvailable() const override;
@@ -96,6 +101,8 @@ private:
     qint64 m_chunkOffset = 0;       ///< Bytes read of the first chunk
     qint64 m_offset = 0;            ///< Bytes read of the stream, with silence
     qint64 m_endOffset = -1;
+    qint64 m_latency = 0;
+    char m_silence = 0;
     quint64 m_stream = 0;
     bool m_isPlaying = false;
     bool m_isFinished = false;

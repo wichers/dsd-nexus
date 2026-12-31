@@ -28,13 +28,10 @@
 
 namespace {
 
-/* Five ones and three zeros: a quarter of full scale, which the default volume doubles */
-constexpr char LEVEL_BYTE = static_cast<char>(0xB5);
-
 size_t dsdFrame(void *opaque, uint32_t /*frame*/, uint8_t *data)
 {
     const size_t size = SACD_FRAME_SIZE_64 * static_cast<size_t>(*static_cast<const int *>(opaque));
-    memset(data, LEVEL_BYTE, size);
+    memset(data, Fixtures::LEVEL_BYTE, size);
     return size;
 }
 
@@ -121,18 +118,39 @@ QString Fixtures::writeGarbage(const QTemporaryDir &dir, const QString &name)
     return file.fileName();
 }
 
-void FakeOutput::start(quint64 number, const QAudioFormat &audioFormat)
+DsdOutputInfo Fixtures::dsdOutput(const QString &name, DsdTransport transport)
+{
+    static const DsdBackend backend{};
+    return {&backend, name, name, transport};
+}
+
+OutputCapabilities FakeOutput::capabilities()
+{
+    OutputCapabilities capabilities = device;
+    if (dsdOutput.isNull())
+        capabilities.dsd = {};
+    return capabilities;
+}
+
+void FakeOutput::close()
+{
+    isPlaying = false;
+    isOpen = false;
+}
+
+void FakeOutput::start(quint64 number, const StreamFormat &audioFormat)
 {
     ++starts;
     stream = number;
     format = audioFormat;
     isPlaying = true;
-    m_queue.play(number);
+    isOpen = true;
+    m_queue.play(number, audioFormat.silence());
 }
 
 QByteArray FakeOutput::play(double seconds)
 {
     if (!isPlaying)
         return QByteArray();
-    return m_queue.read(format.bytesForDuration(qRound64(seconds * 1e6)));
+    return m_queue.read(qRound64(seconds * format.frameRate()) * format.frameBytes());
 }

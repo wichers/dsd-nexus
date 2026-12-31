@@ -5,8 +5,10 @@
 ### Added
 
 - **Nexus Player**, a new application that plays SACD images, DSF and DSDIFF files, in stereo and multichannel.
+  *DSD Output* sends DSD to a DAC without conversion: native through ALSA and ASIO, and as DoP through ALSA, ASIO,
+  WASAPI and Core Audio.
 - libdsdpipe: `dsdpipe_play_start()` and the functions that go with it read a source as PCM from any position,
-  for players.
+  for players. `dsdpipe_play_start_dsd()` does the same with DSD.
 
 ## 0.4.1
 

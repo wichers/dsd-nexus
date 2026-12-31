@@ -22,6 +22,8 @@ add_library(nexus-player-objects OBJECT
     player/audioqueue.cpp
     player/channels.cpp
     player/decoder.cpp
+    player/dsddevice.cpp
+    player/dsdfeed.cpp
     player/player.cpp
     player/source.cpp
     ui/coverprovider.cpp
@@ -36,6 +38,18 @@ target_link_libraries(nexus-player-objects PUBLIC
     Qt6::Quick
     libdsd
 )
+
+# Interface of the system to sound devices that take DSD without conversion
+if(WIN32)
+    target_sources(nexus-player-objects PRIVATE player/asiodevice.cpp player/wasapidevice.cpp)
+    target_link_libraries(nexus-player-objects PUBLIC avrt ole32)
+elseif(APPLE)
+    target_sources(nexus-player-objects PRIVATE player/coreaudiodevice.cpp)
+    target_link_libraries(nexus-player-objects PUBLIC "-framework CoreAudio" "-framework CoreFoundation")
+else()
+    target_sources(nexus-player-objects PRIVATE player/alsadevice.cpp player/devicereservation.cpp)
+    target_link_libraries(nexus-player-objects PUBLIC ALSA::ALSA Qt6::DBus)
+endif()
 
 add_executable(nexus-player main.cpp qml.qrc)
 target_link_libraries(nexus-player PRIVATE nexus-player-objects)

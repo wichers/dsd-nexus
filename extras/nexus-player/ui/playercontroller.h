@@ -51,6 +51,8 @@ class PlayerController : public QObject
     Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY trackChanged)
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
+    /** Only audio that is converted to PCM has a volume here */
+    Q_PROPERTY(bool volumeFixed READ isVolumeFixed NOTIFY outputChanged)
     Q_PROPERTY(bool loading READ isLoading NOTIFY loadingChanged)
     Q_PROPERTY(bool hasMedia READ hasMedia NOTIFY playlistChanged)
 
@@ -67,6 +69,9 @@ class PlayerController : public QObject
     Q_PROPERTY(QStringList audioDevices READ audioDevices NOTIFY audioDevicesChanged)
     Q_PROPERTY(int audioDeviceIndex READ audioDeviceIndex NOTIFY audioDevicesChanged)
 
+    Q_PROPERTY(QStringList dsdOutputs READ dsdOutputs NOTIFY dsdOutputsChanged)
+    Q_PROPERTY(int dsdOutputIndex READ dsdOutputIndex NOTIFY dsdOutputsChanged)
+
     Q_PROPERTY(QStringList nameFilters READ nameFilters CONSTANT)
 
 public:
@@ -79,6 +84,7 @@ public:
     qint64 position() const;
     qint64 duration() const;
     qreal volume() const { return m_volume; }
+    bool isVolumeFixed() const { return isActive() && m_player.format().isDsd(); }
     bool isLoading() const { return m_isLoading; }
     bool hasMedia() const { return !m_albums.isEmpty(); }
     QAbstractItemModel *tracks() { return &m_tracks; }
@@ -92,6 +98,9 @@ public:
     QStringList audioDevices() const;
     /** @brief -1 for the default device */
     int audioDeviceIndex() const;
+    QStringList dsdOutputs() const;
+    /** @brief -1 if DSD is converted to PCM */
+    int dsdOutputIndex() const { return static_cast<int>(m_dsdOutputs.indexOf(m_dsdOutput)); }
     QStringList nameFilters() const;
 
     void setVolume(qreal volume);
@@ -109,6 +118,10 @@ public slots:
     void playTrack(int index);
     /** @param index In audioDevices, or -1 for the default device */
     void setAudioDevice(int index);
+    /** @brief Look which outputs are there. The system does not tell when they change. */
+    void updateDsdOutputs();
+    /** @param index In dsdOutputs, or -1 to convert DSD to PCM */
+    void setDsdOutput(int index);
 
 signals:
     void playingChanged();
@@ -120,6 +133,7 @@ signals:
     void albumChanged();
     void outputChanged();
     void audioDevicesChanged();
+    void dsdOutputsChanged();
     void errorOccurred(const QString &message);
 
 private:
@@ -151,8 +165,10 @@ private:
     int m_coverNumber = 0;
 
     qreal m_volume = 1.0;
-    QAudioDevice m_device;          ///< Chosen one; null for the default device
+    QByteArray m_device;            ///< ID of the chosen one; empty for the default device
     QAudioDevice m_usedDevice;
+    QList<DsdOutputInfo> m_dsdOutputs;
+    DsdOutputInfo m_dsdOutput;      ///< Chosen one, or null
 };
 
 #endif // UI_PLAYERCONTROLLER_H
