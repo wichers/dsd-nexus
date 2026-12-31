@@ -55,6 +55,29 @@ size_t dsdpipe_pcm_sample_count(const dsdpipe_buffer_t *pcm);
  */
 void dsdpipe_pcm_amplify(dsdpipe_buffer_t *pcm, double gain, dsdpipe_pcm_level_t *level);
 
+/** Bits of dsdpipe_speaker_mask(), as in the WAVE format */
+#define DSDPIPE_SPEAKER_LFE   0x08u
+#define DSDPIPE_SPEAKERS_REAR 0x30u
+
+/**
+ * @brief Speakers of the channels, in the order that DSD formats store them
+ *
+ * They are front left and right, center, low frequency, rear left and right.
+ *
+ * @return 0 if the number of channels does not tell
+ */
+uint32_t dsdpipe_speaker_mask(uint16_t channels);
+
+/**
+ * @brief Speaker of a channel, as a bit of dsdpipe_speaker_mask(); 0 if unknown
+ */
+uint32_t dsdpipe_channel_speaker(uint16_t channels, uint16_t channel);
+
+/**
+ * @brief Change the volume of the low frequency channel, if there is one
+ */
+void dsdpipe_pcm_amplify_lfe(dsdpipe_buffer_t *pcm, double gain);
+
 /**
  * @brief Round samples to integers and limit them to the range of the format
  *

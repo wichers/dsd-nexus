@@ -10,6 +10,7 @@
  * - DSDPIPE_PCM_QUALITY_FAST   -> DSDPCM_CONV_DIRECT (30kHz lowpass)
  * - DSDPIPE_PCM_QUALITY_NORMAL -> DSDPCM_CONV_MULTISTAGE (best quality)
  * - DSDPIPE_PCM_QUALITY_HIGH   -> DSDPCM_CONV_MULTISTAGE with FP64
+ * A filter of the user (DSDPCM_CONV_USER) takes the place of all three.
  *
  * The output of the filters is late. Every track starts with the frame in front
  * of it, which fills the filters, and ends with the one behind it. That way it
@@ -47,6 +48,7 @@ typedef struct dsdpipe_transform_dsd2pcm_ctx_s {
     dsdpipe_pcm_quality_t quality;
     bool use_fp64;
     int pcm_sample_rate;            /**< Requested output rate, 0 = default */
+    const dsdpcm_fir_t *filter;     /**< NULL for the filter of the quality */
 
     /* Set by init */
     dsdpipe_format_t input_format;
@@ -118,10 +120,11 @@ static int dsd2pcm_transform_init(void *ctx, const dsdpipe_format_t *input_forma
                           input_format->frame_rate,
                           input_format->sample_rate,
                           pcm_rate,
-                          quality_to_conv_type(dsd2pcm_ctx->quality),
+                          dsd2pcm_ctx->filter ? DSDPCM_CONV_USER
+                                              : quality_to_conv_type(dsd2pcm_ctx->quality),
                           dsd2pcm_ctx->use_fp64 ? DSDPCM_PRECISION_FP64
                                                 : DSDPCM_PRECISION_FP32,
-                          NULL);
+                          dsd2pcm_ctx->filter);
     if (ret == DSDPCM_ERR_UNSUPPORTED) {
         return DSDPIPE_ERROR_UNSUPPORTED;
     }
@@ -320,7 +323,8 @@ static const dsdpipe_transform_ops_t s_dsd2pcm_transform_ops = {
 int dsdpipe_transform_dsd2pcm_create(dsdpipe_transform_t **transform,
                                       dsdpipe_pcm_quality_t quality,
                                       bool use_fp64,
-                                      int pcm_sample_rate)
+                                      int pcm_sample_rate,
+                                      const dsdpcm_fir_t *filter)
 {
     if (!transform) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -353,6 +357,7 @@ int dsdpipe_transform_dsd2pcm_create(dsdpipe_transform_t **transform,
     ctx->quality = quality;
     ctx->use_fp64 = use_fp64 || quality == DSDPIPE_PCM_QUALITY_HIGH;
     ctx->pcm_sample_rate = pcm_sample_rate;
+    ctx->filter = filter;
 
     new_transform->ops = &s_dsd2pcm_transform_ops;
     new_transform->ctx = ctx;

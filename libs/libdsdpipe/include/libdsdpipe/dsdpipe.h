@@ -712,6 +712,56 @@ int DSDPIPE_API dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate);
  */
 int DSDPIPE_API dsdpipe_set_pcm_volume(dsdpipe_t *pipe, double volume);
 
+/** Largest change of dsdpipe_set_pcm_lfe_volume() in both directions, in dB */
+#define DSDPIPE_PCM_MAX_LFE_VOLUME 10.0
+
+/**
+ * @brief Change the volume of the subwoofer (LFE) channel in all PCM sinks (WAV, FLAC)
+ *
+ * It comes on top of dsdpipe_set_pcm_volume(). Only a source with six channels
+ * has this channel, others stay as they are.
+ *
+ * @param pipe Pipeline handle
+ * @param volume Change in dB, 0 for none (default)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_pcm_lfe_volume(dsdpipe_t *pipe, double volume);
+
+/**
+ * @brief Convert DSD to PCM with a low-pass filter from a file
+ *
+ * It replaces the filter that the quality chooses; the quality still sets the
+ * precision. The file is read at once. It has one coefficient of a FIR filter
+ * per line, for the sample rate of the source, and comments that start with #.
+ * Coefficients with a sum of 1 keep the volume.
+ *
+ * The filter also reduces the sample rate, by the number in a line such as
+ * "# Decimation: 32" or else by a power of two up to a tenth of its length, but
+ * never below the rate of the output. Built-in filters do the rest.
+ *
+ * @param pipe Pipeline handle
+ * @param path Path of the file, or NULL for the built-in filters (default)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_pcm_filter(dsdpipe_t *pipe, const char *path);
+
+/**
+ * @brief Write ReplayGain values into FLAC files
+ *
+ * Players use them to play all tracks or albums equally loud. The loudness is
+ * measured as in ITU-R BS.1770, with -18 LUFS as the reference. The audio does
+ * not change.
+ *
+ * The values are written after the last track, so files of a run that fails or
+ * is cancelled have none. Those of the album are left out unless the run
+ * converts all tracks of a source with more than one.
+ *
+ * @param pipe Pipeline handle
+ * @param enable Write the values (default: false)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_replaygain(dsdpipe_t *pipe, bool enable);
+
 /**
  * @brief Enable/disable double precision for DSD-to-PCM conversion
  *

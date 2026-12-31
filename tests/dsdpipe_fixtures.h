@@ -68,6 +68,9 @@ size_t dsd_frame_bytes(uint32_t sample_rate, uint16_t channels);
 /** Repeatable noise */
 uint8_t *make_noise(size_t size, uint32_t seed);
 
+/** Repeatable tone with the noise of a simple modulator, the same in every channel */
+uint8_t *make_tone(uint32_t frames, uint16_t channels, double frequency, double amplitude);
+
 /** Read a file; fails the test if that is not possible. Free with free(). */
 uint8_t *read_file(const char *path, size_t *size);
 /** Read a text file, without the carriage returns that it has on Windows. Free with free(). */

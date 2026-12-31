@@ -31,6 +31,7 @@ set(DSDPIPE_SOURCES
     src/sink_dsf.c
     src/sink_dsdiff.c
     src/pcm_samples.c
+    src/loudness.c
     src/wav_file.c
     src/sink_wav.c
     src/sink_flac.c

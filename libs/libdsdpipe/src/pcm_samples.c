@@ -114,6 +114,45 @@ void dsdpipe_pcm_amplify(dsdpipe_buffer_t *pcm, double gain, dsdpipe_pcm_level_t
     }
 }
 
+uint32_t dsdpipe_speaker_mask(uint16_t channels)
+{
+    switch (channels) {
+    case 3: return 0x07;
+    case 5: return 0x37;
+    case 6: return 0x3F;
+    default: return 0;
+    }
+}
+
+uint32_t dsdpipe_channel_speaker(uint16_t channels, uint16_t channel)
+{
+    uint32_t mask = dsdpipe_speaker_mask(channels);
+
+    for (uint16_t i = 0; i < channel; i++) {
+        mask &= mask - 1;
+    }
+    return mask & (~mask + 1);
+}
+
+void dsdpipe_pcm_amplify_lfe(dsdpipe_buffer_t *pcm, double gain)
+{
+    const uint16_t channels = pcm->format.channel_count;
+    const size_t count = dsdpipe_pcm_sample_count(pcm);
+
+    for (uint16_t channel = 0; channel < channels; channel++) {
+        if (dsdpipe_channel_speaker(channels, channel) != DSDPIPE_SPEAKER_LFE) {
+            continue;
+        }
+        for (size_t i = channel; i < count; i += channels) {
+            if (pcm->format.type == DSDPIPE_FORMAT_PCM_FLOAT64) {
+                ((double *)pcm->data)[i] *= gain;
+            } else {
+                ((float *)pcm->data)[i] *= (float)gain;
+            }
+        }
+    }
+}
+
 void dsdpipe_pcm_to_integers(const dsdpipe_buffer_t *pcm, int32_t *out, int bit_depth,
                              dsdpipe_dither_t *dither)
 {

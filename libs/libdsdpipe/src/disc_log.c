@@ -145,6 +145,18 @@ void dsdpipe_describe_sink(AVBPrint *text, const dsdpipe_t *pipe, const dsdpipe_
     }
 }
 
+void dsdpipe_describe_pcm(AVBPrint *text, const dsdpipe_t *pipe)
+{
+    sa_bprintf(text, "%u Hz, volume %+.1f dB", pipe->dsd2pcm->output_format.sample_rate,
+               pipe->pcm_volume);
+    if (pipe->pcm_lfe_volume != 0.0) {
+        sa_bprintf(text, ", LFE %+.1f dB", pipe->pcm_lfe_volume);
+    }
+    if (pipe->pcm_filter) {
+        sa_bprintf(text, ", filter %s", pipe->pcm_filter_name);
+    }
+}
+
 static void print_outputs(FILE *file, const dsdpipe_t *pipe)
 {
     AVBPrint text;
@@ -289,8 +301,10 @@ int dsdpipe_disc_log_write(const dsdpipe_t *pipe, const dsdpipe_metadata_t *albu
     print_album(file, album);
     print_outputs(file, pipe);
     if (pipe->dsd2pcm) {
-        sa_fprintf(file, "PCM:      %u Hz, volume %+.1f dB\n",
-                   pipe->dsd2pcm->output_format.sample_rate, pipe->pcm_volume);
+        AVBPrint text;
+        sa_bprint_init(&text, 0, SA_BPRINT_SIZE_AUTOMATIC);
+        dsdpipe_describe_pcm(&text, pipe);
+        sa_fprintf(file, "PCM:      %s\n", text.str);
     }
     if (pipe->keep_pauses && pipe->source.ops->set_keep_pauses) {
         sa_fprintf(file, "Pauses:   kept at the end of the track before\n");

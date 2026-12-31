@@ -414,6 +414,7 @@ static void test_other_text_frames_are_copied(void **state)
     add_text(&tag, "TXXX", "title", "Not the title");
     add_text(&tag, "TXXX", "b\xE4""d=name", "Odd");
     add_text(&tag, "TXXX", "Comment", "A remark");
+    add_text(&tag, "TXXX", "replaygain_track_gain", "+1.23 dB");
     add_text(&tag, "TYER", NULL, "1999");
     add_text(&tag, "TDAT", NULL, "3112");
     add_text(&tag, "TLEN", NULL, "123456");
@@ -438,6 +439,7 @@ static void test_other_text_frames_are_copied(void **state)
     assert_int_equal(count_in_file("out/01.dsf", "TYER"), 0);
     assert_int_equal(count_in_file("out/01.dsf", "TDAT"), 0);
     assert_int_equal(count_in_file("out/01.dsf", "A remark"), 1);
+    assert_int_equal(count_in_file("out/01.dsf", "+1.23 dB"), 1);
 
     if (dsdpipe_has_flac_support()) {
         assert_int_equal(count_in_file("out/01.flac", "Mood=Blue"), 1);
@@ -445,6 +447,8 @@ static void test_other_text_frames_are_copied(void **state)
         assert_int_equal(count_in_file("out/01.flac", "A remark"), 1);
         assert_int_equal(count_in_file("out/01.flac", "Not the title"), 0);
         assert_int_equal(count_in_file("out/01.flac", "Odd"), 0);
+        /* The volume of the audio is not the same */
+        assert_int_equal(count_in_file("out/01.flac", "+1.23 dB"), 0);
     }
 }
 

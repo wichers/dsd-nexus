@@ -26,6 +26,13 @@
 
 - **Volume:** `dsdctl convert --volume <dB>`, *Volume* in Nexus Forge and `dsdpipe_set_pcm_volume()` change the
   volume of WAV and FLAC files. The disc log shows the peak of each track and names those that are too loud.
+- **ReplayGain:** `dsdctl convert --replaygain`, a choice in Nexus Forge and `dsdpipe_set_replaygain()` write
+  the loudness of the tracks and the album into FLAC files, so that players can play everything equally loud.
+- **Subwoofer channel:** `dsdctl convert --lfe <dB>`, *Subwoofer (LFE)* in Nexus Forge and
+  `dsdpipe_set_pcm_lfe_volume()` make it up to 10 dB louder or quieter in WAV and FLAC files.
+- **Own filters:** `dsdctl convert --filter <file>`, *Filter* in Nexus Forge and `dsdpipe_set_pcm_filter()`
+  convert to WAV and FLAC with a low-pass filter from a file. It has the format of the filters for the SACD
+  plugin of foobar2000.
 - **Sample rates in Nexus Forge:** 44.1, 48, 96, 192 and 352.8 kHz can be chosen too.
 - **Preferred area in Nexus Forge:** *File > Options* sets whether a disc with both areas starts with stereo or
   multichannel.
@@ -68,6 +75,8 @@
 - **WAV and FLAC:** the audio was up to 1 ms late, and the end of the last track was missing for as long. A
   track that was converted on its own also had a wrong start. It is now the same as when the whole album is
   converted.
+- **ReplayGain values** in the tag of a DSF or DSDIFF file are no longer copied to FLAC files, which have
+  another volume.
 - **Quality "High":** it was the same as "Normal". It now converts with double precision, which takes longer.
 - **WAV and FLAC with 16 or 24 bits:** samples were cut off instead of rounded, and 16-bit files had no
   dither, which distorts quiet passages.

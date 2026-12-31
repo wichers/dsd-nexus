@@ -21,6 +21,7 @@
 #include "wav_file.h"
 
 #include "dsdpipe_internal.h"
+#include "pcm_samples.h"
 
 #include <string.h>
 
@@ -53,23 +54,6 @@ static void put_id(FILE *file, const char *id)
     fwrite(id, 1, 4, file);
 }
 
-/**
- * @brief Speakers of the channels, in the order that DSD formats store them
- *
- * They are front left and right, center, low frequency, rear left and right.
- *
- * @return 0 if the number of channels does not tell
- */
-static uint32_t speaker_mask(uint16_t channels)
-{
-    switch (channels) {
-    case 3: return 0x07;
-    case 5: return 0x37;
-    case 6: return 0x3F;
-    default: return 0;
-    }
-}
-
 static void put_format(FILE *file, const dsdpipe_wav_format_t *format)
 {
     /* The part behind the type of the samples is the same in every GUID of a WAVE format */
@@ -91,7 +75,7 @@ static void put_format(FILE *file, const dsdpipe_wav_format_t *format)
     if (is_extensible) {
         put_number(file, 22, 2);                /* Bytes that follow */
         put_number(file, format->bits, 2);      /* Valid bits */
-        put_number(file, speaker_mask(format->channels), 4);
+        put_number(file, dsdpipe_speaker_mask(format->channels), 4);
         put_number(file, type, 2);
         fwrite(guid_end, 1, sizeof(guid_end), file);
     }

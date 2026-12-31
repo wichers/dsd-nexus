@@ -35,6 +35,7 @@
 #include "dsdpipe_internal.h"
 #include "pcm_samples.h"
 
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -58,6 +59,12 @@
 
 #define FLAC_SINK_MAX_CHANNELS       8
 #define FLAC_SINK_SAMPLE_BUFFER_SIZE 8192
+
+/** Room for the ReplayGain values; without it the whole file would have to move */
+#define FLAC_SINK_GAIN_PADDING       512
+
+/** Loudness that a player gives to all tracks, in LUFS */
+#define FLAC_SINK_REFERENCE_LOUDNESS (-18.0)
 
 /*============================================================================
  * FLAC Sink Context
@@ -84,9 +91,15 @@ typedef struct dsdpipe_sink_flac_ctx_s {
     /* Metadata for current track */
     FLAC__StreamMetadata *vorbis_comment;
     FLAC__StreamMetadata *picture;      /**< NULL without a cover */
+    FLAC__StreamMetadata *padding;      /**< NULL if there will be no ReplayGain values */
 #endif
 
     dsdpipe_dither_t dither;    /**< For the 16-bit samples of the current track */
+
+    /* Files that get ReplayGain values at the end */
+    bool expects_gains;
+    char *paths[DSDPIPE_MAX_TRACKS];
+    size_t path_count;
 
     int32_t *conv_buffer;       /**< Integer samples for the encoder */
     size_t conv_buffer_size;    /**< Conversion buffer size (samples) */
@@ -191,13 +204,15 @@ typedef struct {
 
 /**
  * @brief Add a user-defined text of an ID3 tag, unless there is a comment with its name
+ *
+ * ReplayGain values of the source are wrong for a file with another volume.
  */
 static int add_user_text(void *ctx, const char *key, const char *value)
 {
     user_texts_t *texts = (user_texts_t *)ctx;
     const char *name = key + 5;
 
-    if (strncmp(key, "TXXX:", 5) == 0 && name[0] &&
+    if (strncmp(key, "TXXX:", 5) == 0 && name[0] && !sa_stristart(name, "REPLAYGAIN_", NULL) &&
         FLAC__format_vorbiscomment_entry_name_is_legal(name) &&
         FLAC__metadata_object_vorbiscomment_find_entry_from(texts->comments, 0, name) < 0) {
         texts->complete &= add_vorbis_comment(texts->comments, name, value);
@@ -382,8 +397,134 @@ static int close_encoder(dsdpipe_sink_flac_ctx_t *ctx)
         FLAC__metadata_object_delete(ctx->picture);
         ctx->picture = NULL;
     }
+    if (ctx->padding) {
+        FLAC__metadata_object_delete(ctx->padding);
+        ctx->padding = NULL;
+    }
 
     return result;
+}
+
+/*============================================================================
+ * ReplayGain
+ *============================================================================*/
+
+static size_t metadata_read(void *data, size_t size, size_t count, FLAC__IOHandle handle)
+{
+    return fread(data, size, count, (FILE *)handle);
+}
+
+static size_t metadata_write(const void *data, size_t size, size_t count, FLAC__IOHandle handle)
+{
+    return fwrite(data, size, count, (FILE *)handle);
+}
+
+static int metadata_seek(FLAC__IOHandle handle, FLAC__int64 offset, int whence)
+{
+    return sa_fseek64((FILE *)handle, offset, whence);
+}
+
+static FLAC__int64 metadata_tell(FLAC__IOHandle handle)
+{
+    return sa_ftell64((FILE *)handle);
+}
+
+static int metadata_eof(FLAC__IOHandle handle)
+{
+    return feof((FILE *)handle);
+}
+
+/**
+ * @brief Add the two comments of a track or an album; silence has none
+ *
+ * They are made of whole numbers, because printf would use the decimal comma of
+ * some languages.
+ */
+static bool add_gain(FLAC__StreamMetadata *comments, const char *kind, const dsdpipe_gain_t *gain)
+{
+    char name[32], text[32];
+
+    if (!isfinite(gain->loudness)) {
+        return true;
+    }
+
+    const long hundredths = lround((FLAC_SINK_REFERENCE_LOUDNESS - gain->loudness) * 100.0);
+    snprintf(name, sizeof(name), "REPLAYGAIN_%s_GAIN", kind);
+    snprintf(text, sizeof(text), "%c%ld.%02ld dB", hundredths < 0 ? '-' : '+',
+             labs(hundredths) / 100, labs(hundredths) % 100);
+    if (!add_vorbis_comment(comments, name, text)) {
+        return false;
+    }
+
+    /* What is above full scale is not in the file */
+    const long millionths = lround(fmin(gain->peak, 1.0) * 1000000.0);
+    snprintf(name, sizeof(name), "REPLAYGAIN_%s_PEAK", kind);
+    snprintf(text, sizeof(text), "%ld.%06ld", millionths / 1000000, millionths % 1000000);
+    return add_vorbis_comment(comments, name, text);
+}
+
+/**
+ * @brief Add comments to a finished file, in the place of padding
+ */
+static bool add_gains(FLAC__Metadata_Chain *chain, FILE *file, const dsdpipe_gain_t *track,
+                      const dsdpipe_gain_t *album)
+{
+    const FLAC__IOCallbacks callbacks = {
+        .read = metadata_read, .write = metadata_write, .seek = metadata_seek,
+        .tell = metadata_tell, .eof = metadata_eof,
+    };
+
+    if (!FLAC__metadata_chain_read_with_callbacks(chain, file, callbacks)) {
+        return false;
+    }
+
+    FLAC__Metadata_Iterator *iterator = FLAC__metadata_iterator_new();
+    if (!iterator) {
+        return false;
+    }
+    FLAC__metadata_iterator_init(iterator, chain);
+    while (FLAC__metadata_iterator_get_block_type(iterator) != FLAC__METADATA_TYPE_VORBIS_COMMENT &&
+           FLAC__metadata_iterator_next(iterator)) {
+    }
+    FLAC__StreamMetadata *comments = FLAC__metadata_iterator_get_block(iterator);
+    const bool is_added = comments->type == FLAC__METADATA_TYPE_VORBIS_COMMENT &&
+                          add_gain(comments, "TRACK", track) &&
+                          (!album || add_gain(comments, "ALBUM", album));
+    FLAC__metadata_iterator_delete(iterator);
+
+    return is_added && !FLAC__metadata_chain_check_if_tempfile_needed(chain, true) &&
+           FLAC__metadata_chain_write_with_callbacks(chain, true, file, callbacks);
+}
+
+static int flac_sink_write_gains(void *ctx, const dsdpipe_gain_t *tracks, size_t count,
+                                 const dsdpipe_gain_t *album)
+{
+    const dsdpipe_sink_flac_ctx_t *flac_ctx = (const dsdpipe_sink_flac_ctx_t *)ctx;
+
+    if (count != flac_ctx->path_count) {
+        return DSDPIPE_ERROR_INTERNAL;
+    }
+    for (size_t i = 0; i < count; i++) {
+        FLAC__Metadata_Chain *chain = FLAC__metadata_chain_new();
+        if (!chain) {
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
+        FILE *file = sa_fopen(flac_ctx->paths[i], "r+b");
+        const bool is_written = file && add_gains(chain, file, &tracks[i], album);
+        const int closed = file ? dsdpipe_close_written_file(file) : DSDPIPE_ERROR_FILE_WRITE;
+        FLAC__metadata_chain_delete(chain);
+        if (!is_written || closed != DSDPIPE_OK) {
+            return DSDPIPE_ERROR_FILE_WRITE;
+        }
+    }
+    return DSDPIPE_OK;
+}
+
+static void drop_paths(dsdpipe_sink_flac_ctx_t *ctx)
+{
+    while (ctx->path_count > 0) {
+        sa_free(ctx->paths[--ctx->path_count]);
+    }
 }
 
 /*============================================================================
@@ -455,6 +596,7 @@ static void flac_sink_close(void *ctx)
 
     /* Free resources */
     sa_freep(&flac_ctx->base_path);
+    drop_paths(flac_ctx);
 
     if (flac_ctx->conv_buffer) {
         sa_freep(&flac_ctx->conv_buffer);
@@ -517,17 +659,36 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
     if (has_picture) {
         flac_ctx->picture = build_picture(&metadata->picture);
     }
-    FLAC__StreamMetadata *metadata_array[2] = { flac_ctx->vorbis_comment, flac_ctx->picture };
+    if (flac_ctx->expects_gains) {
+        flac_ctx->padding = FLAC__metadata_object_new(FLAC__METADATA_TYPE_PADDING);
+        if (flac_ctx->padding) {
+            flac_ctx->padding->length = FLAC_SINK_GAIN_PADDING;
+        }
+    }
+
+    FLAC__StreamMetadata *blocks[3];
+    unsigned block_count = 0;
+    blocks[block_count++] = flac_ctx->vorbis_comment;
+    if (flac_ctx->picture) {
+        blocks[block_count++] = flac_ctx->picture;
+    }
+    if (flac_ctx->padding) {
+        blocks[block_count++] = flac_ctx->padding;
+    }
     if (!flac_ctx->vorbis_comment || (has_picture && !flac_ctx->picture) ||
-        !FLAC__stream_encoder_set_metadata(flac_ctx->encoder, metadata_array,
-                                           has_picture ? 2 : 1)) {
+        (flac_ctx->expects_gains && !flac_ctx->padding) ||
+        !FLAC__stream_encoder_set_metadata(flac_ctx->encoder, blocks, block_count)) {
         sa_free(output_path);
         close_encoder(flac_ctx);
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
     flac_ctx->file = sa_fopen(output_path, "wb");
-    sa_free(output_path);
+    if (flac_ctx->expects_gains && flac_ctx->path_count < DSDPIPE_MAX_TRACKS) {
+        flac_ctx->paths[flac_ctx->path_count++] = output_path;
+    } else {
+        sa_free(output_path);
+    }
     if (!flac_ctx->file) {
         close_encoder(flac_ctx);
         return DSDPIPE_ERROR_FILE_CREATE;
@@ -657,12 +818,18 @@ static const dsdpipe_sink_ops_t s_flac_sink_ops = {
     .track_start = flac_sink_track_start,
     .track_end = flac_sink_track_end,
     .write_frame = flac_sink_write_frame,
+    .write_gains = flac_sink_write_gains,
     .finalize = flac_sink_finalize,
     .get_capabilities = flac_sink_get_capabilities,
     .destroy = flac_sink_destroy
 };
 
 #endif /* HAVE_LIBFLAC */
+
+void dsdpipe_sink_flac_expect_gains(void *ctx, bool expect)
+{
+    ((dsdpipe_sink_flac_ctx_t *)ctx)->expects_gains = expect;
+}
 
 /*============================================================================
  * Factory Function

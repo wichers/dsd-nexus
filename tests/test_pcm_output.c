@@ -26,6 +26,7 @@
 #include <libdsdpipe/dsdpipe.h>
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -380,6 +381,188 @@ static void test_wav_names_the_speakers(void **state)
     check_wav_format(6, 32, 0x3F);
 }
 
+static wav_file_t convert_to_wav(dsdpipe_t *pipe, int sample_rate)
+{
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 32, sample_rate), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_run(pipe), DSDPIPE_OK);
+    dsdpipe_destroy(pipe);
+    return read_wav("out/01.wav");
+}
+
+static float wav_sample(const wav_file_t *wav, size_t i)
+{
+    float value;
+    memcpy(&value, wav->data + i * sizeof(value), sizeof(value));
+    return value;
+}
+
+/** Of the sources without a subwoofer channel nothing changes */
+static void test_lfe_volume(void **state)
+{
+    static const dsdpipe_pcm_quality_t qualities[] = {
+        DSDPIPE_PCM_QUALITY_NORMAL, DSDPIPE_PCM_QUALITY_HIGH
+    };
+    (void)state;
+
+    for (uint16_t channels = 2; channels <= 6; channels++) {
+        for (int q = 0; q < 2; q++) {
+            dsdpipe_t *pipe = open_noise(channels, 2);
+            dsdpipe_set_pcm_quality(pipe, qualities[q]);
+            wav_file_t plain = convert_to_wav(pipe, 0);
+            pipe = open_noise(channels, 2);
+            dsdpipe_set_pcm_quality(pipe, qualities[q]);
+            assert_int_equal(dsdpipe_set_pcm_lfe_volume(pipe, -10.0), DSDPIPE_OK);
+            wav_file_t changed = convert_to_wav(pipe, 0);
+
+            assert_int_equal(plain.size, changed.size);
+            for (size_t i = 0; i < plain.size / sizeof(float); i++) {
+                const bool is_lfe = channels == 6 && i % 6 == 3;
+                assert_float_equal(wav_sample(&changed, i),
+                                   wav_sample(&plain, i) * (is_lfe ? 0.316228 : 1.0), 1e-6);
+            }
+            free_wav(&plain);
+            free_wav(&changed);
+        }
+    }
+
+    dsdpipe_t *pipe = dsdpipe_create();
+    assert_int_equal(dsdpipe_set_pcm_lfe_volume(pipe, 10.1), DSDPIPE_ERROR_INVALID_ARG);
+    assert_int_equal(dsdpipe_set_pcm_lfe_volume(pipe, -10.1), DSDPIPE_ERROR_INVALID_ARG);
+    assert_int_equal(dsdpipe_set_pcm_lfe_volume(pipe, NAN), DSDPIPE_ERROR_INVALID_ARG);
+    dsdpipe_destroy(pipe);
+}
+
+/** Low-pass at 30 kHz for DSD64, with a sum of 1 */
+static void write_filter(const char *path, const char *comment)
+{
+    enum { TAPS = 641 };
+    const double pi = 3.14159265358979323846;
+    double taps[TAPS];
+    double sum = 0.0;
+
+    for (int i = 0; i < TAPS; i++) {
+        const double t = i - (TAPS - 1) / 2;
+        const double x = 2.0 * pi * 30000.0 / DSD64_RATE * t;
+        const double phase = 2.0 * pi * i / (TAPS - 1);
+        taps[i] = (t == 0.0 ? 1.0 : sin(x) / x) *
+                  (0.42 - 0.5 * cos(phase) + 0.08 * cos(2.0 * phase));
+        sum += taps[i];
+    }
+
+    FILE *file = fopen(path, "w");
+    assert_non_null(file);
+    fprintf(file, "# 30 kHz\n%s\n", comment);
+    for (int i = 0; i < TAPS; i++) {
+        fprintf(file, " %.20f  \n", taps[i] / sum);
+    }
+    assert_int_equal(fclose(file), 0);
+}
+
+static dsdpipe_t *open_tone(const char *filter)
+{
+    const uint32_t frames = 6;
+    uint8_t *dsd = make_tone(frames, 2, 1000.0, 0.5);
+    write_dsf("in.dsf", DSD64_RATE, 2, dsd, frames * dsd_frame_bytes(DSD64_RATE, 2), NULL, 0);
+    free(dsd);
+
+    dsdpipe_t *pipe = dsdpipe_create();
+    dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY);
+    dsdpipe_set_pcm_volume(pipe, 0.0);
+    assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_pcm_filter(pipe, filter), DSDPIPE_OK);
+    return pipe;
+}
+
+typedef struct {
+    double level;
+    double time;                    /**< In seconds */
+} tone_t;
+
+/** Level and position of the 1 kHz tone in the first channel, whatever noise there is */
+static tone_t find_tone(const wav_file_t *wav)
+{
+    const double step = 2.0 * 3.14159265358979323846 * 1000.0 / wav->sample_rate;
+    /* Whole periods, away from the ends */
+    const size_t start = wav->sample_rate / 100;
+    const size_t count = wav->sample_rate / 20;
+    double sine = 0.0;
+    double cosine = 0.0;
+
+    assert_true((start + count) * 2 * sizeof(float) <= wav->size);
+    for (size_t i = start; i < start + count; i++) {
+        sine += wav_sample(wav, 2 * i) * sin(step * (double)i);
+        cosine += wav_sample(wav, 2 * i) * cos(step * (double)i);
+    }
+    return (tone_t){
+        .level = 2.0 * hypot(sine, cosine) / (double)count,
+        .time = atan2(-cosine, sine) / (step * wav->sample_rate),
+    };
+}
+
+/** The audio is in time and as loud as with the built-in filters */
+static void test_own_filter(void **state)
+{
+    static const int rates[] = {44100, 88200, 96000, 176400, 352800};
+    (void)state;
+    write_filter("own.txt", "");
+
+    for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); r++) {
+        wav_file_t built_in = convert_to_wav(open_tone(NULL), rates[r]);
+        dsdpipe_t *pipe = open_tone("own.txt");
+        assert_int_equal(dsdpipe_set_disc_log(pipe, "disc.log", "Test"), DSDPIPE_OK);
+        wav_file_t own = convert_to_wav(pipe, rates[r]);
+        const tone_t expected = find_tone(&built_in);
+        const tone_t tone = find_tone(&own);
+
+        assert_int_equal(own.size, built_in.size);
+        assert_memory_not_equal(own.data, built_in.data, own.size);
+        assert_float_equal(expected.level, 0.5, 0.005);
+        assert_float_equal(tone.level, 0.5, 0.005);
+        /* A sample at 88.2 kHz takes 11 microseconds */
+        assert_float_equal(expected.time, 0.0, 4e-6);
+        assert_float_equal(tone.time, 0.0, 4e-6);
+        free_wav(&own);
+        free_wav(&built_in);
+
+        char *log = read_text("disc.log");
+        assert_non_null(strstr(log, "filter own.txt\n"));
+        free(log);
+    }
+}
+
+static void test_decimation_of_a_filter(void **state)
+{
+    (void)state;
+    write_filter("auto.txt", "");
+    write_filter("64.txt", "# Decimation: 64");
+    write_filter("8.txt", "# Decimation: 8");
+
+    wav_file_t automatic = convert_to_wav(open_tone("auto.txt"), 44100);
+    wav_file_t by_64 = convert_to_wav(open_tone("64.txt"), 44100);
+    wav_file_t by_8 = convert_to_wav(open_tone("8.txt"), 44100);
+    assert_int_equal(automatic.size, by_64.size);
+    assert_int_equal(automatic.size, by_8.size);
+    assert_memory_equal(automatic.data, by_64.data, automatic.size);
+    assert_memory_not_equal(automatic.data, by_8.data, automatic.size);
+    free_wav(&automatic);
+    free_wav(&by_64);
+    free_wav(&by_8);
+}
+
+static void test_unusable_filter(void **state)
+{
+    (void)state;
+    write_filter("good.txt", "");
+    write_file("bad.txt", (const uint8_t *)"0.5\nhello\n", 10);
+
+    dsdpipe_t *pipe = open_tone("good.txt");
+    assert_int_equal(dsdpipe_set_pcm_filter(pipe, "missing.txt"), DSDPIPE_ERROR_INVALID_ARG);
+    assert_non_null(strstr(dsdpipe_get_error_message(pipe), "missing.txt"));
+    assert_int_equal(dsdpipe_set_pcm_filter(pipe, "bad.txt"), DSDPIPE_ERROR_INVALID_ARG);
+    assert_non_null(strstr(dsdpipe_get_error_message(pipe), "bad.txt"));
+    dsdpipe_destroy(pipe);
+}
+
 #define pcm_test(test) cmocka_unit_test_setup_teardown(test, enter_test_dir, leave_test_dir)
 
 int main(void)
@@ -393,6 +576,10 @@ int main(void)
         pcm_test(test_volume_out_of_range),
         pcm_test(test_tracks_that_are_too_loud),
         pcm_test(test_wav_names_the_speakers),
+        pcm_test(test_lfe_volume),
+        pcm_test(test_own_filter),
+        pcm_test(test_decimation_of_a_filter),
+        pcm_test(test_unusable_filter),
     };
 
     return cmocka_run_group_tests_name("PCM output", tests, NULL, NULL);

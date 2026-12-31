@@ -49,6 +49,7 @@ signals:
 
 private slots:
     void browseOutputDir();
+    void browseFilter();
     void updateEnabled();
 
 private:
@@ -60,6 +61,9 @@ private:
     QComboBox *m_cboQuality;
     QComboBox *m_cboSampleRate;
     QDoubleSpinBox *m_spinVolume;
+    QDoubleSpinBox *m_spinLfeVolume;
+    QLineEdit *m_editFilter;
+    QCheckBox *m_chkReplayGain;
     QSpinBox *m_spinFlacCompression;
     QCheckBox *m_chkWriteId3;
     QComboBox *m_cboId3Version;

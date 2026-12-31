@@ -269,6 +269,14 @@ typedef enum dsdpipe_stage_e {
 } dsdpipe_stage_t;
 
 /**
+ * @brief Loudness and peak of a track or an album
+ */
+typedef struct dsdpipe_gain_s {
+    double loudness;                /**< In LUFS, -INFINITY for silence */
+    double peak;                    /**< 1.0 is full scale */
+} dsdpipe_gain_t;
+
+/**
  * @brief Sink operations interface
  *
  * open may fail halfway and close may be called more than once, so close has
@@ -317,6 +325,19 @@ typedef struct dsdpipe_sink_ops_s {
      * @return DSDPIPE_OK on success
      */
     int (*write_frame)(void *ctx, const dsdpipe_buffer_t *buffer);
+
+    /**
+     * @brief Add ReplayGain values to the files of all tracks, after the last one
+     * @param ctx Sink context
+     * @param tracks One entry for each track_start, in the same order
+     * @param count Number of tracks
+     * @param album Values of the album, or NULL
+     * @return DSDPIPE_OK on success
+     *
+     * NULL for a sink that has no such values.
+     */
+    int (*write_gains)(void *ctx, const dsdpipe_gain_t *tracks, size_t count,
+                       const dsdpipe_gain_t *album);
 
     /**
      * @brief Finalize output (flush, update headers)
@@ -502,6 +523,11 @@ struct dsdpipe_s {
     bool pcm_use_fp64;              /**< Use double precision for PCM */
     int pcm_sample_rate;            /**< Rate of all PCM sinks, 0 = not set */
     double pcm_volume;              /**< In dB */
+    double pcm_lfe_volume;          /**< In dB, on top of pcm_volume */
+    struct dsdpcm_fir_s *pcm_filter; /**< NULL for the built-in filters */
+    char *pcm_filter_name;          /**< Its file name, without the folder */
+    bool replaygain;                /**< Write ReplayGain values into FLAC files */
+    struct dsdpipe_loudness_s *loudness; /**< Present during a run that needs it */
 
     /* Filename generation settings */
     dsdpipe_track_format_t track_filename_format;  /**< Track filename format */
@@ -663,6 +689,11 @@ int dsdpipe_sink_flac_create(dsdpipe_sink_t **sink,
                               const dsdpipe_sink_config_t *config);
 
 /**
+ * @brief Tell a FLAC sink before it is opened whether write_gains will be called
+ */
+void dsdpipe_sink_flac_expect_gains(void *ctx, bool expect);
+
+/**
  * @brief Create Print (text metadata) sink
  */
 int dsdpipe_sink_print_create(dsdpipe_sink_t *sink);
@@ -711,11 +742,15 @@ int dsdpipe_transform_dst_create(dsdpipe_transform_t **transform);
 
 /**
  * @brief Create DSD-to-PCM converter transform
+ *
+ * @param filter Used instead of the filter of the quality, or NULL; has to exist as long as
+ *               the transform
  */
 int dsdpipe_transform_dsd2pcm_create(dsdpipe_transform_t **transform,
                                       dsdpipe_pcm_quality_t quality,
                                       bool use_fp64,
-                                      int pcm_sample_rate);
+                                      int pcm_sample_rate,
+                                      const struct dsdpcm_fir_s *filter);
 
 /**
  * @brief Destroy transform (may be NULL)

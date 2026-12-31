@@ -23,7 +23,9 @@ DsdPipeParameters::DsdPipeParameters()
     , pcmSampleRate(0)       // auto
     , pcmQuality(1)          // DSDPIPE_PCM_QUALITY_NORMAL
     , pcmVolume(DSDPIPE_PCM_DEFAULT_VOLUME)
+    , pcmLfeVolume(0.0)
     , flacCompression(5)
+    , replayGain(false)
     , writeDst(false)
     , writeId3(true)
     , id3Version(4)
@@ -42,7 +44,10 @@ void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
     pcmSampleRate = other.pcmSampleRate;
     pcmQuality = other.pcmQuality;
     pcmVolume = other.pcmVolume;
+    pcmLfeVolume = other.pcmLfeVolume;
+    pcmFilter = other.pcmFilter;
     flacCompression = other.flacCompression;
+    replayGain = other.replayGain;
     writeDst = other.writeDst;
     writeId3 = other.writeId3;
     id3Version = other.id3Version;

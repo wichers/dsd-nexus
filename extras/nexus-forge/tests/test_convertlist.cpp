@@ -43,6 +43,7 @@ private slots:
     void writesId3Version();
     void writesDiscLog();
     void convertsToPcmAsChosen();
+    void writesReplayGain();
     void namesTracksAsChosen();
     void showsDamagedTracks();
     void convertsWhileCopying();
@@ -189,11 +190,44 @@ void TestConvertList::convertsToPcmAsChosen()
     param.discLog = true;
     param.pcmSampleRate = 96000;
     param.pcmVolume = -4.5;
+    param.pcmLfeVolume = 2.5;
+    param.pcmFilter = m_dir->filePath("own.txt");
+    QFile filter(param.pcmFilter);
+    QVERIFY(filter.open(QIODevice::WriteOnly));
+    QVERIFY(filter.write(QByteArray("0.0125\n").repeated(80)) > 0);
+    filter.close();
     sizesWithSavedOptions(param);
 
     const QStringList logs = filesIn(m_dir->filePath("chosen"), "log");
     QCOMPARE(logs.size(), 1);
-    QVERIFY(contents(logs.first()).contains("96000 Hz, volume -4.5 dB"));
+    QVERIFY(contents(logs.first()).contains("96000 Hz, volume -4.5 dB, LFE +2.5 dB, filter own.txt"));
+
+    /* A mistake in the settings ends the task with the reason */
+    QVERIFY(filter.remove());
+    OutputOptionsWidget::saveDefaults(param);
+    ConvertList list;
+    list.addTasks({param});
+    QVERIFY(convertAll(list));
+    select(list, 0);
+    QCOMPARE(list.currentTask()->status, ConversionTask::Failed);
+    QVERIFY(list.currentTask()->error.contains("own.txt"));
+}
+
+void TestConvertList::writesReplayGain()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_FLAC, "plain");
+    sizesWithSavedOptions(param);
+    param.replayGain = true;
+    param.outputDir = m_dir->filePath("with");
+    sizesWithSavedOptions(param);
+
+    const auto count = [this](const QString &folder) {
+        return contents(filesIn(m_dir->filePath(folder), "flac").first())
+            .count("REPLAYGAIN_ALBUM_GAIN=");
+    };
+    QCOMPARE(count("plain"), 0);
+    QCOMPARE(count("with"), 1);
 }
 
 void TestConvertList::namesTracksAsChosen()

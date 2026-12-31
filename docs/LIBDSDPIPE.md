@@ -71,6 +71,9 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 - The converter gets the frame in front of the track first and the one behind it last (`dsdpipe_frame_role_t`), or silence where there is none. That fills its filters and takes their delay out, so a track has the same samples alone as in an album, is in time, and joins the next one without a gap. No sink gets these frames, and they do not count in the progress or as damage
 - `DSDPIPE_PCM_QUALITY_HIGH` converts with double precision, the others with single precision unless `dsdpipe_set_pcm_use_fp64()` asks for double. High takes longer
 - `dsdpipe_set_pcm_volume()` changes the volume of all PCM sinks, by `DSDPIPE_PCM_DEFAULT_VOLUME` if it is not called. `peak` and `loud_samples` of the [result of a track](#results-and-disc-log) are measured after that, before samples are limited
+- `dsdpipe_set_pcm_lfe_volume()` changes the LFE channel first. `dsdpipe_speaker_mask()` knows which channel that is
+- `dsdpipe_set_pcm_filter()` reads a FIR filter from a file, which replaces the first filter of the converter (`DSDPCM_CONV_USER`). Without a decimation in the file, `dsdpipe_choose_decimation()` takes one that suits its length. The cutoff has to suit the output rate; nothing checks that
+- `dsdpipe_set_replaygain()` measures the loudness of the PCM audio (`loudness.c`, ITU-R BS.1770 with blocks of 0.4 s and both gates). What is above 24 kHz does not count, because the noise of DSD would. After the last track, sinks with a `write_gains` operation get the values of all tracks, and those of the album if the run has all tracks of a source with more than one. The FLAC sink reserves padding for them (`FLAC_SINK_GAIN_PADDING`), so the audio does not have to move
 - `pcm_samples.c` rounds samples to 24 bits, and to 16 bits with triangular dither. The dither starts the same way in every track, so a conversion can be repeated
 - A WAV file with more than two channels names its speakers (`WAVE_FORMAT_EXTENSIBLE`, see `speaker_mask()`)
 - A WAV file that would not fit in the 32-bit sizes of RIFF is written as RF64. The sink decides this from `duration_seconds` when the track starts, see `WAV_SINK_MAX_RIFF_AUDIO`
@@ -111,6 +114,7 @@ dsdpipe_run():
 
         for each sink: track_end(track_number)
 
+    for each sink that has it: write_gains(), if ReplayGain is on
     for each sink: finalize()
     close all sinks, also after an error
     destroy transforms and buffer pools
@@ -284,6 +288,9 @@ int dsdpipe_add_sink_cue_tracks(pipe, path, extension);     // One file per trac
 int dsdpipe_set_pcm_quality(pipe, quality);
 int dsdpipe_set_pcm_sample_rate(pipe, sample_rate);   // 0 = automatic
 int dsdpipe_set_pcm_volume(pipe, volume);             // In dB, 0 = as the source
+int dsdpipe_set_pcm_lfe_volume(pipe, volume);         // In dB, on top of the volume
+int dsdpipe_set_pcm_filter(pipe, path);               // NULL = built-in filters
+int dsdpipe_set_replaygain(pipe, enable);             // FLAC only
 
 // Execution
 int dsdpipe_set_progress_callback(pipe, callback, userdata);
@@ -344,6 +351,9 @@ libs/libdsdpipe/
     ├── source_dsf.c        # DSF source
     ├── sink_dsf.c          # DSF sink
     ├── sink_dsdiff.c       # DSDIFF sink (+ edit master)
+    ├── pcm_samples.c       # Volume, rounding and channels of PCM
+    ├── loudness.c          # Loudness for ReplayGain
+    ├── wav_file.c          # Writes WAV files
     ├── sink_wav.c          # WAV sink
     ├── sink_flac.c         # FLAC sink
     ├── sink_print.c        # Text metadata sink

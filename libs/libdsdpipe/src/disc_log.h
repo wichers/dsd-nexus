@@ -59,6 +59,7 @@ typedef struct dsdpipe_track_log_s {
     dsdpipe_damage_t unreadable;
     dsdpipe_damage_t undecodable;
     dsdpipe_pcm_level_t level;      /**< Of the PCM outputs; the peak is 0 without them */
+    double loudness;                /**< In LUFS, only measured for ReplayGain */
 } dsdpipe_track_log_t;
 
 /**
@@ -80,6 +81,11 @@ void dsdpipe_describe_source(AVBPrint *text, const dsdpipe_t *pipe);
  * @brief Append a description such as "FLAC 24-bit"
  */
 void dsdpipe_describe_sink(AVBPrint *text, const dsdpipe_t *pipe, const dsdpipe_sink_t *sink);
+
+/**
+ * @brief Append the settings of the PCM converter, such as "88200 Hz, volume +6.0 dB"
+ */
+void dsdpipe_describe_pcm(AVBPrint *text, const dsdpipe_t *pipe);
 
 /**
  * @brief Write the log of the run that ends
