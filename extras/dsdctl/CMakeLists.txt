@@ -12,6 +12,8 @@ set(DSDCTL_SOURCES
     main.c
     cli_common.c
     cli_common.h
+    cli_copy.c
+    cli_copy.h
     cmd_convert.c
     cmd_convert.h
     cmd_extract.c

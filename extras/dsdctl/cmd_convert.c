@@ -29,6 +29,7 @@
 
 #include "cmd_convert.h"
 #include "cli_common.h"
+#include "cli_copy.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,7 @@
 typedef struct {
     const char *input_path;
     const char *output_dir;
+    const char *iso_path;       /* Copy the disc to this image meanwhile, or NULL */
     uint32_t out_formats;
     const char *area;
     const char *track_spec;
@@ -91,6 +93,7 @@ enum {
     OPT_PRINT,
     OPT_ARTIST,
     OPT_TRACK_FORMAT,
+    OPT_SAVE_ISO,
     OPT_NO_PROGRESS
 };
 
@@ -129,6 +132,7 @@ static struct option long_options[] = {
     /* Output directory options */
     {"artist",      no_argument,       NULL, 'A'},
     {"track-format", required_argument, NULL, OPT_TRACK_FORMAT},
+    {"save-iso",    required_argument, NULL, OPT_SAVE_ISO},
     /* Behavior */
     {"no-progress", no_argument,       NULL, OPT_NO_PROGRESS},
     {"list",        no_argument,       NULL, 'l'},
@@ -147,7 +151,8 @@ static void print_convert_help(void)
     printf("Convert DSD audio formats with support for multiple simultaneous outputs.\n\n");
 
     printf("Supported Input Formats:\n");
-    printf("  SACD ISO images (.iso), DSF files (.dsf), DSDIFF files (.dff, .dsdiff)\n\n");
+    printf("  SACD ISO images (.iso), DSF files (.dsf), DSDIFF files (.dff, .dsdiff),\n");
+    printf("  PS3 drives (/dev/sr0, D:) and PS3 network addresses (host:port)\n\n");
 
     printf("Output Format Options (can specify multiple for simultaneous output):\n");
     printf("  -f, --format <fmt>      Add output format (can be repeated)\n");
@@ -188,6 +193,10 @@ static void print_convert_help(void)
     printf("  -i, --id3               Write ID3v2 metadata tags (default)\n");
     printf("  -n, --no-id3            Disable ID3v2 tags\n\n");
 
+    printf("Copy Options (PS3 drive or network address):\n");
+    printf("  --save-iso <path>       Copy the whole disc to an ISO file at the same time.\n");
+    printf("                          The copy continues if the conversion fails.\n\n");
+
     printf("Output Directory Options:\n");
     printf("  -A, --artist            Include artist in output directory name\n");
     printf("  --track-format <fmt>    Track filename format (default: artist)\n");
@@ -209,6 +218,7 @@ static void print_convert_help(void)
     printf("  dsdctl convert --edit-master --cue --xml album.iso ./output\n");
     printf("  dsdctl convert -a multichannel --dsf album.iso ./output\n");
     printf("  dsdctl convert --dsdiff track.dsf ./output\n");
+    printf("  dsdctl convert --flac --save-iso album.iso 192.168.1.100:2002 ./output\n");
     printf("  dsdctl convert -l album.iso\n");
 }
 
@@ -300,7 +310,11 @@ static void destroy_pipe(dsdpipe_t *pipe)
     dsdpipe_destroy(pipe);
 }
 
-static int do_convert(const convert_opts_t *opts)
+/**
+ * @param copy Where the audio comes from, or NULL for the input path
+ * @param has_run Set once the options are fine and the conversion has started
+ */
+static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_run)
 {
     dsdpipe_t *pipe = NULL;
     cli_input_type_t in_type;
@@ -338,9 +352,6 @@ static int do_convert(const convert_opts_t *opts)
         return 1;
     }
 
-    /* Install signal handler */
-    cli_install_signal_handler();
-
     /* Create pipeline */
     pipe = dsdpipe_create();
     if (!pipe) {
@@ -358,8 +369,11 @@ static int do_convert(const convert_opts_t *opts)
     switch (in_type) {
     case CLI_INPUT_SACD:
     case CLI_INPUT_PS3_DEVICE:
+    case CLI_INPUT_NETWORK:
         printf("Area:    %s\n", opts->area);
-        result = dsdpipe_set_source_sacd(pipe, opts->input_path, channel_type);
+        result = copy ? dsdpipe_set_source_sacd_input(pipe, sacd_copy_open_input(copy),
+                                                      opts->iso_path, channel_type)
+                      : dsdpipe_set_source_sacd(pipe, opts->input_path, channel_type);
         break;
     case CLI_INPUT_DSF:
         result = dsdpipe_set_source_dsf(pipe, opts->input_path);
@@ -380,7 +394,7 @@ static int do_convert(const convert_opts_t *opts)
         return 1;
     }
 
-    if (in_type != CLI_INPUT_SACD && in_type != CLI_INPUT_PS3_DEVICE &&
+    if ((in_type == CLI_INPUT_DSF || in_type == CLI_INPUT_DSDIFF) &&
         sa_strcasecmp(opts->area, "stereo") != 0) {
         printf("Note:    Area option ignored for %s input\n",
                cli_input_type_name(in_type));
@@ -679,7 +693,7 @@ static int do_convert(const convert_opts_t *opts)
     prog_ctx.last_speed_time_ms = prog_ctx.start_time_ms;
     prog_ctx.last_display_time_ms = prog_ctx.start_time_ms;
 
-    if (opts->show_progress) {
+    if (opts->show_progress && !copy) {
         dsdpipe_set_progress_callback(pipe, cli_progress_callback, &prog_ctx);
     }
 
@@ -726,7 +740,14 @@ static int do_convert(const convert_opts_t *opts)
 
     /* Run pipeline */
     uint64_t run_start_ms = (uint64_t)(sa_gettime_relative() / 1000);
-    result = cli_is_interrupted() ? DSDPIPE_ERROR_CANCELLED : dsdpipe_run(pipe);
+    *has_run = true;
+    if (cli_is_interrupted()) {
+        result = DSDPIPE_ERROR_CANCELLED;
+    } else if (copy) {
+        result = cli_copy_run_pipe(copy, pipe, opts->show_progress, &prog_ctx.bytes_written);
+    } else {
+        result = dsdpipe_run(pipe);
+    }
     uint64_t run_end_ms = (uint64_t)(sa_gettime_relative() / 1000);
 
     if (opts->show_progress)
@@ -753,6 +774,33 @@ static int do_convert(const convert_opts_t *opts)
     destroy_pipe(pipe);
 
     return (result == DSDPIPE_OK) ? 0 : 1;
+}
+
+static int convert_and_copy(const convert_opts_t *opts)
+{
+    const cli_input_type_t in_type = cli_detect_input_type(opts->input_path);
+    bool has_run = false;
+    sacd_copy_t *copy;
+    int ret;
+
+    if (in_type != CLI_INPUT_PS3_DEVICE && in_type != CLI_INPUT_NETWORK) {
+        cli_error("--save-iso needs a PS3 drive or a network address as input");
+        return 1;
+    }
+    if (opts->list_only) {
+        cli_error("--save-iso cannot be used with --list");
+        return 1;
+    }
+
+    copy = cli_copy_start(opts->input_path, opts->iso_path);
+    if (!copy) {
+        return 1;
+    }
+    ret = do_convert(opts, copy, &has_run);
+    if (!has_run) {
+        sacd_copy_cancel(copy);     /* The user wants to try again with other options */
+    }
+    return cli_copy_finish(copy, opts->iso_path, opts->show_progress) != 0 ? 1 : ret;
 }
 
 /* ==========================================================================
@@ -894,6 +942,10 @@ int cmd_convert(int argc, char *argv[])
             opts.write_id3 = 0;
             break;
 
+        case OPT_SAVE_ISO:
+            opts.iso_path = optarg;
+            break;
+
         /* Output directory options */
         case 'A':
             opts.artist_flag = 1;
@@ -953,5 +1005,11 @@ int cmd_convert(int argc, char *argv[])
         return 1;
     }
 
-    return do_convert(&opts);
+    cli_install_signal_handler();
+
+    if (opts.iso_path) {
+        return convert_and_copy(&opts);
+    }
+    bool has_run = false;
+    return do_convert(&opts, NULL, &has_run);
 }

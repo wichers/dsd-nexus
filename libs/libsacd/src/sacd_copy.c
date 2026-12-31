@@ -33,7 +33,6 @@
 #include <string.h>
 
 #include <libsautil/compat.h>
-#include <libsautil/log.h>
 #include <libsautil/macros.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_threads.h>
@@ -91,7 +90,6 @@ static void set_error(sacd_copy_t *copy, const char *format, ...)
     va_start(args, format);
     vsnprintf(copy->error, sizeof(copy->error), format, args);
     va_end(args);
-    sa_log(NULL, SA_LOG_ERROR, "copy: %s\n", copy->error);
 }
 
 /*
