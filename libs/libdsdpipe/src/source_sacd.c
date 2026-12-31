@@ -53,6 +53,7 @@ typedef struct dsdpipe_source_sacd_ctx_s {
     /* Configuration */
     dsdpipe_channel_type_t channel_type;   /**< Stereo or multichannel */
     char *path;                             /**< Path to ISO file */
+    sacd_input_t *input;                    /**< Used instead of the path; NULL once it is open */
 
     /* libsacd reader */
     sacd_t *sacd;                           /**< SACD reader context */
@@ -343,7 +344,12 @@ static int sacd_source_open(void *ctx, const char *path)
     }
 
     /* Initialize reader - open the ISO file */
-    result = sacd_init(sacd_ctx->sacd, path, 1, 1);
+    if (sacd_ctx->input) {
+        result = sacd_init_input(sacd_ctx->sacd, sacd_ctx->input, 1, 1);
+        sacd_ctx->input = NULL;
+    } else {
+        result = sacd_init(sacd_ctx->sacd, path, 1, 1);
+    }
     if (result != SACD_OK) {
         sacd_destroy(sacd_ctx->sacd);
         sacd_ctx->sacd = NULL;
@@ -568,6 +574,9 @@ static int sacd_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
                                         &frames_to_read,
                                         &frame_size);
 
+    if (result == SACD_SOURCE_LOST) {
+        return DSDPIPE_ERROR_READ;
+    }
     if (result != SACD_OK || frames_to_read == 0) {
         frame_size = 0;
     }
@@ -855,6 +864,7 @@ static void sacd_source_destroy(void *ctx)
     }
 
     sacd_source_close(ctx);
+    sacd_input_close(sacd_ctx->input);
     sa_free(sacd_ctx);
 }
 
@@ -880,7 +890,7 @@ static const dsdpipe_source_ops_t s_sacd_source_ops = {
  * Factory Function
  *============================================================================*/
 
-int dsdpipe_source_sacd_create(dsdpipe_source_t *source,
+int dsdpipe_source_sacd_create(dsdpipe_source_t *source, sacd_input_t *input,
                                 dsdpipe_channel_type_t channel_type)
 {
     dsdpipe_source_sacd_ctx_t *ctx;
@@ -895,6 +905,7 @@ int dsdpipe_source_sacd_create(dsdpipe_source_t *source,
     }
 
     ctx->channel_type = channel_type;
+    ctx->input = input;
 
     source->type = DSDPIPE_SOURCE_SACD;
     source->ops = &s_sacd_source_ops;

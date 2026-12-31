@@ -382,6 +382,9 @@ SACD_API int sacd_init(sacd_t* ctx, const char* filename,
 SACD_API int sacd_init_input(sacd_t* ctx, sacd_input_t* input,
                              unsigned int master_toc_nr, unsigned int area_toc_nr);
 
+/** @brief Closes a source that was not given to anything that closes it. NULL is allowed. */
+SACD_API void sacd_input_close(sacd_input_t* input);
+
 /**
  * @brief Sets a function that ends a read that waits for its data.
  *

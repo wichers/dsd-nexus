@@ -34,7 +34,6 @@ struct dsdpipe_reader_thread_s {
     dsdpipe_frame_queue_t *output_queue;
     uint8_t track_number;
     thrd_t thread;
-    atomic_bool cancelled;
     int error;      /**< Written before EOF is signaled, read after it is seen */
 };
 
@@ -61,7 +60,7 @@ static int read_track(dsdpipe_reader_thread_t *reader)
     }
 
     unsigned long long frames = 0, unreadable = 0, first_unreadable = 0;
-    while (!atomic_load(&reader->cancelled) && !atomic_load(&pipe->cancelled)) {
+    while (!atomic_load(&pipe->reader_stopped) && !atomic_load(&pipe->cancelled)) {
         dsdpipe_buffer_t *buffer = dsdpipe_buffer_alloc(pipe->dsd_pool);
         if (!buffer) {
             return DSDPIPE_ERROR_OUT_OF_MEMORY;
@@ -96,6 +95,9 @@ static int read_track(dsdpipe_reader_thread_t *reader)
             return DSDPIPE_ERROR_READ;
         }
     }
+    if (atomic_load(&pipe->cancelled)) {
+        return DSDPIPE_OK;      /* Also ends a read that waits, which is no error then */
+    }
     return (result == DSDPIPE_END_OF_TRACK) ? DSDPIPE_OK : result;
 }
 
@@ -122,7 +124,7 @@ dsdpipe_reader_thread_t *dsdpipe_reader_thread_create(
     reader->pipe = pipe;
     reader->output_queue = output_queue;
     reader->track_number = track_number;
-    atomic_init(&reader->cancelled, false);
+    atomic_store(&pipe->reader_stopped, false);
 
     if (thrd_create(&reader->thread, reader_thread_func, reader) != thrd_success) {
         sa_free(reader);
@@ -143,7 +145,7 @@ void dsdpipe_reader_thread_destroy(dsdpipe_reader_thread_t *reader)
         return;
     }
 
-    atomic_store(&reader->cancelled, true);
+    atomic_store(&reader->pipe->reader_stopped, true);
     dsdpipe_frame_queue_cancel(reader->output_queue);
     thrd_join(reader->thread, NULL);
     sa_free(reader);

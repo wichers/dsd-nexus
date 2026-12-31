@@ -26,6 +26,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <libsacd/sacd.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -86,9 +88,6 @@ int sacd_input_open_file(const char *path, sacd_input_t **out);
 int sacd_input_open_network(const char *host, uint16_t port, sacd_input_t **out);
 int sacd_input_open_device(const char *device, sacd_input_t **out);
 #endif
-
-/** @brief Close a source. NULL is allowed. */
-void sacd_input_close(sacd_input_t *input);
 
 /** @return Number of sectors, or 0 if the source does not know */
 uint32_t sacd_input_total_sectors(sacd_input_t *input);

@@ -48,6 +48,8 @@ typedef struct metadata_tags_s metadata_tags_t;
 
 #include <libdsdpipe/version.h>
 
+struct sacd_input_s;    /* sacd_input_t of <libsacd/sacd.h> */
+
 /*============================================================================
  * Error Codes
  *============================================================================*/
@@ -349,6 +351,24 @@ int DSDPIPE_API dsdpipe_reset(dsdpipe_t *pipe);
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_set_source_sacd(dsdpipe_t *pipe,
+                             const char *iso_path,
+                             dsdpipe_channel_type_t channel_type);
+
+/**
+ * @brief Set an SACD that is open already as source, such as a copy that is being made
+ *
+ * dsdpipe_cancel() ends a read that waits for the copy. If the copy fails, the
+ * run fails with DSDPIPE_ERROR_READ.
+ *
+ * @param pipe Pipeline handle
+ * @param input From sacd_copy_open_input(). The pipeline closes it, also if this function fails.
+ * @param iso_path Path of the image, to find the edited tags and the cover next to it. The
+ *                 image itself does not have to exist.
+ * @param channel_type Channel type to extract (stereo or multichannel)
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_source_sacd_input(dsdpipe_t *pipe,
+                             struct sacd_input_s *input,
                              const char *iso_path,
                              dsdpipe_channel_type_t channel_type);
 

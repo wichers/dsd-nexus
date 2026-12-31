@@ -68,11 +68,6 @@ static int read_image(const char *path, dsdpipe_metadata_t *metadata)
 
 int dsdpipe_cover_file_read(const char *source_path, dsdpipe_metadata_t *metadata)
 {
-    /* A drive or a network player has no folder */
-    if (!sa_file_exists(source_path)) {
-        return DSDPIPE_OK;
-    }
-
     const char *file_name = sa_basename(source_path);
     const char *extension = strrchr(file_name, '.');
     const int folder_length = (int)(file_name - source_path);

@@ -8,6 +8,8 @@
   instead of `SACD_IO_ERROR` when the network connection is gone, so that no other frame can be read either.
 - libsacd: `sacd_copy_start()` copies a disc to an image on a thread. `sacd_copy_open_input()` and
   `sacd_init_input()` read the image while it is still being written.
+- libdsdpipe: `dsdpipe_set_source_sacd_input()` converts such an image. A run fails with
+  `DSDPIPE_ERROR_READ` when the source is gone; the rest of the track became silence before.
 - libdsdpipe: `dsdpipe_metadata_t` has new fields, `pause_seconds` and `picture`. Programs have to be
   compiled again.
 - libdsdpipe: the metadata of an SACD image has the edited texts of its sidecar file (`Disc.iso.xml`).
