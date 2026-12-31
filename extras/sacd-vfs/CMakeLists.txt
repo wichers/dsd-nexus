@@ -240,7 +240,7 @@ target_link_libraries(sacd-vfs
         libsacdvfs libsacd_lite libdst sautil
         ${FUSE_LIBRARIES}
         # External deps of OBJECT libraries that don't propagate transitively
-        dsdid3
+        dsdid3 sacdsidecar
 )
 target_compile_definitions(sacd-vfs PRIVATE SACD_NO_PS3DRIVE)
 if(APPLE)
