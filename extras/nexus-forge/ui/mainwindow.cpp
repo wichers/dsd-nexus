@@ -26,6 +26,7 @@
 #include "detailspanel.h"
 #include "extractdialog.h"
 #include "optionsdialog.h"
+#include "services/applog.h"
 #include "services/constants.h"
 #include "services/formatting.h"
 #include "services/notification.h"
@@ -256,6 +257,8 @@ void MainWindow::setup_menus()
     connect(ui->actionShowDetails, &QAction::toggled, m_details, &QWidget::setVisible);
 
     // Help
+    connect(ui->actionOpenLogFile, &QAction::triggered, this,
+            []() { QDesktopServices::openUrl(QUrl::fromLocalFile(AppLog::path())); });
     connect(ui->actionAboutQt, &QAction::triggered, this, [this]() { QMessageBox::aboutQt(this); });
     connect(ui->actionAbout, &QAction::triggered, this, [this]() { AboutDialog(this).exec(); });
 }
@@ -282,6 +285,7 @@ void MainWindow::setup_toolbar(const QStringList &entries)
     ADD_ACTION(Retry);
     ADD_ACTION(RetryFailed);
     ADD_ACTION(ShowDetails);
+    ADD_ACTION(OpenLogFile);
     ADD_ACTION(AboutQt);
     ADD_ACTION(About);
 #undef ADD_ACTION

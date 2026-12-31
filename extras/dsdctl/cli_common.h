@@ -221,6 +221,20 @@ void cli_info(const char *fmt, ...);
 void cli_set_verbose(bool verbose);
 
 /**
+ * Write the log to a file from here on, starting with the version and the command line.
+ *
+ * @param path  File to append to, or NULL for no log file
+ * @param argv  The command and its arguments
+ * @return Whether the file could be opened; the error has been shown if not
+ */
+bool cli_open_log(const char *path, int argc, char *const argv[]);
+
+/**
+ * End the log file with the exit status, and return that.
+ */
+int cli_close_log(int status);
+
+/**
  * Check if verbose mode is enabled.
  */
 bool cli_is_verbose(void);

@@ -26,6 +26,9 @@
   `dsdpipe_set_id3_version()` are for players that cannot read ID3v2.4, which stays the default.
 - **Disc log:** `dsdctl convert --disc-log`, *Write a disc log* in Nexus Forge and `dsdpipe_set_disc_log()`
   write a text file next to the tracks that names the damaged and missing ones.
+- **Log file:** `dsdctl convert --log <file>` and `dsdctl extract --log <file>` write all messages to a file.
+  Nexus Forge always does; *Help > Open Log File* shows it. Other programs call `sa_log_open_file()` of
+  libsautil.
 - **Damaged tracks:** Nexus Forge shows which tracks of a finished task have silent spots.
   `dsdpipe_get_track_result()` tells the same to other programs.
 - **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and

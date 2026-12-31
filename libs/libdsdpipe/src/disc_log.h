@@ -24,6 +24,8 @@
 
 #include "dsdpipe_internal.h"
 
+#include <libsautil/bprint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -61,6 +63,16 @@ typedef struct dsdpipe_track_log_s {
  * @brief Count a damaged frame; its number is higher than that of the one before
  */
 void dsdpipe_damage_add(dsdpipe_damage_t *damage, uint64_t frame);
+
+/**
+ * @brief Append a description such as "SACD, stereo, DSD64, DST"
+ */
+void dsdpipe_describe_source(AVBPrint *text, const dsdpipe_t *pipe);
+
+/**
+ * @brief Append a description such as "FLAC 24-bit"
+ */
+void dsdpipe_describe_sink(AVBPrint *text, const dsdpipe_t *pipe, const dsdpipe_sink_t *sink);
 
 /**
  * @brief Write the log of the run that ends

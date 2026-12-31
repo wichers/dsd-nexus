@@ -46,6 +46,17 @@ Result: finished, 2 of 3 tracks with silent spots
   not noticed then, and the log says so.
 - Copying a disc to an ISO file makes no disc log: a copy is complete, or there is no file.
 
+## Log file
+
+For bug reports: what a program did, with date and time, down to messages that are not shown otherwise.
+
+| Program | File |
+|---|---|
+| `dsdctl convert` and `extract` | The one of `--log <file>`. New messages are added at the end. |
+| Nexus Forge | `nexus-forge.log` in the folder of the settings; *Help > Open Log File* shows it. If it is larger than 1 MB at the start of the program, it becomes `nexus-forge.old.log`. |
+
+It contains paths of files and addresses of servers, so look through it before you share it.
+
 ## Nexus Forge
 
 Desktop program that converts SACD images, DSF and DSDIFF files, and copies discs to ISO files.

@@ -50,7 +50,7 @@ static void print_time(FILE *file, uint64_t frames, uint32_t frame_rate)
                (unsigned)(hundredths / 100 % 60), (unsigned)(hundredths % 100));
 }
 
-static void print_source(FILE *file, const dsdpipe_t *pipe)
+void dsdpipe_describe_source(AVBPrint *text, const dsdpipe_t *pipe)
 {
     static const char *const types[] = {
         [DSDPIPE_SOURCE_NONE] = "none",
@@ -59,22 +59,31 @@ static void print_source(FILE *file, const dsdpipe_t *pipe)
         [DSDPIPE_SOURCE_DSF] = "DSF",
     };
     const dsdpipe_format_t *format = &pipe->source.format;
+
+    sa_bprintf(text, "%s, ", types[pipe->source.type]);
+    if (format->channel_count == 2) {
+        sa_bprintf(text, "stereo");
+    } else {
+        sa_bprintf(text, "%u channels", format->channel_count);
+    }
+    if (format->sample_rate % 44100 == 0) {
+        sa_bprintf(text, ", DSD%u", format->sample_rate / 44100);
+    } else {
+        sa_bprintf(text, ", DSD %u Hz", format->sample_rate);
+    }
+    sa_bprintf(text, "%s", format->type == DSDPIPE_FORMAT_DST ? ", DST" : "");
+}
+
+static void print_source(FILE *file, const dsdpipe_t *pipe)
+{
     /* People share these logs, so no folder and no address of a server */
     const char *name = pipe->source_has_folder ? sa_basename(pipe->source_path)
                                                : "drive or server";
+    AVBPrint text;
 
-    sa_fprintf(file, "Source:   %s (%s, ", name, types[pipe->source.type]);
-    if (format->channel_count == 2) {
-        sa_fprintf(file, "stereo");
-    } else {
-        sa_fprintf(file, "%u channels", format->channel_count);
-    }
-    if (format->sample_rate % 44100 == 0) {
-        sa_fprintf(file, ", DSD%u", format->sample_rate / 44100);
-    } else {
-        sa_fprintf(file, ", DSD %u Hz", format->sample_rate);
-    }
-    sa_fprintf(file, "%s)\n", format->type == DSDPIPE_FORMAT_DST ? ", DST" : "");
+    sa_bprint_init(&text, 0, SA_BPRINT_SIZE_AUTOMATIC);
+    dsdpipe_describe_source(&text, pipe);
+    sa_fprintf(file, "Source:   %s (%s)\n", name, text.str);
 }
 
 static void print_album(FILE *file, const dsdpipe_metadata_t *album)
@@ -94,45 +103,52 @@ static void print_album(FILE *file, const dsdpipe_metadata_t *album)
     }
 }
 
-static void print_outputs(FILE *file, const dsdpipe_t *pipe)
+void dsdpipe_describe_sink(AVBPrint *text, const dsdpipe_t *pipe, const dsdpipe_sink_t *sink)
 {
     const bool is_dst = (pipe->source.format.type == DSDPIPE_FORMAT_DST);
+    const dsdpipe_sink_config_t *config = &sink->config;
 
-    for (int i = 0; i < pipe->sink_count; i++) {
-        const dsdpipe_sink_config_t *config = &pipe->sinks[i]->config;
-
-        sa_fprintf(file, "%s", i == 0 ? "Output:   " : ", ");
-        switch (pipe->sinks[i]->type) {
-        case DSDPIPE_SINK_DSF:
-            sa_fprintf(file, "DSF%s", config->opts.dsf.no_padding ? " without padding" : "");
-            break;
-        case DSDPIPE_SINK_DSDIFF:
-        case DSDPIPE_SINK_DSDIFF_EDIT:
-            sa_fprintf(file, "%s%s",
-                       config->opts.dsdiff.edit_master ? "DSDIFF Edit Master" : "DSDIFF",
-                       is_dst && config->opts.dsdiff.write_dst ? " with DST" : "");
-            break;
-        case DSDPIPE_SINK_WAV:
-            sa_fprintf(file, "WAV %d-bit", config->opts.wav.bit_depth);
-            break;
-        case DSDPIPE_SINK_FLAC:
-            sa_fprintf(file, "FLAC %d-bit", config->opts.flac.bit_depth);
-            break;
-        case DSDPIPE_SINK_PRINT:
-            sa_fprintf(file, "text");
-            break;
-        case DSDPIPE_SINK_XML:
-            sa_fprintf(file, "XML");
-            break;
-        case DSDPIPE_SINK_CUE:
-            sa_fprintf(file, "CUE sheet");
-            break;
-        case DSDPIPE_SINK_ID3:
-            sa_fprintf(file, "ID3 tags");
-            break;
-        }
+    switch (sink->type) {
+    case DSDPIPE_SINK_DSF:
+        sa_bprintf(text, "DSF%s", config->opts.dsf.no_padding ? " without padding" : "");
+        break;
+    case DSDPIPE_SINK_DSDIFF:
+    case DSDPIPE_SINK_DSDIFF_EDIT:
+        sa_bprintf(text, "%s%s",
+                   config->opts.dsdiff.edit_master ? "DSDIFF Edit Master" : "DSDIFF",
+                   is_dst && config->opts.dsdiff.write_dst ? " with DST" : "");
+        break;
+    case DSDPIPE_SINK_WAV:
+        sa_bprintf(text, "WAV %d-bit", config->opts.wav.bit_depth);
+        break;
+    case DSDPIPE_SINK_FLAC:
+        sa_bprintf(text, "FLAC %d-bit", config->opts.flac.bit_depth);
+        break;
+    case DSDPIPE_SINK_PRINT:
+        sa_bprintf(text, "text");
+        break;
+    case DSDPIPE_SINK_XML:
+        sa_bprintf(text, "XML");
+        break;
+    case DSDPIPE_SINK_CUE:
+        sa_bprintf(text, "CUE sheet");
+        break;
+    case DSDPIPE_SINK_ID3:
+        sa_bprintf(text, "ID3 tags");
+        break;
     }
-    sa_fprintf(file, "\n");
+}
+
+static void print_outputs(FILE *file, const dsdpipe_t *pipe)
+{
+    AVBPrint text;
+
+    sa_bprint_init(&text, 0, SA_BPRINT_SIZE_AUTOMATIC);
+    for (int i = 0; i < pipe->sink_count; i++) {
+        sa_bprintf(&text, "%s", i == 0 ? "" : ", ");
+        dsdpipe_describe_sink(&text, pipe, pipe->sinks[i]);
+    }
+    sa_fprintf(file, "Output:   %s\n", text.str);
 }
 
 static void print_damage(FILE *file, const dsdpipe_damage_t *damage, const char *reason,

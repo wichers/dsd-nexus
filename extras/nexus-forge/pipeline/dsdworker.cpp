@@ -10,6 +10,7 @@
 
 #include "dsdworker.h"
 #include "disccopy.h"
+#include "services/applog.h"
 
 extern "C" {
 #include <dsd-nexus/version.h>
@@ -79,6 +80,8 @@ void DsdWorker::run(DsdPipeParameters param)
     }
 
     destroyPipeline();
+    if (!errMsg.isEmpty())
+        AppLog::error(QStringLiteral("Conversion of %1 failed: %2").arg(param.source, errMsg));
     emit finished(rc, errMsg, damaged);
 }
 

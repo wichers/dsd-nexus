@@ -2,7 +2,7 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief Unit tests for libsautil: XML parser, paths, base64 and thread pool.
+ * @brief Unit tests for libsautil: XML parser, paths, base64, log file and thread pool.
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -19,6 +19,8 @@
  */
 
 #include <libsautil/base64.h>
+#include <libsautil/log.h>
+#include <libsautil/log_file.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
 #include <libsautil/sa_threads.h>
@@ -591,6 +593,184 @@ static void test_tpool_shutdown_wakes_waiting_consumer(void **state)
     sa_tpool_destroy(pool);
 }
 
+/* =============================================================================
+ * Log file
+ * ===========================================================================*/
+
+#define LOG_FILE "test.log"
+
+static unsigned g_callback_messages;
+
+static void count_messages(void *context, int level, const char *format, va_list args)
+{
+    (void)context;
+    (void)level;
+    (void)format;
+    (void)args;
+    g_callback_messages++;
+}
+
+static int start_without_log(void **state)
+{
+    (void)state;
+    remove(LOG_FILE);
+    g_callback_messages = 0;
+    sa_log_set_callback(count_messages);
+    return 0;
+}
+
+static int end_log(void **state)
+{
+    (void)state;
+    sa_log_close_file();
+    sa_log_set_callback(sa_log_default_callback);
+    remove(LOG_FILE);
+    return 0;
+}
+
+/** Read the next line without its line break and its date and time */
+static bool read_message(FILE *file, char *message, size_t size)
+{
+    char line[512];
+    int length = 0;
+
+    if (!fgets(line, sizeof(line), file)) {
+        return false;
+    }
+    assert_non_null(strchr(line, '\n'));
+    *strchr(line, '\n') = '\0';
+    (void)sscanf(line, "%*4d-%*2d-%*2d %*2d:%*2d:%*2d.%*3d %n", &length);
+    if (length != 24) {
+        fail_msg("No date and time: %s", line);
+    }
+    assert_true(strlen(line + length) < size);
+    strcpy(message, line + length);
+    return true;
+}
+
+static void assert_log(const char *const *expected, size_t count)
+{
+    FILE *file = fopen(LOG_FILE, "r");
+    char message[512];
+
+    assert_non_null(file);
+    for (size_t i = 0; i < count; i++) {
+        assert_true(read_message(file, message, sizeof(message)));
+        assert_string_equal(message, expected[i]);
+    }
+    assert_false(read_message(file, message, sizeof(message)));
+    fclose(file);
+}
+
+/** The file has everything, and the console what it had before */
+static void test_log_file_has_all_levels(void **state)
+{
+    static const char *const expected[] = {
+        "[error] one 1", "[warning] two", "[info] three", "[verbose] four", "[debug] five",
+        "[warning] file only 6"
+    };
+    const int level = sa_log_get_level();
+    (void)state;
+
+    sa_log(NULL, SA_LOG_ERROR, "before the file\n");
+    assert_int_equal(sa_log_open_file(LOG_FILE), 0);
+    sa_log_set_level(SA_LOG_QUIET);
+    sa_log(NULL, SA_LOG_ERROR, "one %d\n", 1);
+    sa_log(NULL, SA_LOG_WARNING, "two\n");
+    sa_log(NULL, SA_LOG_INFO, "three\n");
+    sa_log(NULL, SA_LOG_VERBOSE, "four\n");
+    sa_log(NULL, SA_LOG_DEBUG, "five\n");
+    sa_log_file_only(SA_LOG_WARNING, "file only %d", 6);
+    sa_log_set_level(level);
+
+    /* Without closing it: a program that crashes does not do that either */
+    assert_log(expected, 6);
+    assert_int_equal(g_callback_messages, 6);
+}
+
+static void test_log_file_is_appended(void **state)
+{
+    static const char *const expected[] = {"[info] first", "[info] second"};
+    (void)state;
+
+    assert_int_equal(sa_log_open_file(LOG_FILE), 0);
+    sa_log(NULL, SA_LOG_INFO, "first\n");
+    sa_log_close_file();
+    sa_log(NULL, SA_LOG_INFO, "in no file\n");
+    assert_int_equal(sa_log_open_file(LOG_FILE), 0);
+    sa_log(NULL, SA_LOG_INFO, "second\n");
+    sa_log_close_file();
+    assert_log(expected, 2);
+}
+
+static void test_log_file_has_one_line_per_message(void **state)
+{
+    static const char *const expected[] = {"[info] a title  with breaks", "[info] next"};
+    (void)state;
+
+    assert_int_equal(sa_log_open_file(LOG_FILE), 0);
+    sa_log(NULL, SA_LOG_INFO, "a title\r\nwith breaks\n\n");
+    sa_log(NULL, SA_LOG_INFO, "next\n");
+    assert_log(expected, 2);
+}
+
+static void test_log_file_that_cannot_be_opened(void **state)
+{
+    static const char *const expected[] = {"[info] still here"};
+    (void)state;
+
+    assert_int_equal(sa_log_open_file("missing_folder/" LOG_FILE), -1);
+    assert_int_equal(sa_log_open_file(LOG_FILE), 0);
+    assert_int_equal(sa_log_open_file("missing_folder/" LOG_FILE), -1);
+    sa_log(NULL, SA_LOG_INFO, "still here\n");
+    assert_log(expected, 1);
+}
+
+enum { LOG_MESSAGES = 500 };
+
+static int write_messages(void *arg)
+{
+    for (int i = 0; i < LOG_MESSAGES; i++) {
+        sa_log(NULL, SA_LOG_INFO, "thread %d message %d end\n", *(const int *)arg, i);
+    }
+    return 0;
+}
+
+static void test_log_file_from_several_threads(void **state)
+{
+    thrd_t threads[THREADS];
+    int numbers[THREADS], next[THREADS] = {0};
+    char message[512], expected[64];
+    int count = 0;
+    (void)state;
+
+    sa_log_set_callback(NULL);
+    assert_int_equal(sa_log_open_file(LOG_FILE), 0);
+    for (int i = 0; i < THREADS; i++) {
+        numbers[i] = i;
+        assert_int_equal(thrd_create(&threads[i], write_messages, &numbers[i]), thrd_success);
+    }
+    for (int i = 0; i < THREADS; i++) {
+        thrd_join(threads[i], NULL);
+    }
+
+    FILE *file = fopen(LOG_FILE, "r");
+    assert_non_null(file);
+    while (read_message(file, message, sizeof(message))) {
+        int thread = -1;
+        assert_int_equal(sscanf(message, "[info] thread %d", &thread), 1);
+        assert_true(thread >= 0 && thread < THREADS);
+        snprintf(expected, sizeof(expected), "[info] thread %d message %d end", thread,
+                 next[thread]++);
+        assert_string_equal(message, expected);
+        count++;
+    }
+    fclose(file);
+    assert_int_equal(count, THREADS * LOG_MESSAGES);
+}
+
+#define log_test(name) cmocka_unit_test_setup_teardown(name, start_without_log, end_log)
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -618,6 +798,11 @@ int main(void)
         cmocka_unit_test(test_tpool_accounts_for_every_job_on_reset),
         cmocka_unit_test(test_tpool_needs_no_memory_for_results),
         cmocka_unit_test(test_tpool_shutdown_wakes_waiting_consumer),
+        log_test(test_log_file_has_all_levels),
+        log_test(test_log_file_is_appended),
+        log_test(test_log_file_has_one_line_per_message),
+        log_test(test_log_file_that_cannot_be_opened),
+        log_test(test_log_file_from_several_threads),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

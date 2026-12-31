@@ -51,6 +51,7 @@
 typedef struct {
     const char *input_path;
     const char *output_dir;
+    const char *log_path;       /* Append the log to this file, or NULL */
     const char *iso_path;       /* Copy the disc to this image meanwhile, or NULL */
     uint32_t out_formats;
     const char *area;
@@ -99,6 +100,7 @@ enum {
     OPT_TRACK_FORMAT,
     OPT_SAVE_ISO,
     OPT_DISC_LOG,
+    OPT_LOG,
     OPT_NO_PROGRESS
 };
 
@@ -141,6 +143,7 @@ static struct option long_options[] = {
     {"save-iso",    required_argument, NULL, OPT_SAVE_ISO},
     {"disc-log",    no_argument,       NULL, OPT_DISC_LOG},
     /* Behavior */
+    {"log",         required_argument, NULL, OPT_LOG},
     {"no-progress", no_argument,       NULL, OPT_NO_PROGRESS},
     {"list",        no_argument,       NULL, 'l'},
     {"verbose",     no_argument,       NULL, 'v'},
@@ -218,6 +221,7 @@ static void print_convert_help(void)
     printf("Other Options:\n");
     printf("  -l, --list              List tracks only, don't convert\n");
     printf("  --no-progress           Disable progress bar\n");
+    printf("  --log <file>            Append all messages to a file, for a bug report\n");
     printf("  -v, --verbose           Verbose output\n");
     printf("  -h, --help              Show this help\n\n");
 
@@ -1000,6 +1004,9 @@ int cmd_convert(int argc, char *argv[])
             break;
 
         /* Behavior */
+        case OPT_LOG:
+            opts.log_path = optarg;
+            break;
         case OPT_NO_PROGRESS:
             opts.show_progress = 0;
             break;
@@ -1046,11 +1053,12 @@ int cmd_convert(int argc, char *argv[])
         return 1;
     }
 
+    if (!cli_open_log(opts.log_path, argc, argv)) {
+        return 1;
+    }
     cli_install_signal_handler();
 
-    if (opts.iso_path) {
-        return convert_and_copy(&opts);
-    }
     bool has_run = false;
-    return do_convert(&opts, NULL, &has_run);
+    return cli_close_log(opts.iso_path ? convert_and_copy(&opts)
+                                       : do_convert(&opts, NULL, &has_run));
 }

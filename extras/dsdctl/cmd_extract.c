@@ -48,6 +48,7 @@ typedef struct {
     const char *device_path;
     const char *network_addr;
     const char *output_path;
+    const char *log_path;       /* Append the log to this file, or NULL */
     bool show_progress;
     bool verbose;
 } extract_opts_t;
@@ -73,6 +74,7 @@ static void print_extract_help(void)
 
     printf("Options:\n");
     printf("  --no-progress           Disable progress display\n");
+    printf("  --log <file>            Append all messages to a file, for a bug report\n");
     printf("  -v, --verbose           Verbose output\n");
     printf("  -h, --help              Show this help message\n\n");
 
@@ -163,6 +165,15 @@ int cmd_extract(int argc, char *argv[])
             continue;
         }
 
+        if (strcmp(arg, "--log") == 0) {
+            opts.log_path = cli_get_option_value(argc, argv, &i);
+            if (!opts.log_path) {
+                cli_error("Missing value for --log");
+                return 1;
+            }
+            continue;
+        }
+
         if (strcmp(arg, "--no-progress") == 0) {
             opts.show_progress = false;
             continue;
@@ -218,5 +229,8 @@ int cmd_extract(int argc, char *argv[])
         return 1;
     }
 
-    return do_extract(&opts);
+    if (!cli_open_log(opts.log_path, argc, argv)) {
+        return 1;
+    }
+    return cli_close_log(do_extract(&opts));
 }

@@ -95,6 +95,7 @@ set(SAUTIL_SOURCES
     getopt.c
     intmath.c
     log.c
+    log_file.c
     log2_tab.c
     mem.c
     reverse.c
@@ -128,6 +129,7 @@ set(SAUTIL_HEADERS
     intreadwrite.h
     ll.h
     log.h
+    log_file.h
     macros.h
     mathops.h
     mem.h

@@ -377,6 +377,11 @@ static int dsdpipe_open_source(dsdpipe_t *pipe, int create_result,
         return DSDPIPE_ERROR_UNSUPPORTED;
     }
 
+    AVBPrint text;
+    sa_bprint_init(&text, 0, SA_BPRINT_SIZE_AUTOMATIC);
+    dsdpipe_describe_source(&text, pipe);
+    sa_log(NULL, SA_LOG_VERBOSE, "Source: %s (%s)\n", path, text.str);
+
     dsdpipe_apply_keep_pauses(pipe);
     pipe->state = DSDPIPE_STATE_CONFIGURED;
     return DSDPIPE_OK;
@@ -1764,6 +1769,26 @@ static int dsdpipe_finish_disc_log(dsdpipe_t *pipe, const dsdpipe_metadata_t *al
     return log_result;
 }
 
+/**
+ * @brief Log what a run is going to do, when its transforms are there
+ */
+static void dsdpipe_log_start(const dsdpipe_t *pipe)
+{
+    sa_log(NULL, SA_LOG_VERBOSE, "Conversion of %zu tracks started, pauses %s\n",
+           pipe->tracks.count, pipe->keep_pauses ? "kept" : "left out");
+    if (pipe->dsd2pcm) {
+        sa_log(NULL, SA_LOG_VERBOSE, "PCM: %u Hz, quality %d\n",
+               pipe->dsd2pcm->output_format.sample_rate, (int)pipe->pcm_quality);
+    }
+    for (int i = 0; i < pipe->sink_count; i++) {
+        AVBPrint text;
+        sa_bprint_init(&text, 0, SA_BPRINT_SIZE_AUTOMATIC);
+        dsdpipe_describe_sink(&text, pipe, pipe->sinks[i]);
+        sa_log(NULL, SA_LOG_VERBOSE, "Output: %s to %s\n", text.str,
+               dsdpipe_sink_name(pipe->sinks[i]));
+    }
+}
+
 int dsdpipe_run(dsdpipe_t *pipe)
 {
     if (!pipe) {
@@ -1803,6 +1828,7 @@ int dsdpipe_run(dsdpipe_t *pipe)
     pipe->last_error = DSDPIPE_OK;
     pipe->error_message[0] = '\0';
 
+    const int64_t start = sa_gettime_relative();
     dsdpipe_metadata_t album_meta;
     dsdpipe_metadata_init(&album_meta);
 
@@ -1811,6 +1837,7 @@ int dsdpipe_run(dsdpipe_t *pipe)
         result = dsdpipe_setup_run(pipe);
     }
     if (result == DSDPIPE_OK) {
+        dsdpipe_log_start(pipe);
         result = dsdpipe_read_metadata(pipe, 0, &album_meta);
         if (result != DSDPIPE_OK) {
             dsdpipe_set_error(pipe, result, "Failed to read album metadata");
@@ -1820,6 +1847,9 @@ int dsdpipe_run(dsdpipe_t *pipe)
         result = dsdpipe_run_tracks(pipe, &album_meta);
     }
     result = dsdpipe_finish_disc_log(pipe, &album_meta, result);
+    sa_log(NULL, SA_LOG_VERBOSE, "Conversion ended after %.1f s: %s\n",
+           (double)(sa_gettime_relative() - start) / 1000000.0,
+           result == DSDPIPE_OK ? "finished" : pipe->error_message);
 
     dsdpipe_metadata_free(&album_meta);
     dsdpipe_release_run(pipe);

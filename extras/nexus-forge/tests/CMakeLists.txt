@@ -45,6 +45,7 @@ function(add_forge_test name)
     endif()
 endfunction()
 
+add_forge_test(test_applog)
 add_forge_test(test_discinfo)
 add_forge_test(test_progressstats)
 add_forge_test(test_convertlist)

@@ -53,6 +53,7 @@ set(NEXUS_UI_SOURCES
 )
 
 set(NEXUS_SERVICES_SOURCES
+    services/applog.cpp
     services/paths.cpp
     services/constants.cpp
     services/xmllookuptable.cpp

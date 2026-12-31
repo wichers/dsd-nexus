@@ -9,6 +9,7 @@
  */
 
 #include "extractworker.h"
+#include "services/applog.h"
 #include "services/formatting.h"
 
 #include <libsacd/sacd.h>
@@ -76,6 +77,8 @@ void ExtractWorker::guarded(Function work)
     } catch (...) {
         error = tr("Unknown error.");
     }
+    if (!error.isEmpty())
+        AppLog::error(QStringLiteral("SACD source: %1").arg(error));
 
     if (m_cancelled.load())
         emit finished(Cancelled, QString());
