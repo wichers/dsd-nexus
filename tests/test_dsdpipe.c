@@ -956,6 +956,53 @@ static void test_cue_of_all_tracks(void **state)
     check_cue("all", true, with_pauses, 3);
 }
 
+/** Every FILE exists and has one track, which starts with it */
+static void check_track_cue(const char *selection, bool keep_pauses, const char *const *files,
+                            int count)
+{
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    dsdpipe_t *pipe = open_sacd(DSDPIPE_CHANNEL_STEREO);
+    assert_int_equal(dsdpipe_set_keep_pauses(pipe, keep_pauses), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_TITLE), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, ".", false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_cue_tracks(pipe, "tracks.cue", "dsf"), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    FILE *cue = fopen("tracks.cue", "rb");
+    char line[512], name[512];
+    int found = 0, tracks = 0, starts = 0;
+    assert_non_null(cue);
+    while (fgets(line, sizeof(line), cue)) {
+        int index, minutes, seconds, frames;
+        if (sscanf(line, "FILE \"%511[^\"]\" WAVE", name) == 1) {
+            assert_true(found < count);
+            assert_string_equal(name, files[found++]);
+            assert_true(file_exists(name));
+        } else if (strstr(line, " TRACK ")) {
+            assert_int_equal(++tracks, found);
+        } else if (sscanf(line, " INDEX %d %d:%d:%d", &index, &minutes, &seconds, &frames) == 4) {
+            assert_int_equal(index, 1);
+            assert_int_equal(minutes + seconds + frames, 0);
+            starts++;
+        }
+    }
+    fclose(cue);
+    assert_int_equal(found, count);
+    assert_int_equal(tracks, count);
+    assert_int_equal(starts, count);
+}
+
+static void test_cue_of_track_files(void **state)
+{
+    static const char *const all[] = {"01 - First.dsf", "02 - Second.dsf", "03 - Third.dsf"};
+    static const char *const first_and_third[] = {"01 - First.dsf", "03 - Third.dsf"};
+    (void)state;
+    check_track_cue("all", false, all, 3);
+    check_track_cue("all", true, all, 3);
+    check_track_cue("1,3", false, first_and_third, 2);
+}
+
 static void test_cue_of_selected_tracks(void **state)
 {
     static const position_t second[] = {{2, 0, 9}};
@@ -1342,6 +1389,7 @@ int main(void)
         pipe_test(test_sacd_track_that_is_gone_is_an_error),
         pipe_test(test_cue_of_all_tracks),
         pipe_test(test_cue_of_selected_tracks),
+        pipe_test(test_cue_of_track_files),
         pipe_test(test_kept_pauses_dsd),
         pipe_test(test_kept_pauses_dst),
         pipe_test(test_dsf_without_padding),

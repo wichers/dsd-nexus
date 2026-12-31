@@ -593,28 +593,31 @@ static int do_convert(const convert_opts_t *opts)
 
     /* CUE sheet sink */
     if ((opts->out_formats & CLI_FORMAT_CUE) && result == DSDPIPE_OK) {
-        char audio_ref[280];
-        if (opts->out_formats & CLI_FORMAT_DSDIFF_EM)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_DSDIFF)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_DSF)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dsf", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_WAV)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.wav", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_FLAC)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.flac", album_base_name);
-        else
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
+        const char *track_extension = NULL;
+        if (!(opts->out_formats & CLI_FORMAT_DSDIFF_EM)) {
+            if (opts->out_formats & CLI_FORMAT_DSDIFF)
+                track_extension = "dff";
+            else if (opts->out_formats & CLI_FORMAT_DSF)
+                track_extension = "dsf";
+            else if (opts->out_formats & CLI_FORMAT_WAV)
+                track_extension = "wav";
+            else if (opts->out_formats & CLI_FORMAT_FLAC)
+                track_extension = "flac";
+        }
 
         char *cue_path = sa_make_path(final_output, NULL, album_base_name, "cue");
         if (!cue_path) {
             cli_error("Failed to build CUE output path");
             result = DSDPIPE_ERROR_OUT_OF_MEMORY;
         } else {
-            printf("\n[Sink %d] CUE Sheet: %s (ref: %s)\n",
-                   ++sink_count, cue_path, audio_ref);
-            result = dsdpipe_add_sink_cue(pipe, cue_path, audio_ref);
+            printf("\n[Sink %d] CUE Sheet: %s\n", ++sink_count, cue_path);
+            if (track_extension) {
+                result = dsdpipe_add_sink_cue_tracks(pipe, cue_path, track_extension);
+            } else {
+                char audio_ref[280];
+                snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
+                result = dsdpipe_add_sink_cue(pipe, cue_path, audio_ref);
+            }
             if (result != DSDPIPE_OK)
                 cli_error("Failed to configure CUE output: %s",
                           dsdpipe_get_error_message(pipe));

@@ -770,8 +770,8 @@ int dsdpipe_add_sink_xml(dsdpipe_t *pipe, const char *output_path)
     return dsdpipe_add_sink(pipe, sink, result, "XML");
 }
 
-int dsdpipe_add_sink_cue(dsdpipe_t *pipe, const char *output_path,
-                          const char *audio_filename)
+static int dsdpipe_add_cue(dsdpipe_t *pipe, const char *output_path,
+                           const char *audio_filename, const char *track_extension)
 {
     if (!pipe || !output_path) {
         return DSDPIPE_ERROR_INVALID_ARG;
@@ -782,8 +782,24 @@ int dsdpipe_add_sink_cue(dsdpipe_t *pipe, const char *output_path,
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    int result = dsdpipe_sink_cue_create(sink, audio_filename);
+    int result = dsdpipe_sink_cue_create(sink, audio_filename, track_extension,
+                                         pipe->track_filename_format);
     return dsdpipe_add_sink(pipe, sink, result, "CUE sheet");
+}
+
+int dsdpipe_add_sink_cue(dsdpipe_t *pipe, const char *output_path,
+                          const char *audio_filename)
+{
+    return dsdpipe_add_cue(pipe, output_path, audio_filename, NULL);
+}
+
+int dsdpipe_add_sink_cue_tracks(dsdpipe_t *pipe, const char *output_path,
+                                const char *extension)
+{
+    if (!extension) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    return dsdpipe_add_cue(pipe, output_path, NULL, extension);
 }
 
 int dsdpipe_add_sink_id3(dsdpipe_t *pipe, const char *output_path, bool per_track)

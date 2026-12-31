@@ -628,8 +628,13 @@ int dsdpipe_sink_xml_create(dsdpipe_sink_t *sink);
 
 /**
  * @brief Create CUE sheet sink
+ *
+ * @param audio_filename  File with all tracks, or NULL
+ * @param track_extension Extension of the files with one track each, or NULL
+ * @param format          Names of the files with one track each
  */
-int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename);
+int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename,
+                            const char *track_extension, dsdpipe_track_format_t format);
 
 /**
  * @brief Create ID3 tag file sink

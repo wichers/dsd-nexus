@@ -192,7 +192,7 @@ A pause is what lies between the end of a track and the start of the next one, o
 | CUE sheet | `INDEX 00` at the pause, `INDEX 01` at the track |
 | Before the first track, after the last | Never kept |
 
-The times in a CUE sheet are positions in a file with the selected tracks one after the other, as in an Edit Master. They are rounded to 1/75 s.
+The times in a CUE sheet are positions in a file with the selected tracks one after the other, as in an Edit Master. They are rounded to 1/75 s. A CUE sheet of `dsdpipe_add_sink_cue_tracks()` has a `FILE` line for each track instead: every track starts at 0 and a kept pause belongs to the file before it, so there is no `INDEX 00`.
 
 ## DSF Without Padding
 
@@ -247,7 +247,8 @@ int dsdpipe_add_sink_wav(pipe, path, bit_depth, sample_rate);
 int dsdpipe_add_sink_flac(pipe, path, bit_depth, compression);
 int dsdpipe_add_sink_print(pipe, path);              // NULL = stdout
 int dsdpipe_add_sink_xml(pipe, path);
-int dsdpipe_add_sink_cue(pipe, path, audio_filename);
+int dsdpipe_add_sink_cue(pipe, path, audio_filename);       // One file with all tracks
+int dsdpipe_add_sink_cue_tracks(pipe, path, extension);     // One file per track
 
 // PCM conversion
 int dsdpipe_set_pcm_quality(pipe, quality);

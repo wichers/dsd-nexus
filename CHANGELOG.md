@@ -29,6 +29,8 @@
 
 - **CUE:** the times were positions on the disc. Next to an Edit Master they were wrong if the disc has
   pauses or if only some tracks were converted.
+- **CUE:** without an Edit Master it named an audio file that does not exist. It now lists the file of each
+  track; programs that use libdsdpipe call `dsdpipe_add_sink_cue_tracks()` for this.
 - **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3

@@ -568,7 +568,8 @@ int DSDPIPE_API dsdpipe_add_sink_xml(dsdpipe_t *pipe, const char *output_path);
  *
  * Generates a CUE sheet file containing track listings with timing.
  * Designed as a companion file for DSDIFF edit masters: the times are positions
- * in a file with the selected tracks one after the other.
+ * in a file with the selected tracks one after the other. For one file per
+ * track use dsdpipe_add_sink_cue_tracks().
  *
  * @param pipe Pipeline handle
  * @param output_path Output CUE file path
@@ -578,6 +579,22 @@ int DSDPIPE_API dsdpipe_add_sink_xml(dsdpipe_t *pipe, const char *output_path);
 int DSDPIPE_API dsdpipe_add_sink_cue(dsdpipe_t *pipe,
                           const char *output_path,
                           const char *audio_filename);
+
+/**
+ * @brief Add a CUE sheet sink for outputs with one file per track
+ *
+ * Refers to the file of each track by the name that the track outputs use.
+ * Call dsdpipe_set_track_filename_format() before the outputs are added, so
+ * that all of them use the same names.
+ *
+ * @param pipe Pipeline handle
+ * @param output_path Output CUE file path, in the folder of the track files
+ * @param extension Extension of the track files without a dot, such as "flac"
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_add_sink_cue_tracks(dsdpipe_t *pipe,
+                          const char *output_path,
+                          const char *extension);
 
 /**
  * @brief Add an ID3v2.4 tag sink
