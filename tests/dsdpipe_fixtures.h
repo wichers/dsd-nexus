@@ -70,6 +70,8 @@ uint8_t *make_noise(size_t size, uint32_t seed);
 
 /** Read a file; fails the test if that is not possible. Free with free(). */
 uint8_t *read_file(const char *path, size_t *size);
+/** Read a text file, without the carriage returns that it has on Windows. Free with free(). */
+char *read_text(const char *path);
 bool file_exists(const char *path);
 void write_file(const char *path, const uint8_t *data, size_t size);
 

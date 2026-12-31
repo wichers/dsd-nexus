@@ -131,6 +131,24 @@ uint8_t *read_file(const char *path, size_t *size)
     return data;
 }
 
+char *read_text(const char *path)
+{
+    size_t size;
+    size_t length = 0;
+    uint8_t *data = read_file(path, &size);
+    char *text = malloc(size + 1);
+
+    assert_non_null(text);
+    for (size_t i = 0; i < size; i++) {
+        if (data[i] != '\r') {
+            text[length++] = (char)data[i];
+        }
+    }
+    text[length] = '\0';
+    free(data);
+    return text;
+}
+
 bool file_exists(const char *path)
 {
     FILE *file = fopen(path, "rb");
