@@ -17,6 +17,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -35,6 +36,14 @@ QLabel *createText(QWidget *parent)
 QString separated(const QStringList &parts)
 {
     return parts.join(QStringLiteral("   \u00b7   "));
+}
+
+QString numberList(const QList<int> &numbers)
+{
+    QStringList texts;
+    for (const int number : numbers)
+        texts << QString::number(number);
+    return texts.join(QStringLiteral(", "));
 }
 
 QString stateText(const ConversionTask &task)
@@ -154,9 +163,10 @@ void DetailsPanel::showTask(const ConversionTask *task)
         showResult(*task);
 
     /* Not for every update of another task, which would drop a text selection */
-    if (m_shownDisc != task->param.source) {
+    const QString disc = task->param.source + QLatin1Char('\n') + task->param.disc.title;
+    if (m_shownDisc != disc) {
         m_disc->setInfo(task->param.disc);
-        m_shownDisc = task->param.source;
+        m_shownDisc = disc;
     }
     const AreaInfo *area = task->param.area();
     m_lblOutput->setText(tr("%1 of %2 tracks (%3, %4) as %5, in %6")
@@ -244,12 +254,16 @@ void DetailsPanel::showResult(const ConversionTask &task)
     if (task.outputBytes > 0)
         result << tr("Size: %1").arg(Formatting::size(task.outputBytes));
     QStringList lines{separated(result), QDir::toNativeSeparators(task.outputPath)};
-    if (!task.damagedTracks.isEmpty()) {
-        QStringList numbers;
-        for (const int number : task.damagedTracks)
-            numbers << QString::number(number);
+    const AudioProblems &problems = task.problems;
+    if (!problems.loud.isEmpty()) {
+        lines.prepend(tr("Tracks that are too loud, so that their peaks were cut off: %1. "
+                         "To avoid that, lower the volume by %2 dB.")
+                          .arg(numberList(problems.loud),
+                               QLocale().toString(problems.excessDb, 'f', 1)));
+    }
+    if (!problems.damaged.isEmpty()) {
         lines.prepend(tr("Tracks with silent spots, where the source is damaged: %1")
-                          .arg(numbers.join(QStringLiteral(", "))));
+                          .arg(numberList(problems.damaged)));
     }
     m_lblResult->setText(lines.join(QLatin1Char('\n')));
 }

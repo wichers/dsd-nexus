@@ -49,6 +49,7 @@ private slots:
     void writesReplayGain();
     void namesTracksAsChosen();
     void showsDamagedTracks();
+    void showsLoudTracks();
     void convertsWhileCopying();
     void failsWithTheCopy();
     void stopsWithoutTheCopy();
@@ -300,7 +301,7 @@ void TestConvertList::showsDamagedTracks()
     QCOMPARE(list.countWithStatus(ConversionTask::Finished), 2);
     QCOMPARE(list.damagedCount(), 1);
     select(list, 0);
-    QCOMPARE(list.currentTask()->damagedTracks, QList<int>{2});
+    QCOMPARE(list.currentTask()->problems.damaged, QList<int>{2});
     const auto shownResult = [&]() {
         panel.showTask(list.currentTask());
         QStringList texts;
@@ -321,6 +322,41 @@ void TestConvertList::showsDamagedTracks()
     QVERIFY(stopped.count() == 1 || stopped.wait(60000));
     QCOMPARE(list.countWithStatus(ConversionTask::Finished), 2);
     QCOMPARE(list.damagedCount(), 0);
+}
+
+void TestConvertList::showsLoudTracks()
+{
+    Disc loud;
+    loud.loud = true;
+    const QString path = writeDisc(*m_dir, "loud.iso", loud);
+    const auto pcmTask = [&](uint32_t format, int bitDepth, double volume, const QString &folder) {
+        DsdPipeParameters param = task(*m_dir, path, format, folder);
+        param.pcmBitDepth = bitDepth;
+        param.pcmVolume = volume;
+        return param;
+    };
+    ConvertList list;
+    list.addTasks({pcmTask(DSD_FORMAT_FLAC, 24, 6.0, "flac"),
+                   pcmTask(DSD_FORMAT_WAV, 32, 6.0, "float"),
+                   pcmTask(DSD_FORMAT_DSF, 24, 6.0, "dsf")});
+    QVERIFY(convertAll(list));
+
+    /* Only the first one cannot hold what is above full scale */
+    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 3);
+    QCOMPARE(list.loudCount(), 1);
+    QCOMPARE(list.damagedCount(), 0);
+    select(list, 0);
+    const AudioProblems problems = list.currentTask()->problems;
+    QCOMPARE(problems.loud, (QList<int>{1, 2}));
+
+    /* The advice is enough, and not much more than that */
+    list.clear();
+    list.addTasks({pcmTask(DSD_FORMAT_FLAC, 24, 6.0 - problems.excessDb, "lower"),
+                   pcmTask(DSD_FORMAT_FLAC, 24, 6.2 - problems.excessDb, "higher")});
+    QVERIFY(convertAll(list));
+    QCOMPARE(list.loudCount(), 1);
+    select(list, 0);
+    QVERIFY(list.currentTask()->problems.loud.isEmpty());
 }
 
 void TestConvertList::convertsWhileCopying()

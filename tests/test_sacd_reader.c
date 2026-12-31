@@ -953,9 +953,42 @@ static void test_random_damage(void **state)
     }
 }
 
+static void test_source_types(void **state)
+{
+    static const struct {
+        const char *path;
+        sacd_source_type_t type;
+    } sources[] = {
+        {"192.168.1.100:2002", SACD_SOURCE_NETWORK},
+        {"player:2002", SACD_SOURCE_NETWORK},
+        {"192.168.1.100", SACD_SOURCE_FILE},
+        {"192.168.1.100:", SACD_SOURCE_FILE},
+        {"192.168.1.100:99999", SACD_SOURCE_FILE},
+        {"music/12:30", SACD_SOURCE_FILE},
+        {"disc.iso", SACD_SOURCE_FILE},
+        {"", SACD_SOURCE_FILE},
+        {NULL, SACD_SOURCE_FILE},
+#ifdef _WIN32
+        {"D:", SACD_SOURCE_DRIVE},
+        {"D:\\", SACD_SOURCE_DRIVE},
+        {"\\\\.\\CdRom0", SACD_SOURCE_DRIVE},
+        {"D:\\disc.iso", SACD_SOURCE_FILE},
+#else
+        {"/dev/sr0", SACD_SOURCE_DRIVE},
+        {"/home/disc.iso", SACD_SOURCE_FILE},
+#endif
+    };
+    (void)state;
+
+    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
+        assert_int_equal(sacd_get_source_type(sources[i].path), sources[i].type);
+    }
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_source_types),
         cmocka_unit_test(test_dsd_formats),
         cmocka_unit_test(test_dst_channel_counts),
         cmocka_unit_test(test_sectors_with_headers),

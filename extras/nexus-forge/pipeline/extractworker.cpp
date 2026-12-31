@@ -9,6 +9,7 @@
  */
 
 #include "extractworker.h"
+#include "discsource.h"
 #include "services/applog.h"
 #include "services/formatting.h"
 
@@ -27,27 +28,6 @@ extern "C" {
 
 #define CANCEL_INTERVAL_MS   50
 #define REPORT_INTERVAL_MS   500
-
-namespace {
-
-/* sacd_destroy() also closes the input */
-using SacdReader = std::unique_ptr<sacd_t, decltype(&sacd_destroy)>;
-
-/** Open a device, network address or image; returns an error message, empty on success */
-QString openReader(const QString &inputPath, SacdReader &reader)
-{
-    reader.reset(sacd_create());
-    if (!reader)
-        return ExtractWorker::tr("Failed to create SACD reader.");
-    if (sacd_init(reader.get(), inputPath.toUtf8().constData(), 1, 1) != SACD_OK) {
-        return ExtractWorker::tr("No SACD could be opened at \"%1\".\n"
-                                 "Check that the device path or network address is correct.")
-            .arg(inputPath);
-    }
-    return QString();
-}
-
-} // namespace
 
 ExtractWorker::ExtractWorker(QObject *parent)
     : QObject(parent)
@@ -89,8 +69,11 @@ void ExtractWorker::guarded(Function work)
 void ExtractWorker::readDisc(const QString &inputPath)
 {
     guarded([&]() -> QString {
-        SacdReader reader(nullptr, &sacd_destroy);
-        const QString error = openReader(inputPath, reader);
+        const DiscSource::Claim claim(inputPath);
+        if (!claim.refusal().isEmpty())
+            return claim.refusal();
+        DiscSource::Reader reader;
+        const QString error = DiscSource::open(inputPath, reader);
         if (error.isEmpty() && !m_cancelled.load())
             emit discRead(DiscInfo::read(reader.get()));
         return error;
@@ -107,8 +90,12 @@ QString ExtractWorker::extract(const QString &inputPath, const QString &outputPa
     if (sa_same_file(inputPath.toUtf8().constData(), outputPath.toUtf8().constData()))
         return tr("The source and the output are the same file.");
 
-    SacdReader readerPtr(nullptr, &sacd_destroy);
-    const QString openError = openReader(inputPath, readerPtr);
+    /* Also for the copy, which has closed the disc when it reports its end */
+    const DiscSource::Claim claim(inputPath);
+    if (!claim.refusal().isEmpty())
+        return claim.refusal();
+    DiscSource::Reader readerPtr;
+    const QString openError = DiscSource::open(inputPath, readerPtr);
     if (!openError.isEmpty() || m_cancelled.load())
         return openError;
     sacd_t *reader = readerPtr.get();

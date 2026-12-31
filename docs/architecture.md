@@ -19,6 +19,10 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 - `cancel()` of a worker only sets a flag. The end always arrives as a `finished()` signal, so
   stopping does not block the window. Destructors do wait for the thread.
 - Each call of `ExtractWorker` opens and closes its own connection. The PS3 server cannot handle two.
+- `DiscSource::Claim` lets one thread at a time use a drive or server. `DiscInfo::read()`, `DsdWorker`,
+  `ExtractWorker` and `Ps3DriveWorker` hold one as long as they have the source open.
+- `AddTaskDialog::deleteWhenRead()` deletes the closed dialog when its thread is done, because connecting to a
+  server that does not answer takes long.
 - `DiscCopy` holds a [copy that can be converted](#libsacd-converting-a-disc-while-it-is-copied). The
   `ExtractWorker`, the `ExtractDialog` and every task that was added during the copy share it, so it lives
   until the last of them is gone. Tasks keep it after the copy has ended, to know whether that failed.
@@ -28,6 +32,8 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | Type | Responsibility |
 |---|---|
 | `DiscInfo` | What a source contains; read once and then passed along with the task |
+| `DiscSource` | Tells drives and servers from files, opens them, and remembers the last ones |
+| `AudioProblems` | Tracks of a finished task that are damaged or too loud |
 | `DsdPipeParameters` | All choices for one task, and what follows from them such as the output size |
 | `ProgressStats` | Turns the counters of `dsdpipe_progress_t` into speeds, shares and remaining time |
 | `ConversionTask` | A task in the queue with its state; owned by `ConvertList` |

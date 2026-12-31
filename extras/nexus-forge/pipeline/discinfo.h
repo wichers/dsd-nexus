@@ -72,7 +72,7 @@ struct DiscInfo {
     const AreaInfo *area(int channelType) const;
 
     /**
-     * @brief Read a disc image, DSF or DSDIFF file
+     * @brief Read a DSF or DSDIFF file, or the SACD in an image, drive or server
      * @param error Receives the reason if the result is not valid
      */
     static DiscInfo read(const QString &path, QString *error);

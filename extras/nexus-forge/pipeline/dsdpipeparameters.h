@@ -108,6 +108,9 @@ struct DsdPipeParameters {
     /** @brief Bit depth of FLAC files, which cannot hold floating point */
     int flacBitDepth() const { return qMin(pcmBitDepth, 24); }
 
+    /** @brief Whether an output cuts off what is too loud; 32-bit files keep it */
+    bool cutsOffLoudAudio() const;
+
     /** @brief The converted area, or nullptr if the source was not read */
     const AreaInfo *area() const { return disc.area(channelType); }
     bool isTrackSelected(int number) const;

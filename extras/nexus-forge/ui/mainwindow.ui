@@ -73,6 +73,7 @@
      <string>&amp;File</string>
     </property>
     <addaction name="actionAddFiles"/>
+    <addaction name="actionAddDisc"/>
     <addaction name="actionExtractSacd"/>
     <addaction name="actionOptions"/>
     <addaction name="separator"/>
@@ -395,6 +396,14 @@
    </property>
    <property name="shortcut">
     <string>F4</string>
+   </property>
+  </action>
+  <action name="actionAddDisc">
+   <property name="text">
+    <string>Add &amp;Disc...</string>
+   </property>
+   <property name="statusTip">
+    <string>Convert the disc in a PS3 drive or network player, without copying it.</string>
    </property>
   </action>
   <action name="actionExtractSacd">

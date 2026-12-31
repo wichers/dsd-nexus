@@ -78,7 +78,8 @@ private:
     ExtractDialog *m_extractDialog;     //!< Created when first used
 
     void add_files(const QStringList& files);
-    void add_tasks_of(AddTaskDialog& dialog);
+    void add_disc();
+    void add_tasks_of(AddTaskDialog* dialog);
     void setup_widgets();
     void setup_menus();
     void setup_toolbar(const QStringList& entries);

@@ -1,0 +1,71 @@
+/*
+ * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * Copyright (c) 2026 Alexander Wichers
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+#ifndef DISCSOURCE_H
+#define DISCSOURCE_H
+
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+
+struct sacd_s;
+
+/** @brief Sources of an SACD: drives and servers, which hold one disc, and image files */
+namespace DiscSource {
+
+/** @brief Closes the input too */
+struct ReaderCloser {
+    void operator()(struct sacd_s *reader) const;
+};
+using Reader = std::unique_ptr<struct sacd_s, ReaderCloser>;
+
+/** @brief Whether this is a drive or the address of a server, not a file */
+bool isDisc(const QString &source);
+
+/** @brief Short name for lists and messages */
+QString name(const QString &source);
+
+/** @brief A drive of this system, as an example for the user */
+QString exampleDrive();
+
+/** @brief Open a drive, server or image; returns an error message, empty on success */
+QString open(const QString &source, Reader &reader);
+
+/** @brief The last sources that worked, newest first */
+QStringList recent();
+void remember(const QString &source);
+
+/**
+ * @brief The right to use a drive or server until the end of the scope
+ *
+ * They cannot handle two readers: the second one unlocks the drive again while
+ * the first one reads. Declare the claim before the reader, so that the reader
+ * is closed first. Files are always granted.
+ */
+class Claim
+{
+public:
+    explicit Claim(const QString &source);
+    ~Claim();
+
+    /** @brief Why the source cannot be used now, or empty */
+    QString refusal() const;
+
+private:
+    Q_DISABLE_COPY(Claim)
+
+    QString m_source;       ///< Empty if there is nothing to release
+    bool m_refused;
+};
+
+} // namespace DiscSource
+
+#endif // DISCSOURCE_H

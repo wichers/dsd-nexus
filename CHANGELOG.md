@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Nexus Forge:** *File > Add Disc* converts the disc in a PS3 drive or on a network player directly, without
+  making an ISO file first.
+- **Nexus Forge:** a finished task tells which tracks were too loud and cut off, and how much lower the volume
+  has to be.
+- libsacd: `sacd_get_source_type()` tells whether a path is a file, a drive or the address of a server.
+
 ### Fixed
 
 - **dsdctl:** `dsdctl info` accepts the address of a PS3 server, such as `192.168.1.10:2002`, as its help says.

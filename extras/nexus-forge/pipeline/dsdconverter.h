@@ -13,6 +13,7 @@
 
 #include <QObject>
 
+#include "audioproblems.h"
 #include "progressstats.h"
 
 class QThread;
@@ -44,14 +45,13 @@ signals:
     void progressUpdated(const ConversionProgress &progress);
     /**
      * @param errorMessage Empty unless the conversion failed
-     * @param damagedTracks Numbers of the tracks with silent spots
      */
     void finished(DsdConverter::Result result, const QString &errorMessage,
-                  const QList<int> &damagedTracks);
+                  const AudioProblems &problems);
 
 private:
     void onWorkerFinished(int resultCode, const QString &errorMessage,
-                          const QList<int> &damagedTracks);
+                          const AudioProblems &problems);
     void endWorkerThread();
 
     QThread *m_thread;

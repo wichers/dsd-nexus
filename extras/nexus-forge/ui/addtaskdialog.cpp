@@ -12,6 +12,7 @@
 #include "discinfowidget.h"
 #include "optionsdialog.h"
 #include "outputoptionswidget.h"
+#include "pipeline/discsource.h"
 #include "services/extensions.h"
 #include "services/formatting.h"
 
@@ -23,8 +24,10 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
@@ -119,6 +122,12 @@ AddTaskDialog::~AddTaskDialog()
     m_reader.waitForDone();
 }
 
+void AddTaskDialog::deleteWhenRead()
+{
+    m_reader.clear();
+    m_reader.start([this]() { deleteLater(); });
+}
+
 QWidget *AddTaskDialog::createFileList()
 {
     auto *group = new QGroupBox(tr("Files"), this);
@@ -134,6 +143,16 @@ QWidget *AddTaskDialog::createFileList()
 
     auto *buttons = new QHBoxLayout();
     buttons->addWidget(add);
+#ifndef SACD_NO_PS3DRIVE
+    auto *disc = new QPushButton(tr("Add Disc..."), group);
+    disc->setToolTip(tr("Convert the disc in a PS3 drive or network player, without copying it"));
+    connect(disc, &QPushButton::clicked, this, [this]() {
+        const QString source = chooseDisc(this);
+        if (!source.isEmpty())
+            addDisc(source);
+    });
+    buttons->addWidget(disc);
+#endif
     buttons->addWidget(remove);
     auto *layout = new QVBoxLayout(group);
     layout->addWidget(m_fileList);
@@ -194,6 +213,43 @@ QStringList AddTaskDialog::chooseFiles(QWidget *parent)
     return files;
 }
 
+QString AddTaskDialog::chooseDisc(QWidget *parent)
+{
+    const QString title = tr("Add Disc");
+    QStringList choices;
+    const QStringList recent = DiscSource::recent();
+    for (const QString &source : recent) {
+        if (DiscSource::isDisc(source))
+            choices << source;
+    }
+    for (;;) {
+        bool ok = false;
+        const QString source = QInputDialog::getItem(
+            parent, title,
+            tr("Drive or network address of a player, such as %1 or 192.168.1.100:2002:")
+                .arg(DiscSource::exampleDrive()),
+            choices, 0, true, &ok).trimmed();
+        if (!ok)
+            return QString();
+        if (DiscSource::isDisc(source))
+            return source;
+        QMessageBox::warning(parent, title,
+                             tr("\"%1\" is not a drive or a network address with a port.")
+                                 .arg(source));
+        choices.prepend(source);
+    }
+}
+
+void AddTaskDialog::addDisc(const QString &source)
+{
+    addFile(source);
+    for (int i = 0; i < m_files.size(); ++i) {
+        if (m_files.at(i).path == source)
+            m_fileList->setCurrentRow(i);
+    }
+    updateSummary();
+}
+
 void AddTaskDialog::addPaths(const QStringList &paths)
 {
     if (paths.isEmpty())
@@ -216,16 +272,21 @@ void AddTaskDialog::addPaths(const QStringList &paths)
 
 void AddTaskDialog::addFile(const QString &path)
 {
-    for (const SourceFile &file : std::as_const(m_files)) {
-        if (file.path == path)
+    int index = 0;
+    while (index < m_files.size() && m_files.at(index).path != path)
+        ++index;
+    if (index < m_files.size()) {
+        if (m_files.at(index).state != SourceFile::Unreadable)
             return;
+        m_files[index] = SourceFile();
+    } else {
+        m_files.append(SourceFile());
+        m_fileList->addItem(QString());
     }
-
-    SourceFile file;
-    file.path = path;
-    m_files.append(file);
-    m_fileList->addItem(QFileInfo(path).fileName());
-    updateFileItem(static_cast<int>(m_files.size()) - 1);
+    m_files[index].path = path;
+    updateFileItem(index);
+    if (index == m_fileList->currentRow())
+        showSelectedFile();
 
     m_reader.start([this, path]() {
         QString error;
@@ -243,7 +304,7 @@ void AddTaskDialog::addCopy(const QString &path, const DiscInfo &disc,
     file.path = path;
     file.copy = copy;
     m_files.append(file);
-    m_fileList->addItem(QFileInfo(path).fileName());
+    m_fileList->addItem(DiscSource::name(path));
     fileRead(path, disc, QString());
     if (m_fileList->currentRow() < 0)
         m_fileList->setCurrentRow(0);
@@ -267,6 +328,8 @@ void AddTaskDialog::fileRead(const QString &path, const DiscInfo &disc, const QS
             }
             if (file.channelTypes.isEmpty())
                 file.channelTypes << disc.areas.first().channelType;
+            if (DiscSource::isDisc(path))
+                DiscSource::remember(path);
         }
         updateFileItem(i);
         if (i == m_fileList->currentRow())
@@ -282,7 +345,7 @@ void AddTaskDialog::updateFileItem(int index)
     const bool readable = (file.state == SourceFile::Ready);
 
     item->setText(readable && !file.disc.title.isEmpty() ? file.disc.title
-                                                         : QFileInfo(file.path).fileName());
+                                                         : DiscSource::name(file.path));
     item->setToolTip(file.error.isEmpty() ? QDir::toNativeSeparators(file.path)
                                           : QDir::toNativeSeparators(file.path) + QLatin1Char('\n')
                                                 + file.error);
@@ -316,9 +379,9 @@ void AddTaskDialog::showSelectedFile()
     if (!file)
         m_disc->setMessage(tr("Add files, or drop files and folders on the main window."));
     else if (file->state == SourceFile::Waiting)
-        m_disc->setMessage(tr("Reading %1...").arg(QFileInfo(file->path).fileName()));
+        m_disc->setMessage(tr("Reading %1...").arg(DiscSource::name(file->path)));
     else if (file->state == SourceFile::Unreadable)
-        m_disc->setMessage(tr("%1 is skipped: %2").arg(QFileInfo(file->path).fileName(),
+        m_disc->setMessage(tr("%1 is skipped: %2").arg(DiscSource::name(file->path),
                                                        file->error));
     else
         m_disc->setInfo(file->disc);
@@ -518,6 +581,10 @@ QString AddTaskDialog::problem() const
     if (waiting > 0)
         return tr("Reading files, %1 of %2 done...").arg(m_files.size() - waiting)
             .arg(m_files.size());
+    if (std::none_of(m_files.begin(), m_files.end(), [](const SourceFile &file) {
+            return file.state == SourceFile::Ready;
+        }))
+        return tr("Nothing could be read.");
     if (parameters().isEmpty())
         return tr("No tracks are selected.");
     return m_options->problem();

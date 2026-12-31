@@ -63,6 +63,12 @@ bool DsdPipeParameters::isTrackSelected(int number) const
            || trackSpec.split(QLatin1Char(',')).contains(QString::number(number));
 }
 
+bool DsdPipeParameters::cutsOffLoudAudio() const
+{
+    return (outputFormats & DSD_FORMAT_FLAC)
+           || ((outputFormats & DSD_FORMAT_WAV) && pcmBitDepth != 32);
+}
+
 int DsdPipeParameters::selectedTrackCount() const
 {
     int count = 0;

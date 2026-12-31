@@ -30,6 +30,12 @@ size_t dstFrame(void *opaque, uint32_t /*frame*/, uint8_t *data)
     return size;
 }
 
+size_t loudFrame(void * /*opaque*/, uint32_t /*frame*/, uint8_t *data)
+{
+    memset(data, 0xFF, SACD_FRAME_SIZE_64 * 2);
+    return SACD_FRAME_SIZE_64 * 2;
+}
+
 /** Release the result with iso_free() */
 iso_image_t buildDisc(const Fixtures::Disc &disc)
 {
@@ -57,6 +63,8 @@ iso_image_t buildDisc(const Fixtures::Disc &disc)
     if (dstFrameSize) {
         iso.stereo.get_frame = dstFrame;
         iso.stereo.opaque = &dstFrameSize;
+    } else if (disc.loud) {
+        iso.stereo.get_frame = loudFrame;
     }
     if (disc.multichannelTracks > 0) {
         iso.multichannel = iso.stereo;

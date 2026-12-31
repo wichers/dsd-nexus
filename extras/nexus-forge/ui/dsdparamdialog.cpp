@@ -10,9 +10,9 @@
 
 #include "dsdparamdialog.h"
 #include "outputoptionswidget.h"
+#include "pipeline/discsource.h"
 
 #include <QDialogButtonBox>
-#include <QFileInfo>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -42,7 +42,7 @@ DsdParamDialog::DsdParamDialog(QWidget *parent)
 void DsdParamDialog::setParameters(const DsdPipeParameters &param, int taskCount)
 {
     m_lblSource->setText(taskCount == 1
-                             ? tr("Settings for %1").arg(QFileInfo(param.source).fileName())
+                             ? tr("Settings for %1").arg(DiscSource::name(param.source))
                              : tr("Settings for %n tasks", nullptr, taskCount));
     m_options->setParameters(param);
 }
