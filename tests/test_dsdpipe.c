@@ -104,7 +104,7 @@ static float *convert_directly(const uint8_t *dsd, uint32_t frames, uint32_t rat
     }
     dsdpcm_destroy(decoder);
     free(silence);
-    memmove(pcm, pcm + frame_samples + (size_t)(delay + 0.5) * channels,
+    memmove(pcm, pcm + frame_samples + (size_t)(delay - 0.5) * channels,
             frames * frame_samples * sizeof(*pcm));
     return pcm;
 }

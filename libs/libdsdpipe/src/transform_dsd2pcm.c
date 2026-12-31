@@ -148,6 +148,9 @@ static int dsd2pcm_transform_init(void *ctx, const dsdpipe_format_t *input_forma
     if (dsdpcm_get_delay(dsd2pcm_ctx->decoder, &delay) != DSDPCM_OK) {
         return DSDPIPE_ERROR_PCM_CONVERT;
     }
+    /* The converter has read all the audio of a sample when it returns that sample, so the
+     * first one belongs to the time of the second. The rest is rounded. */
+    delay = delay > 1.0 ? delay - 1.0 : 0.0;
     dsd2pcm_ctx->delay_bytes = (size_t)(delay + 0.5) * pcm_sample_bytes(dsd2pcm_ctx);
     if (dsd2pcm_ctx->delay_bytes > dsd2pcm_ctx->pcm_frame_bytes) {
         return DSDPIPE_ERROR_UNSUPPORTED;

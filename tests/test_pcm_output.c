@@ -206,7 +206,7 @@ static void test_high_quality_has_double_precision(void **state)
 
     int32_t *integers = malloc(frames * frame_samples * sizeof(*integers));
     assert_non_null(integers);
-    const dsdpipe_buffer_t pcm = make_buffer(expected + frame_samples + (size_t)(delay + 0.5) * 2,
+    const dsdpipe_buffer_t pcm = make_buffer(expected + frame_samples + (size_t)(delay - 0.5) * 2,
                                              frames * frame_samples * sizeof(*expected),
                                              DSDPIPE_FORMAT_PCM_FLOAT64);
     dsdpipe_dither_t dither = {0};
