@@ -46,8 +46,8 @@ sacd-vfs D:\SACD S:                 # Windows
                                              └── …
 ```
 
-It needs WinFsp on Windows and macFUSE on macOS. So far it has only been tested on Linux;
-[reports](https://github.com/wichers/dsd-nexus/issues) about Windows and macOS are welcome.
+It needs WinFsp on Windows and macFUSE on macOS. It is tested on Linux and Windows, but not yet on macOS;
+[reports](https://github.com/wichers/dsd-nexus/issues) are welcome.
 
 ## Nexus Forge
 
