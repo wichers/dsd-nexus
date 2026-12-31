@@ -48,6 +48,9 @@ public:
     /** @brief Add files, and the DSD files inside of folders */
     void addPaths(const QStringList &paths);
 
+    /** @brief Add a disc that is still being copied, without reading it again */
+    void addCopy(const QString &path, const DiscInfo &disc, const std::shared_ptr<DiscCopy> &copy);
+
     /** @brief One entry for each readable file with selected tracks */
     QList<DsdPipeParameters> parameters() const;
 
@@ -64,6 +67,7 @@ private:
         State state = Waiting;
         QString error;
         DiscInfo disc;
+        std::shared_ptr<DiscCopy> copy;
         int channelType = 0;
         QHash<int, QSet<int>> skippedTracks;    ///< By channel type
     };

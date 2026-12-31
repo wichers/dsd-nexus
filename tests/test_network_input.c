@@ -66,6 +66,7 @@ typedef enum {
     HUGE_LENGTH,            /* Data longer than any reply can be */
     GARBAGE,
     HANG_UP,                /* Closes the connection halfway a reply */
+    HANG_UP_IN_AUDIO,       /* As HANG_UP, for the second half of the stereo audio */
     SILENCE,
     NO_DISC,
     EMPTY_DISC,
@@ -182,6 +183,13 @@ static bool answer_read(fake_daemon_t *daemon, int fd, uint32_t lsn, uint32_t co
         }
     } else {
         count = 0;
+    }
+
+    if (daemon->behaviour == HANG_UP_IN_AUDIO &&
+        lsn > (daemon->image->stereo.audio_start + daemon->image->stereo.audio_end) / 2 &&
+        lsn <= daemon->image->stereo.audio_end) {
+        send_all(fd, half, sizeof(half));
+        return false;
     }
 
     switch (daemon->behaviour) {
@@ -476,6 +484,35 @@ static void test_bad_replies_are_errors(void **state)
     }
 }
 
+/* Unlike a sector that cannot be read, this concerns every frame that comes after it */
+static void test_lost_connection(void **state)
+{
+    fake_daemon_t daemon;
+    sacd_t *ctx = sacd_create();
+    uint8_t *data = malloc(SACD_MAX_DST_SIZE);
+    uint32_t good = 0;
+    int result;
+
+    (void)state;
+    start_daemon(&daemon, HANG_UP_IN_AUDIO, &s_image);
+    assert_int_equal(sacd_init(ctx, daemon.address, 1, 1), SACD_OK);
+    for (uint32_t frame = 0; frame < s_image.stereo.total_frames; frame++) {
+        uint32_t count = 1;
+        uint16_t length;
+
+        result = sacd_get_sound_data(ctx, data, frame, &count, &length);
+        if (result == SACD_OK) {
+            assert_int_equal(frame, good++);
+        } else {
+            assert_int_equal(result, SACD_SOURCE_LOST);
+        }
+    }
+    assert_true(good > 0 && good < s_image.stereo.total_frames);
+    sacd_destroy(ctx);
+    stop_daemon(&daemon);
+    free(data);
+}
+
 static void test_failed_open(void **state)
 {
     static const behaviour_t behaviours[] = {NO_DISC, EMPTY_DISC};
@@ -516,6 +553,7 @@ int main(void)
         cmocka_unit_test(test_never_requests_more_than_the_daemon_can_hold),
         cmocka_unit_test(test_signals_do_not_end_the_connection),
         cmocka_unit_test(test_bad_replies_are_errors),
+        cmocka_unit_test(test_lost_connection),
         cmocka_unit_test(test_failed_open),
         cmocka_unit_test(test_close_does_not_wait_forever),
     };

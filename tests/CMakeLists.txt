@@ -105,12 +105,15 @@ add_unit_test(test_dsf_file)
 add_unit_test(test_dsf_errors)
 add_unit_test(test_sacd_reader iso_builder.c)
 add_unit_test(test_sacd_drive iso_builder.c)
+add_unit_test(test_sacd_copy gated_input.c iso_builder.c)
 add_unit_test(test_sacd_vfs iso_builder.c dst_encoder.c dsf_expected.c)
 add_unit_test(test_overlay iso_builder.c)
 add_unit_test(test_dsdpcm)
 add_unit_test(test_dsdpipe dsdpipe_fixtures.c iso_builder.c dst_encoder.c dsf_expected.c)
 add_unit_test(test_dsdpipe_errors dsdpipe_fixtures.c)
-add_unit_test(test_sacd_tags dsdpipe_fixtures.c iso_builder.c)
+add_unit_test(test_dsdpipe_copy
+    dsdpipe_fixtures.c dsf_expected.c dst_encoder.c gated_input.c iso_builder.c)
+add_unit_test(test_sacd_tags dsdpipe_fixtures.c gated_input.c iso_builder.c)
 add_unit_test(test_sautil)
 
 # The simulated drive replaces the POSIX pass-through functions only

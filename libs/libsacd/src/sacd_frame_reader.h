@@ -33,7 +33,8 @@ typedef enum sacd_frame_reader_error {
     SACD_FRAME_READER_ERR_IO               = -1,
     SACD_FRAME_READER_ERR_NOT_FOUND        = -2,
     SACD_FRAME_READER_ERR_INCOMPLETE       = -3,   /**< The frame starts, but its end is missing */
-    SACD_FRAME_READER_ERR_BUFFER_TOO_SMALL = -4
+    SACD_FRAME_READER_ERR_BUFFER_TOO_SMALL = -4,
+    SACD_FRAME_READER_ERR_SOURCE_LOST      = -5
 } sacd_frame_reader_error_t;
 
 typedef struct sacd_frame_reader sacd_frame_reader_t;
@@ -77,7 +78,10 @@ static inline int sacd_frame_reader_read_frame(sacd_frame_reader_t *reader, uint
                                                audio_packet_data_type_t data_type, uint8_t *data,
                                                uint32_t *length)
 {
-    return reader->ops->read_frame(reader, frame, data_type, data, length);
+    const int ret = reader->ops->read_frame(reader, frame, data_type, data, length);
+
+    return ret != SACD_FRAME_READER_OK && reader->window.lost ? SACD_FRAME_READER_ERR_SOURCE_LOST
+                                                              : ret;
 }
 
 #endif /* LIBSACD_SACD_FRAME_READER_H */

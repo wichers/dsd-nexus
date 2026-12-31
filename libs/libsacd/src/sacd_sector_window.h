@@ -33,6 +33,7 @@ typedef struct {
     uint32_t sector_count;
     uint32_t last_lsn;
     bool encrypted;
+    bool lost;          /* The source is gone; not a damaged spot */
 } sacd_sector_window_t;
 
 /**

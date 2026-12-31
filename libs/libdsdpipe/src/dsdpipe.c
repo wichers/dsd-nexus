@@ -28,6 +28,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include <libsacd/sacd.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
@@ -193,6 +194,7 @@ dsdpipe_t *dsdpipe_create(void)
 
     pipe->state = DSDPIPE_STATE_CREATED;
     atomic_init(&pipe->cancelled, false);
+    atomic_init(&pipe->reader_stopped, false);
     pipe->pcm_quality = DSDPIPE_PCM_QUALITY_NORMAL;
     pipe->pcm_use_fp64 = false;
     pipe->track_filename_format = DSDPIPE_TRACK_NUM_TITLE;  /* Default format */
@@ -286,7 +288,7 @@ static int dsdpipe_read_metadata(dsdpipe_t *pipe, uint8_t track_number,
     if (result != DSDPIPE_OK || metadata->picture.data) {
         return result;
     }
-    if (!pipe->cover_searched) {
+    if (!pipe->cover_searched && pipe->source_has_folder) {
         dsdpipe_metadata_t found;
         dsdpipe_metadata_init(&found);
         result = dsdpipe_cover_file_read(pipe->source_path, &found);
@@ -326,7 +328,9 @@ static int dsdpipe_open_source(dsdpipe_t *pipe, int create_result,
 
     int result = source->ops->open(source->ctx, path);
     if (result != DSDPIPE_OK) {
-        if (result != DSDPIPE_ERROR_UNSUPPORTED) {
+        if (atomic_load(&pipe->cancelled)) {
+            result = DSDPIPE_ERROR_CANCELLED;
+        } else if (result != DSDPIPE_ERROR_UNSUPPORTED) {
             result = DSDPIPE_ERROR_SOURCE_OPEN;
         }
         dsdpipe_set_error(pipe, result, "Failed to open %s: %s", kind, path);
@@ -341,6 +345,7 @@ static int dsdpipe_open_source(dsdpipe_t *pipe, int create_result,
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
+    pipe->source_has_folder = sa_file_exists(path);
     source->is_open = true;
     source->ops->get_format(source->ctx, &source->format);
 
@@ -385,8 +390,42 @@ int dsdpipe_set_source_sacd(dsdpipe_t *pipe, const char *iso_path,
         return result;
     }
 
-    result = dsdpipe_source_sacd_create(&pipe->source, channel_type);
+    result = dsdpipe_source_sacd_create(&pipe->source, NULL, channel_type);
     return dsdpipe_open_source(pipe, result, iso_path, "SACD");
+}
+
+/** @brief Whether a read that waits for its data has to end */
+static bool dsdpipe_is_reading_stopped(void *arg)
+{
+    dsdpipe_t *pipe = (dsdpipe_t *)arg;
+
+    return atomic_load(&pipe->cancelled) || atomic_load(&pipe->reader_stopped);
+}
+
+int dsdpipe_set_source_sacd_input(dsdpipe_t *pipe, struct sacd_input_s *input,
+                                  const char *iso_path, dsdpipe_channel_type_t channel_type)
+{
+    int result = DSDPIPE_ERROR_INVALID_ARG;
+
+    if (pipe && input && iso_path) {
+        result = dsdpipe_clear_source(pipe);
+    }
+    if (result != DSDPIPE_OK) {
+        sacd_input_close(input);
+        return result;
+    }
+
+    sacd_input_set_interrupt(input, dsdpipe_is_reading_stopped, pipe);
+    atomic_store(&pipe->reader_stopped, false);
+    result = dsdpipe_source_sacd_create(&pipe->source, input, channel_type);
+    if (result != DSDPIPE_OK) {
+        sacd_input_close(input);
+    }
+    result = dsdpipe_open_source(pipe, result, iso_path, "SACD");
+    if (result == DSDPIPE_OK) {
+        pipe->source_has_folder = true;     /* The image can still be on its way */
+    }
+    return result;
 }
 
 int dsdpipe_set_source_dsdiff(dsdpipe_t *pipe, const char *path)

@@ -19,6 +19,9 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 - `cancel()` of a worker only sets a flag. The end always arrives as a `finished()` signal, so
   stopping does not block the window. Destructors do wait for the thread.
 - Each call of `ExtractWorker` opens and closes its own connection. The PS3 server cannot handle two.
+- `DiscCopy` holds a [copy that can be converted](#libsacd-converting-a-disc-while-it-is-copied). The
+  `ExtractWorker`, the `ExtractDialog` and every task that was added during the copy share it, so it lives
+  until the last of them is gone. Tasks keep it after the copy has ended, to know whether that failed.
 
 ### Data
 
@@ -38,6 +41,26 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 object library of the program, use discs from `tests/iso_builder.c`, and run without a screen
 (`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
 are not touched.
+
+## libsacd: converting a disc while it is copied
+
+`sacd_copy.c` copies a disc on a thread of its own. `sacd_copy_open_input()` gives a conversion a
+`sacd_input_t` that reads the image so far; several can be open.
+
+- **Image:** it is `<name>.part` until the copy is complete. A copy that fails or is cancelled removes it and
+  leaves an existing image alone.
+- **Order:** the disc is copied from the first sector to the last, but the tables of contents of both areas
+  are read ahead and kept in memory. Without them a conversion could only start after the stereo area.
+- **Waiting:** a read of sectors that are not copied yet waits for them. It ends with
+  `SACD_INPUT_ERR_LOST` if the copy ends without them, or if the callback of `sacd_input_set_interrupt()`
+  says so. libdsdpipe uses that for `dsdpipe_cancel()`, which may run in a signal handler and so cannot
+  wake a thread.
+- **End:** the disc is closed, and the image renamed or removed, before `sacd_copy_wait()` reports the end.
+- **Afterwards:** the image is open only while an input is, so that it can be moved. Close all inputs before
+  `sacd_copy_destroy()`.
+
+`tests/gated_input.c` is a disc in memory that holds back a part of its sectors until the test releases
+them or lets them fail. Tests of the copy use it instead of delays.
 
 ## libdst: DST decoding
 

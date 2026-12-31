@@ -61,7 +61,10 @@ For an SACD image with edited tags, these are the edited texts.
 - A failed task does not hold up the others. One notification at the end tells how many tasks
   finished and failed.
 - **Retry** converts the selected tasks again, **Retry Failed** all failed ones.
-- **Stop** ends the running conversion and puts its task back in the queue.
+- **Stop** ends the running conversion and puts its task back in the queue. A copy of its disc goes on.
+- A task whose disc is still being copied is as fast as the copy, and says so. If the copy fails or is
+  cancelled, the task fails, also with **Retry**: copy the disc and add it again.
+- A task fails if the network connection to its source is lost.
 - A running task cannot be changed or removed.
 - Double-click a task to change its settings, or to open the album folder of a finished one.
 - The status bar shows the progress and the remaining time of the whole queue.
@@ -99,6 +102,6 @@ file. The window does not block the queue.
 - The copy shows its current and average speed, and the elapsed and remaining time.
 - It does not start if the disk has too little free space. An existing file stays as it is until the
   copy is complete.
-- Afterwards the copy can be added to the queue.
+- **Add to Queue** works as soon as the copy has started. To convert both areas, add the disc twice.
 - The last sources that worked are remembered.
 - **Authenticate Drive** and **Pair Drive** are for a PS3 drive that is connected to the computer.

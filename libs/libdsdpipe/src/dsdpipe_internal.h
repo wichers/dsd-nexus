@@ -435,6 +435,7 @@ struct dsdpipe_s {
     /* State */
     dsdpipe_state_t state;         /**< Current state */
     atomic_bool cancelled;         /**< Set from any thread or a signal handler */
+    atomic_bool reader_stopped;    /**< Ends the reader thread, also after an error of a sink */
 
     /* Error handling */
     dsdpipe_error_t last_error;    /**< Last error code */
@@ -445,6 +446,7 @@ struct dsdpipe_s {
 
     bool keep_pauses;               /**< Applied to every source that is opened */
     char *source_path;
+    bool source_has_folder;         /**< Whether there can be files next to the source */
     dsdpipe_picture_t cover;        /**< From a file next to the source */
     bool cover_searched;            /**< Whether that file has been looked for */
 
@@ -562,8 +564,10 @@ int dsdpipe_track_selection_parse(dsdpipe_track_selection_t *sel,
 
 /**
  * @brief Create SACD source
+ * @param input Read instead of the path that is opened, or NULL; opening the source closes it
+ *              on failure
  */
-int dsdpipe_source_sacd_create(dsdpipe_source_t *source,
+int dsdpipe_source_sacd_create(dsdpipe_source_t *source, struct sacd_input_s *input,
                                 dsdpipe_channel_type_t channel_type);
 
 /**

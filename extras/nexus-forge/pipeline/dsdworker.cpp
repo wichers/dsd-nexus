@@ -9,6 +9,7 @@
  */
 
 #include "dsdworker.h"
+#include "disccopy.h"
 
 extern "C" {
 #include <libdsdpipe/dsdpipe.h>
@@ -89,7 +90,10 @@ int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)
     if (!m_pipe) {
         errorMessage = tr("Failed to create pipeline");
     } else if (rc != DSDPIPE_OK && rc != DSDPIPE_ERROR_CANCELLED) {
-        errorMessage = QString::fromUtf8(dsdpipe_get_error_message(m_pipe));
+        if (param.copy)
+            errorMessage = param.copy->failure();
+        if (errorMessage.isEmpty())
+            errorMessage = QString::fromUtf8(dsdpipe_get_error_message(m_pipe));
         if (errorMessage.isEmpty())
             errorMessage = QString::fromUtf8(
                 dsdpipe_error_string(static_cast<dsdpipe_error_t>(rc)));
@@ -116,7 +120,10 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
         dsdpipe_channel_type_t ch = (param.channelType == 1)
             ? DSDPIPE_CHANNEL_MULTICHANNEL
             : DSDPIPE_CHANNEL_STEREO;
-        rc = dsdpipe_set_source_sacd(m_pipe, srcPath.constData(), ch);
+        rc = param.copy
+                 ? dsdpipe_set_source_sacd_input(m_pipe, param.copy->openInput(),
+                                                 srcPath.constData(), ch)
+                 : dsdpipe_set_source_sacd(m_pipe, srcPath.constData(), ch);
         break;
     }
     case 2: /* DSDPIPE_SOURCE_DSDIFF */

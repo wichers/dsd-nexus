@@ -38,6 +38,7 @@ private slots:
     void searchesFolders();
     void needsFormatAndTracks();
     void closesWhileReading();
+    void addsCopy();
 
 private:
     QScopedPointer<QTemporaryDir> m_dir;
@@ -165,6 +166,31 @@ void TestAddTaskDialog::needsFormatAndTracks()
     dialog.addPaths({path});
     QTRY_COMPARE(dialog.parameters().size(), 1);
     QVERIFY(!canAdd(dialog));
+}
+
+/** Nothing is read, because the drive cannot be opened twice */
+void TestAddTaskDialog::addsCopy()
+{
+    Disc disc;
+    disc.multichannelTracks = 3;
+    HeldCopy held(*m_dir, "copy.iso", disc);
+    AddTaskDialog dialog;
+    dialog.show();
+    dialog.addCopy(held.path, held.disc, held.copy);
+    QVERIFY(canAdd(dialog));
+    dialog.addPaths({writeDisc(*m_dir, "a.iso")});
+    QTRY_VERIFY(canAdd(dialog));
+
+    showFile(dialog, 0);
+    dialog.findChildren<QRadioButton *>().last()->click();
+    setTrackSelected(dialog, 0, false);
+    const QList<DsdPipeParameters> list = dialog.parameters();
+    QCOMPARE(list.size(), 2);
+    QCOMPARE(list.at(0).source, held.path);
+    QVERIFY(list.at(0).copy == held.copy);
+    QCOMPARE(list.at(0).channelType, int(DSDPIPE_CHANNEL_MULTICHANNEL));
+    QCOMPARE(list.at(0).selectedTrackCount(), 2);
+    QVERIFY(!list.at(1).copy);
 }
 
 void TestAddTaskDialog::closesWhileReading()

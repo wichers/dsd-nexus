@@ -43,6 +43,7 @@ ExtractDialog::ExtractDialog(QWidget *parent)
     , m_thread(nullptr)
     , m_worker(nullptr)
     , m_copyAfterReading(false)
+    , m_copyIsQueued(false)
 {
     setWindowTitle(tr("Extract SACD"));
 
@@ -157,9 +158,7 @@ QLayout *ExtractDialog::createButtons()
     connect(m_btnOpenFolder, &QPushButton::clicked, this, [this]() {
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_copiedFile).absolutePath()));
     });
-    connect(m_btnAddToQueue, &QPushButton::clicked, this, [this]() {
-        emit addToQueueRequested(m_copiedFile);
-    });
+    connect(m_btnAddToQueue, &QPushButton::clicked, this, &ExtractDialog::addToQueue);
     connect(m_btnStart, &QPushButton::clicked, this, &ExtractDialog::startCopy);
     connect(m_btnCancel, &QPushButton::clicked, this, &ExtractDialog::cancel);
     connect(close, &QPushButton::clicked, this, &ExtractDialog::reject);
@@ -281,6 +280,7 @@ void ExtractDialog::startCopy()
     startWorker(Copying);
     m_copiedFile = path;
     m_copySummary.clear();
+    m_copyIsQueued = false;
     m_rate.reset();
     m_progressBar->setValue(0);
     m_lblStatus->setText(tr("Connecting..."));
@@ -294,12 +294,25 @@ void ExtractDialog::cancel()
     if (!m_worker)
         return;
     m_worker->cancel();
+    m_copy.reset();
+    updateButtons();
     m_lblStatus->setText(tr("Cancelling..."));
     m_btnCancel->setEnabled(false);
 }
 
+void ExtractDialog::addToQueue()
+{
+    if (m_copy) {
+        m_copyIsQueued = true;
+        emit addCopyToQueueRequested(m_copiedFile, m_discInfo, m_copy);
+    } else {
+        emit addToQueueRequested(m_copiedFile);
+    }
+}
+
 void ExtractDialog::showDisc(const DiscInfo &disc)
 {
+    m_discInfo = disc;
     m_disc->setInfo(disc);
     m_grpDisc->show();
 
@@ -347,6 +360,7 @@ void ExtractDialog::operationFinished(ExtractWorker::Result result, const QStrin
     const bool copied = (m_state == Copying);
     const bool copyNext = m_copyAfterReading && result == ExtractWorker::Succeeded;
     m_copyAfterReading = false;
+    m_copy.reset();
     endWorkerThread();
 
     if (result != ExtractWorker::Succeeded) {
@@ -382,8 +396,11 @@ void ExtractDialog::reject()
         return;
     }
     if (m_state == Copying && m_btnCancel->isEnabled()) {
+        QString question = tr("The disc is still being copied. Cancel the copy?");
+        if (m_copyIsQueued)
+            question += QLatin1Char('\n') + tr("Conversions that still need the disc will fail.");
         const auto reply = QMessageBox::question(
-            this, windowTitle(), tr("The disc is still being copied. Cancel the copy?"),
+            this, windowTitle(), question,
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (reply != QMessageBox::Yes)
             return;
@@ -414,7 +431,8 @@ void ExtractDialog::updateButtons()
     m_btnStart->setEnabled(idle && hasSource);
     m_btnCancel->setEnabled(m_state == Reading || m_state == Copying);
     m_btnOpenFolder->setVisible(idle && !m_copiedFile.isEmpty());
-    m_btnAddToQueue->setVisible(idle && !m_copiedFile.isEmpty());
+    m_btnAddToQueue->setVisible((idle && !m_copiedFile.isEmpty())
+                                || (m_copy && m_discInfo.isValid()));
 #ifndef SACD_NO_PS3DRIVE
     m_btnAuthenticate->setEnabled(idle && hasSource);
     m_btnPair->setEnabled(idle && hasSource);
@@ -425,6 +443,13 @@ void ExtractDialog::startWorker(State state)
 {
     m_worker = new ExtractWorker();
     connect(m_worker, &ExtractWorker::discRead, this, &ExtractDialog::showDisc);
+    connect(m_worker, &ExtractWorker::copyStarted, this,
+            [this](const std::shared_ptr<DiscCopy> &copy) {
+                if (!m_btnCancel->isEnabled())
+                    return; /* it is being cancelled */
+                m_copy = copy;
+                updateButtons();
+            });
     connect(m_worker, &ExtractWorker::progressUpdated, this, &ExtractDialog::showProgress);
     connect(m_worker, &ExtractWorker::finished, this, &ExtractDialog::operationFinished);
     startWorkerThread(m_worker);

@@ -21,6 +21,7 @@
 #include "convertlist.h"
 #include "convertlistdelegate.h"
 #include "dsdparamdialog.h"
+#include "pipeline/disccopy.h"
 #include "services/constants.h"
 #include "services/formatting.h"
 
@@ -323,7 +324,9 @@ void ConvertList::updateTask(ConversionTask *task)
     case ConversionTask::Running:
         percent = task->stats.progress().totalPercent;
         text = QStringLiteral("%1%").arg(static_cast<int>(percent));
-        if (task->stats.secondsLeft() >= 0.0)
+        if (param.copy && param.copy->isRunning())
+            text = tr("%1 \u00b7 disc is being copied").arg(text);
+        else if (task->stats.secondsLeft() >= 0.0)
             text = tr("%1 \u00b7 %2 left").arg(text, Formatting::duration(task->stats.secondsLeft()));
         break;
     case ConversionTask::Stopping:

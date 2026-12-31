@@ -100,9 +100,15 @@ typedef enum {
     SACD_SECTOR_READER_INIT_FAILED = SACD_INVALID_FORMAT,
     /**< Other name of SACD_INVALID_FORMAT. */
 
-    SACD_ITEM_NOT_AVAILABLE
+    SACD_ITEM_NOT_AVAILABLE,
     /**< Requested metadata item is not present (e.g., text field not populated
      * for this track or channel).
+     */
+
+    SACD_SOURCE_LOST
+    /**< The source of the audio is gone, such as a closed network connection
+     * or a copy that failed. Unlike after SACD_IO_ERROR, other frames cannot
+     * be read either.
      */
 
 } reader_state_t;
@@ -360,6 +366,33 @@ SACD_API void sacd_destroy(sacd_t* ctx);
  */
 SACD_API int sacd_init(sacd_t* ctx, const char* filename,
                             unsigned int master_toc_nr, unsigned int area_toc_nr);
+
+/**
+ * @brief Like sacd_init(), for a source that is open already.
+ *
+ * @param[in,out] ctx            Pointer to the sacd_t context (must be created first)
+ * @param[in]     input          The source. The context closes it, also if this function fails.
+ * @param[in]     master_toc_nr  Master TOC copy to try first (1, 2 or 3)
+ * @param[in]     area_toc_nr    Area TOC copy to try first (1 or 2)
+ *
+ * @return See sacd_init()
+ *
+ * @see sacd_copy_open_input
+ */
+SACD_API int sacd_init_input(sacd_t* ctx, sacd_input_t* input,
+                             unsigned int master_toc_nr, unsigned int area_toc_nr);
+
+/** @brief Closes a source that was not given to anything that closes it. NULL is allowed. */
+SACD_API void sacd_input_close(sacd_input_t* input);
+
+/**
+ * @brief Sets a function that ends a read that waits for its data.
+ *
+ * Only inputs of sacd_copy_open_input() wait. The function is called now and then on the thread
+ * that reads. Once it returns true, the read fails with SACD_SOURCE_LOST.
+ */
+SACD_API void sacd_input_set_interrupt(sacd_input_t* input, bool (*interrupted)(void* arg),
+                                       void* arg);
 
 /**
  * @brief Closes the SACD reader and releases all TOC resources.
@@ -1169,7 +1202,8 @@ SACD_API char *sacd_get_track_filename(sacd_t *ctx,
  * @return SACD_OK on success, or error code:
  *         - SACD_UNINITIALIZED: Reader not initialized
  *         - SACD_INVALID_ARGUMENT: Invalid parameters or frame range
- *         - (Other error codes from audio data reading)
+ *         - SACD_IO_ERROR: The frame cannot be read, others may be fine
+ *         - SACD_SOURCE_LOST: No frame can be read any more
  *
  * @note For DST audio (frame_format=0), frame_size must not be NULL.
  */
@@ -1261,6 +1295,72 @@ SACD_API int sacd_read_raw_sectors(sacd_t* ctx,
                                           uint32_t sector_count,
                                           uint8_t* buffer,
                                           uint32_t* sectors_read);
+
+/* ========================================================================
+ * Copying a Disc
+ * ======================================================================== */
+
+/** A copy of a disc to an image file, made on a thread of its own */
+typedef struct sacd_copy_s sacd_copy_t;
+
+typedef enum {
+    SACD_COPY_RUNNING = 0,
+    SACD_COPY_COMPLETE,     /**< The image has its name */
+    SACD_COPY_FAILED,       /**< See sacd_copy_get_error(); nothing is left of the image */
+    SACD_COPY_CANCELLED     /**< Nothing is left of the image */
+} sacd_copy_state_t;
+
+/**
+ * @brief Starts to copy a disc to an image file.
+ *
+ * The image is called "<iso_path>.part" until it is complete, and then replaces an existing file.
+ * Sectors are copied as sacd_read_raw_sectors() reads them. One that cannot be read ends the copy.
+ *
+ * @param[in] disc      An open disc. It belongs to the copy from now on, also if that fails.
+ * @param[in] iso_path  Must not be the source itself, see sa_same_file()
+ *
+ * @return The copy, or NULL if there is no memory. If it could not start, its state is
+ *         SACD_COPY_FAILED.
+ */
+SACD_API sacd_copy_t* sacd_copy_start(sacd_t* disc, const char* iso_path);
+
+/**
+ * @brief Waits for the end of a copy.
+ *
+ * When it has ended, the source is closed.
+ *
+ * @param[in] timeout_ms  How long to wait; 0 only asks for the state
+ * @return SACD_COPY_RUNNING if the time is over
+ */
+SACD_API sacd_copy_state_t sacd_copy_wait(sacd_copy_t* copy, uint32_t timeout_ms);
+
+SACD_API void sacd_copy_get_progress(sacd_copy_t* copy, uint32_t* sectors_done,
+                                     uint32_t* total_sectors);
+
+/** @return Why the copy failed, or an empty string. Valid until sacd_copy_destroy(). */
+SACD_API const char* sacd_copy_get_error(sacd_copy_t* copy);
+
+/**
+ * @brief Asks a copy to stop, without waiting for that.
+ *
+ * It can still become complete if this comes too late. May be called in a signal handler.
+ */
+SACD_API void sacd_copy_cancel(sacd_copy_t* copy);
+
+/**
+ * @brief Opens the image for sacd_init_input(), also while it is being written.
+ *
+ * Reading a sector that is not copied yet waits for it, or fails if the copy does not get there.
+ * Several inputs can be open, each for one thread. The image file is open as long as one is.
+ *
+ * @return NULL if there is no memory
+ *
+ * @see sacd_input_set_interrupt
+ */
+SACD_API sacd_input_t* sacd_copy_open_input(sacd_copy_t* copy);
+
+/** @brief Cancels a running copy and frees it. All of its inputs must be closed. */
+SACD_API void sacd_copy_destroy(sacd_copy_t* copy);
 
 /* ========================================================================
  * Internal Helper Functions (Private - Do Not Use Directly)

@@ -4,6 +4,12 @@
 
 ### Changed for programs that use the libraries
 
+- libsacd: `sacd_get_sound_data()` and `sacd_get_supplementary_data()` return the new `SACD_SOURCE_LOST`
+  instead of `SACD_IO_ERROR` when the network connection is gone, so that no other frame can be read either.
+- libsacd: `sacd_copy_start()` copies a disc to an image on a thread. `sacd_copy_open_input()` and
+  `sacd_init_input()` read the image while it is still being written.
+- libdsdpipe: `dsdpipe_set_source_sacd_input()` converts such an image. A run fails with
+  `DSDPIPE_ERROR_READ` when the source is gone; the rest of the track became silence before.
 - libdsdpipe: `dsdpipe_metadata_t` has new fields, `pause_seconds` and `picture`. Programs have to be
   compiled again.
 - libdsdpipe: the metadata of an SACD image has the edited texts of its sidecar file (`Disc.iso.xml`).
@@ -12,6 +18,10 @@
 
 ### Added
 
+- **Converting while copying:** a disc in a PS3 drive or on a network server can be converted while it is
+  still being copied. `dsdctl convert --save-iso album.iso` does both. In Nexus Forge, *Add to Queue* in the
+  extract window is available during the copy.
+- **Network input:** `dsdctl convert` accepts the address of a PS3 server, such as `192.168.1.10:2002`.
 - **Keep pauses:** `dsdctl convert --pauses`, *Keep pauses between tracks* in Nexus Forge and
   `dsdpipe_set_keep_pauses()` keep what is between two tracks, such as applause. It becomes the end of the
   track before it. In an Edit Master the track markers leave the pause out.

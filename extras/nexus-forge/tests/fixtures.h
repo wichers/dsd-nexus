@@ -14,6 +14,8 @@
 #include <QString>
 #include <QTemporaryDir>
 
+#include "gated_input.h"
+#include "pipeline/disccopy.h"
 #include "pipeline/dsdpipeparameters.h"
 
 /** @brief Test files and an empty configuration */
@@ -44,6 +46,31 @@ QString writeGarbage(const QTemporaryDir &dir, const QString &name);
 /** @brief Task that converts all stereo tracks of an image into a folder of the directory */
 DsdPipeParameters task(const QTemporaryDir &dir, const QString &source, uint32_t formats,
                        const QString &outputFolder = QStringLiteral("out"));
+
+/**
+ * @brief A copy of a disc whose drive stops before the end of the stereo audio
+ *
+ * The copy goes on after open() and fails after fail().
+ */
+class HeldCopy
+{
+public:
+    HeldCopy(const QTemporaryDir &dir, const QString &name, const Disc &contents = Disc());
+    /** @brief Tasks with the copy must be gone */
+    ~HeldCopy();
+    void open() { gate_open(m_gate); }
+    void fail() { gate_fail(m_gate); }
+    /** @brief As task(), for the image that the copy makes */
+    DsdPipeParameters task(const QTemporaryDir &dir, uint32_t formats) const;
+
+    QString path;
+    DiscInfo disc;
+    std::shared_ptr<DiscCopy> copy;
+
+private:
+    iso_image_t m_image;
+    gate_t *m_gate;
+};
 
 /** @brief Files below a folder with this extension */
 QStringList filesIn(const QString &folder, const QString &extension);

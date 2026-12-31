@@ -15,8 +15,11 @@
 #include <QMetaType>
 #include <QStringList>
 #include <cstdint>
+#include <memory>
 
 #include "discinfo.h"
+
+class DiscCopy;
 
 /**
  * @brief Output format bitmask flags
@@ -42,6 +45,7 @@ struct DsdPipeParameters {
     // Source
     QString source;             ///< Input file path (ISO, DSF, DFF)
     int sourceType;             ///< DSDPIPE_SOURCE_SACD/DSDIFF/DSF (0 = auto-detect)
+    std::shared_ptr<DiscCopy> copy; ///< Makes the source, if the task was added before that ended
 
     // Output
     QString outputDir;          ///< Base output directory

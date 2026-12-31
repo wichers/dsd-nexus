@@ -18,15 +18,13 @@ extern "C" {
 }
 
 #include <QElapsedTimer>
-#include <QSaveFile>
 #include <QFileInfo>
 #include <QStorageInfo>
 
 #include <exception>
 #include <memory>
 
-#define SACD_SECTOR_SIZE     2048
-#define SECTORS_PER_READ     256
+#define CANCEL_INTERVAL_MS   50
 #define REPORT_INTERVAL_MS   500
 
 namespace {
@@ -118,7 +116,7 @@ QString ExtractWorker::extract(const QString &inputPath, const QString &outputPa
     int rc = sacd_get_total_sectors(reader, &total_sectors);
     if (rc != 0 || total_sectors == 0)
         return tr("Failed to read disc size.");
-    const quint64 total_bytes = static_cast<quint64>(total_sectors) * SACD_SECTOR_SIZE;
+    const quint64 total_bytes = static_cast<quint64>(total_sectors) * DiscCopy::SECTOR_BYTES;
 
     const QStorageInfo storage(QFileInfo(outputPath).absolutePath());
     if (storage.isValid() && static_cast<quint64>(storage.bytesAvailable()) < total_bytes) {
@@ -128,54 +126,30 @@ QString ExtractWorker::extract(const QString &inputPath, const QString &outputPa
                  QFileInfo(outputPath).absolutePath());
     }
 
-    /* Writes a temporary file; without commit() the output stays untouched */
-    QSaveFile outputFile(outputPath);
-    if (!outputFile.open(QIODevice::WriteOnly)) {
-        return tr("Failed to create output file \"%1\":\n%2")
-            .arg(outputPath, outputFile.errorString());
-    }
-
-    /* Allocate read buffer */
-    QByteArray buffer(SECTORS_PER_READ * SACD_SECTOR_SIZE, '\0');
-    uint8_t *buf = reinterpret_cast<uint8_t *>(buffer.data());
-
-    uint32_t sectors_done = 0;
+    const auto copy = std::make_shared<DiscCopy>(readerPtr.release(), outputPath);
     QElapsedTimer runTime;
     runTime.start();
     qint64 last_report = 0;
     emit progressUpdated(0, total_bytes, 0);
+    if (copy->wait(0) == SACD_COPY_RUNNING)
+        emit copyStarted(copy);
 
-    while (sectors_done < total_sectors) {
+    sacd_copy_state_t state;
+    while ((state = copy->wait(CANCEL_INTERVAL_MS)) == SACD_COPY_RUNNING) {
         if (m_cancelled.load())
-            return QString();
-
-        uint32_t remaining = total_sectors - sectors_done;
-        uint32_t to_read = (remaining > SECTORS_PER_READ) ? SECTORS_PER_READ : remaining;
-
-        uint32_t sectors_read = 0;
-        rc = sacd_read_raw_sectors(reader, sectors_done, to_read, buf, &sectors_read);
-        if (rc != 0 || sectors_read == 0)
-            return tr("Read error at sector %1.").arg(sectors_done);
-
-        qint64 bytes_to_write = static_cast<qint64>(sectors_read) * SACD_SECTOR_SIZE;
-        qint64 written = outputFile.write(reinterpret_cast<const char *>(buf), bytes_to_write);
-        if (written != bytes_to_write)
-            return tr("Write error: %1").arg(outputFile.errorString());
-
-        sectors_done += sectors_read;
-
+            copy->cancel();
         const qint64 now = runTime.elapsed();
         if (now - last_report >= REPORT_INTERVAL_MS) {
-            emit progressUpdated(static_cast<quint64>(sectors_done) * SACD_SECTOR_SIZE,
-                                 total_bytes, now);
+            emit progressUpdated(copy->bytesDone(), total_bytes, now);
             last_report = now;
         }
     }
 
-    if (!outputFile.commit())
-        return tr("Write error: %1").arg(outputFile.errorString());
-    m_cancelled.store(false); /* Too late to cancel, the copy is complete */
-
-    emit progressUpdated(total_bytes, total_bytes, runTime.elapsed());
+    if (state == SACD_COPY_FAILED)
+        return copy->failure();
+    if (state == SACD_COPY_COMPLETE) {
+        m_cancelled.store(false); /* Too late to cancel */
+        emit progressUpdated(total_bytes, total_bytes, runTime.elapsed());
+    }
     return QString();
 }

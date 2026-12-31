@@ -113,6 +113,12 @@ void sacd_input_close(sacd_input_t *input)
     }
 }
 
+void sacd_input_set_interrupt(sacd_input_t *input, bool (*interrupted)(void *arg), void *arg)
+{
+    input->interrupted = interrupted;
+    input->interrupt_arg = arg;
+}
+
 uint32_t sacd_input_total_sectors(sacd_input_t *input)
 {
     return input ? input->ops->total_sectors(input) : 0;

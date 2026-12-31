@@ -118,6 +118,8 @@ A batch is `DSDPIPE_STEP_SIZE` frames, or with a DST decoder `DST_FRAMES_PER_THR
 
 A frame that is missing or damaged in an SACD image, empty in a DST file, or cannot be decoded, is replaced with silence. The audio behind it keeps its place, and a warning tells how many frames of a track this concerns. A track without any readable frame fails the run.
 
+A source that is gone is not damage: after a lost network connection, or a [copy](architecture.md#libsacd-converting-a-disc-while-it-is-copied) that failed or was cancelled, the run fails with `DSDPIPE_ERROR_READ`.
+
 ## Progress
 
 The progress callback runs on the calling thread after every step. `dsdpipe_progress_t` is only valid during the call.
@@ -231,6 +233,7 @@ int dsdpipe_reset(dsdpipe_t *pipe);
 
 // Source
 int dsdpipe_set_source_sacd(pipe, path, channel_type);
+int dsdpipe_set_source_sacd_input(pipe, input, iso_path, channel_type);  // Takes over the input
 int dsdpipe_set_source_dsdiff(pipe, path);
 int dsdpipe_set_source_dsf(pipe, path);
 int dsdpipe_set_keep_pauses(pipe, keep_pauses);

@@ -35,6 +35,7 @@
 
 #include "sacd_frame_reader.h"
 #include "sacd_input.h"
+#include "sacd_internal.h"
 #include "sacd_specification.h"
 
 #include <libsautil/log.h>
@@ -128,6 +129,19 @@ static int read_master_toc(sacd_t *ctx, unsigned int copy_nr)
     return first_error;
 }
 
+uint32_t sacd_find_area_toc(const sacd_t *ctx, channel_t area_type, unsigned int copy_nr,
+                            uint32_t *first_sector)
+{
+    const master_toc_t *toc = ctx->master_toc;
+
+    if (area_type == MULTI_CHANNEL) {
+        *first_sector = copy_nr == 0 ? toc->mc_toc_area1_start : toc->mc_toc_area2_start;
+        return *first_sector != 0 ? toc->mc_toc_area_length : 0;
+    }
+    *first_sector = copy_nr == 0 ? toc->st_toc_area1_start : toc->st_toc_area2_start;
+    return *first_sector != 0 ? toc->st_toc_area_length : 0;
+}
+
 static bool is_past_the_end(const sacd_t *ctx, uint32_t lsn, uint32_t count)
 {
     const uint32_t total_sectors = sacd_input_total_sectors(ctx->input);
@@ -141,23 +155,20 @@ static bool is_past_the_end(const sacd_t *ctx, uint32_t lsn, uint32_t count)
  */
 static int read_area_toc(sacd_t *ctx, channel_t area_type, unsigned int copy_nr, area_toc_t **out)
 {
-    const master_toc_t *toc = ctx->master_toc;
     const bool mc = area_type == MULTI_CHANNEL;
-    const uint32_t copies[2] = {
-        mc ? toc->mc_toc_area1_start : toc->st_toc_area1_start,
-        mc ? toc->mc_toc_area2_start : toc->st_toc_area2_start
-    };
-    const uint16_t length = mc ? toc->mc_toc_area_length : toc->st_toc_area_length;
     int first_error = SACD_OK;
 
     for (unsigned int i = 0; i < 2; i++) {
-        const uint32_t lsn = copies[(copy_nr == 2 ? 1 : 0) ^ i];
+        uint32_t lsn;
+        const uint32_t length = sacd_find_area_toc(ctx, area_type, (copy_nr == 2 ? 1 : 0) ^ i,
+                                                   &lsn);
         int res;
 
         if (lsn == 0) {
             continue;
         }
-        res = from_area_toc_error(sacd_area_toc_read(out, lsn, length, area_type, ctx->input));
+        res = from_area_toc_error(sacd_area_toc_read(out, lsn, (uint16_t)length, area_type,
+                                                     ctx->input));
         if (res == SACD_OK || res == SACD_MEMORY_ALLOCATION_ERROR) {
             return res;
         }
@@ -174,15 +185,10 @@ static int read_area_toc(sacd_t *ctx, channel_t area_type, unsigned int copy_nr,
     return first_error;
 }
 
-static int open_disc(sacd_t *ctx, const char *filename, unsigned int master_toc_nr,
-                     unsigned int area_toc_nr)
+/* Reads the contents of the disc in ctx->input */
+static int open_disc(sacd_t *ctx, unsigned int master_toc_nr, unsigned int area_toc_nr)
 {
     int res, st_res, mc_res;
-
-    res = sacd_input_open(filename, &ctx->input);
-    if (res != SACD_INPUT_OK) {
-        return res == SACD_INPUT_ERR_OUT_OF_MEMORY ? SACD_MEMORY_ALLOCATION_ERROR : SACD_IO_ERROR;
-    }
 
     res = sacd_input_authenticate(ctx->input);
     if (res != SACD_INPUT_OK && res != SACD_INPUT_ERR_NOT_SUPPORTED) {
@@ -221,6 +227,7 @@ static int open_disc(sacd_t *ctx, const char *filename, unsigned int master_toc_
 int sacd_init(sacd_t *ctx, const char *filename, unsigned int master_toc_nr,
               unsigned int area_toc_nr)
 {
+    sacd_input_t *input = NULL;
     int res;
 
     if (!ctx || !filename) {
@@ -228,7 +235,26 @@ int sacd_init(sacd_t *ctx, const char *filename, unsigned int master_toc_nr,
     }
 
     sacd_close(ctx);
-    res = open_disc(ctx, filename, master_toc_nr, area_toc_nr);
+    res = sacd_input_open(filename, &input);
+    if (res != SACD_INPUT_OK) {
+        return res == SACD_INPUT_ERR_OUT_OF_MEMORY ? SACD_MEMORY_ALLOCATION_ERROR : SACD_IO_ERROR;
+    }
+    return sacd_init_input(ctx, input, master_toc_nr, area_toc_nr);
+}
+
+int sacd_init_input(sacd_t *ctx, sacd_input_t *input, unsigned int master_toc_nr,
+                    unsigned int area_toc_nr)
+{
+    int res;
+
+    if (!ctx || !input) {
+        sacd_input_close(input);
+        return SACD_INVALID_ARGUMENT;
+    }
+
+    sacd_close(ctx);
+    ctx->input = input;
+    res = open_disc(ctx, master_toc_nr, area_toc_nr);
     if (res != SACD_OK) {
         sacd_close(ctx);
     }
@@ -1405,10 +1431,11 @@ static int read_frames(sacd_t *ctx, audio_packet_data_type_t data_type, uint32_t
 
     for (uint32_t i = 0; i < requested; i++) {
         uint32_t length = max_frame_size;
+        const int res = sacd_frame_reader_read_frame(area_toc->frame_reader, frame_nr_start + i,
+                                                     data_type, data, &length);
 
-        if (sacd_frame_reader_read_frame(area_toc->frame_reader, frame_nr_start + i, data_type,
-                                         data, &length) != SACD_FRAME_READER_OK)
-            return (SACD_IO_ERROR);
+        if (res != SACD_FRAME_READER_OK)
+            return res == SACD_FRAME_READER_ERR_SOURCE_LOST ? SACD_SOURCE_LOST : SACD_IO_ERROR;
 
         data += length;
         if (frame_size)

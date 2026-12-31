@@ -105,6 +105,13 @@ void MainWindow::slotExtractSacd()
         m_extractDialog = new ExtractDialog(this);
         connect(m_extractDialog, &ExtractDialog::addToQueueRequested, this,
                 [this](const QString &path) { add_files({path}); });
+        connect(m_extractDialog, &ExtractDialog::addCopyToQueueRequested, this,
+                [this](const QString &path, const DiscInfo &disc,
+                       const std::shared_ptr<DiscCopy> &copy) {
+                    AddTaskDialog dialog(this);
+                    dialog.addCopy(path, disc, copy);
+                    add_tasks_of(dialog);
+                });
         connect(m_extractDialog, &ExtractDialog::copyFinished, this, [this](bool succeeded) {
             Notification::send(this, QStringLiteral(APP_NAME),
                                succeeded ? tr("The disc was copied.")
@@ -155,7 +162,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
 {
     const bool copying = m_extractDialog && m_extractDialog->isCopying();
     QString question;
-    if (m_list->isBusy())
+    if (m_list->isBusy() && copying)
+        question = tr("A conversion and the copy of a disc are still in progress. Abort both?");
+    else if (m_list->isBusy())
         question = tr("Conversion is still in progress. Abort?");
     else if (copying)
         question = tr("A disc is still being copied. Abort?");
@@ -182,6 +191,11 @@ void MainWindow::add_files(const QStringList &files)
         return;
     AddTaskDialog dialog(this);
     dialog.addPaths(files);
+    add_tasks_of(dialog);
+}
+
+void MainWindow::add_tasks_of(AddTaskDialog &dialog)
+{
     if (dialog.exec() == QDialog::Accepted)
         m_list->addTasks(dialog.parameters());
 }

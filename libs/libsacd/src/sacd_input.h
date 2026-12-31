@@ -26,6 +26,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <libsacd/sacd.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -40,7 +42,8 @@ typedef enum sacd_input_error {
     SACD_INPUT_ERR_READ_FAILED   = -4,
     SACD_INPUT_ERR_AUTH_FAILED   = -5,
     SACD_INPUT_ERR_NOT_SUPPORTED = -6,
-    SACD_INPUT_ERR_NETWORK       = -7
+    SACD_INPUT_ERR_NETWORK       = -7,
+    SACD_INPUT_ERR_LOST          = -8   /**< The source is gone, so other sectors fail too */
 } sacd_input_error_t;
 
 typedef struct sacd_input_s sacd_input_t;
@@ -63,6 +66,10 @@ typedef struct sacd_input_ops {
 
 struct sacd_input_s {
     const sacd_input_ops_t *ops;
+
+    /** Set by sacd_input_set_interrupt(), or NULL; for sources that can wait for long. */
+    bool (*interrupted)(void *arg);
+    void *interrupt_arg;
 };
 
 /**
@@ -81,9 +88,6 @@ int sacd_input_open_file(const char *path, sacd_input_t **out);
 int sacd_input_open_network(const char *host, uint16_t port, sacd_input_t **out);
 int sacd_input_open_device(const char *device, sacd_input_t **out);
 #endif
-
-/** @brief Close a source. NULL is allowed. */
-void sacd_input_close(sacd_input_t *input);
 
 /** @return Number of sectors, or 0 if the source does not know */
 uint32_t sacd_input_total_sectors(sacd_input_t *input);

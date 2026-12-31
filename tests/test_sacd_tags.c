@@ -19,6 +19,7 @@
  */
 
 #include "dsdpipe_fixtures.h"
+#include "gated_input.h"
 #include "iso_builder.h"
 
 #include <libdsdpipe/dsdpipe.h>
@@ -124,10 +125,9 @@ static const iso_track_t s_tracks[] = {
     {.frames = 3, .title = "Second", .performer = "Someone"},
 };
 
-static void write_disc(void)
+static void build_disc(iso_image_t *image)
 {
     iso_disc_t disc;
-    iso_image_t image = {0};
 
     iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
     disc.stereo.tracks = s_tracks;
@@ -136,7 +136,14 @@ static void write_disc(void)
     disc.multichannel.channels = 6;
     disc.multichannel.format = FRAME_FORMAT_DST;
     disc.multichannel.opaque = &disc.multichannel;
-    iso_build(&disc, &image);
+    iso_build(&disc, image);
+}
+
+static void write_disc(void)
+{
+    iso_image_t image = {0};
+
+    build_disc(&image);
     assert_true(iso_write(&image, "disc.iso", 0, 0));
     iso_free(&image);
 }
@@ -581,6 +588,43 @@ static void test_cover_next_to_the_source(void **state)
     assert_picture(DSF, "in.dsf", "image/jpeg", OTHER_JPEG, sizeof(OTHER_JPEG) - 1);
 }
 
+/** The files next to an image are found before the image has its name */
+static void test_files_next_to_a_copy(void **state)
+{
+    iso_image_t image = {0};
+    tag_t tag;
+    dsdpipe_metadata_t metadata;
+    (void)state;
+
+    build_disc(&image);
+    tag_begin(&tag, 4);
+    add_text(&tag, "TIT2", NULL, "New second");
+    write_sidecar("stereo", NULL, &tag);
+    write_text_file("disc.jpg", OTHER_JPEG);
+
+    /* Not in the same read of the copy as the master TOC, which is needed to open the disc */
+    const uint32_t held = image.multichannel.audio_start;
+    assert_true(held / 256 > ISO_MASTER_TOC_LSN / 256 + 1);
+    gate_t *gate = gate_create(&image, held, held);
+    sacd_copy_t *copy = sacd_copy_start(gate_open_disc(gate), "disc.iso");
+    dsdpipe_t *pipe = dsdpipe_create();
+    gate_wait_for_read(gate);
+    assert_int_equal(dsdpipe_set_source_sacd_input(pipe, sacd_copy_open_input(copy), "disc.iso",
+                                                   DSDPIPE_CHANNEL_STEREO), DSDPIPE_OK);
+    dsdpipe_metadata_init(&metadata);
+    assert_int_equal(dsdpipe_get_track_metadata(pipe, 2, &metadata), DSDPIPE_OK);
+    assert_false(file_exists("disc.iso"));
+    assert_string_equal(metadata.track_title, "New second");
+    assert_non_null(metadata.picture.data);
+    dsdpipe_metadata_free(&metadata);
+    dsdpipe_destroy(pipe);
+
+    gate_open(gate);
+    sacd_copy_destroy(copy);
+    gate_destroy(gate);
+    iso_free(&image);
+}
+
 static void test_cover_that_is_too_large(void **state)
 {
     const size_t size = DSDPIPE_MAX_PICTURE_SIZE + 1;
@@ -647,6 +691,7 @@ int main(void)
         tag_test(test_choice_of_the_picture),
         tag_test(test_damaged_pictures_are_skipped),
         tag_test(test_cover_next_to_the_source),
+        tag_test(test_files_next_to_a_copy),
         tag_test(test_cover_that_is_too_large),
         tag_test(test_copies_share_the_picture),
     };

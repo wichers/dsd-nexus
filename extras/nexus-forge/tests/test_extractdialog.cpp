@@ -24,6 +24,9 @@
 #include <QTest>
 #include <QTimer>
 
+#include <functional>
+#include <utility>
+
 using namespace Fixtures;
 
 class TestExtractDialog : public QObject
@@ -41,6 +44,8 @@ private slots:
     void suggestsName();
     void copies();
     void copiesWithoutConnecting();
+    void offersCopyToQueue_data();
+    void offersCopyToQueue();
     void cancels();
     void reportsFailure();
     void asksBeforeReplacing();
@@ -135,6 +140,66 @@ void TestExtractDialog::copiesWithoutConnecting()
     QTRY_COMPARE(finished.count(), 1);
     QCOMPARE(copiesDir().size(), 1);
     QVERIFY(contents(output(dialog)) == contents(m_source));
+}
+
+/** Calls a function when a widget is shown, which is during the copy for "Add to Queue..." */
+class ShowWatcher : public QObject
+{
+public:
+    ShowWatcher(QWidget *widget, std::function<void()> action)
+        : m_action(std::move(action))
+    {
+        widget->installEventFilter(this);
+    }
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Show && m_action)
+            std::exchange(m_action, nullptr)();
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void()> m_action;
+};
+
+void TestExtractDialog::offersCopyToQueue_data()
+{
+    QTest::addColumn<bool>("cancel");
+    QTest::newRow("complete") << false;
+    QTest::newRow("cancelled") << true;
+}
+
+void TestExtractDialog::offersCopyToQueue()
+{
+    QFETCH(bool, cancel);
+    ExtractDialog dialog;
+    dialog.show();
+    QSignalSpy finished(&dialog, &ExtractDialog::copyFinished);
+    std::shared_ptr<DiscCopy> added;
+    connect(&dialog, &ExtractDialog::addCopyToQueueRequested, &dialog,
+            [&](const QString &path, const DiscInfo &disc, const std::shared_ptr<DiscCopy> &copy) {
+                QCOMPARE(path, output(dialog));
+                QCOMPARE(disc.title, QString("Test album"));
+                added = copy;
+            });
+    bool wasCopying = false;
+    ShowWatcher watcher(button(dialog, "addToQueue"), [&]() {
+        wasCopying = dialog.isCopying();
+        button(dialog, "addToQueue")->click();
+        if (cancel)
+            button(dialog, "cancel")->click();
+    });
+    setSource(dialog, m_source);
+    button(dialog, "start")->click();
+    QTRY_VERIFY(added && isIdle(dialog));
+    QVERIFY(wasCopying);
+
+    /* A copy can be complete before it is cancelled */
+    const bool complete = finished.count() == 1;
+    QVERIFY(complete || cancel);
+    QCOMPARE(added->wait(0), complete ? SACD_COPY_COMPLETE : SACD_COPY_CANCELLED);
+    QCOMPARE(added->failure().isEmpty(), complete);
+    QVERIFY(!added->isRunning());
 }
 
 void TestExtractDialog::cancels()
