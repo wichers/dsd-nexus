@@ -58,6 +58,8 @@ typedef struct {
     int flac_compression;
     int write_dst;
     int write_id3;
+    int keep_pauses;
+    int dsf_no_padding;
     int artist_flag;
     dsdpipe_track_format_t track_format;
     int list_only;
@@ -81,6 +83,8 @@ enum {
     OPT_DECODE_DST,
     OPT_ID3,
     OPT_NO_ID3,
+    OPT_PAUSES,
+    OPT_DSF_NOPAD,
     OPT_XML,
     OPT_CUE,
     OPT_CUESHEET,
@@ -117,6 +121,8 @@ static struct option long_options[] = {
     /* Track/area selection */
     {"tracks",      required_argument, NULL, 't'},
     {"area",        required_argument, NULL, 'a'},
+    {"pauses",      no_argument,       NULL, OPT_PAUSES},
+    {"dsf-nopad",   no_argument,       NULL, OPT_DSF_NOPAD},
     /* Metadata options */
     {"id3",         no_argument,       NULL, OPT_ID3},
     {"no-id3",      no_argument,       NULL, OPT_NO_ID3},
@@ -168,10 +174,15 @@ static void print_convert_help(void)
     printf("  --dst                   Keep DST compression (DSDIFF only)\n");
     printf("  --decode-dst            Decode DST to raw DSD (default)\n\n");
 
+    printf("DSF Options:\n");
+    printf("  --dsf-nopad             No padding between tracks, against clicks: the last\n");
+    printf("                          milliseconds of a track move to the start of the next\n\n");
+
     printf("Track/Area Selection:\n");
     printf("  -t, --tracks <spec>     Track selection (default: all)\n");
     printf("                          Examples: \"all\", \"1\", \"1-5\", \"1,3,5\"\n");
-    printf("  -a, --area <type>       Audio area: stereo, multichannel (default: stereo)\n\n");
+    printf("  -a, --area <type>       Audio area: stereo, multichannel (default: stereo)\n");
+    printf("  --pauses                Keep the pause between two tracks, at the end of the first\n\n");
 
     printf("Metadata Options:\n");
     printf("  -i, --id3               Write ID3v2 metadata tags (default)\n");
@@ -375,6 +386,8 @@ static int do_convert(const convert_opts_t *opts)
                cli_input_type_name(in_type));
     }
 
+    dsdpipe_set_keep_pauses(pipe, opts->keep_pauses);
+
     /* Print album information */
     print_album_info(pipe);
 
@@ -502,6 +515,7 @@ static int do_convert(const convert_opts_t *opts)
     if ((opts->out_formats & CLI_FORMAT_DSF) && result == DSDPIPE_OK) {
         printf("\n[Sink %d] DSF (ID3: %s)\n", ++sink_count,
                opts->write_id3 ? "enabled" : "disabled");
+        dsdpipe_set_dsf_no_padding(pipe, opts->dsf_no_padding);
         result = dsdpipe_add_sink_dsf(pipe, final_output, opts->write_id3);
         if (result != DSDPIPE_OK)
             cli_error("Failed to configure DSF output: %s",
@@ -579,28 +593,31 @@ static int do_convert(const convert_opts_t *opts)
 
     /* CUE sheet sink */
     if ((opts->out_formats & CLI_FORMAT_CUE) && result == DSDPIPE_OK) {
-        char audio_ref[280];
-        if (opts->out_formats & CLI_FORMAT_DSDIFF_EM)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_DSDIFF)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_DSF)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dsf", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_WAV)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.wav", album_base_name);
-        else if (opts->out_formats & CLI_FORMAT_FLAC)
-            snprintf(audio_ref, sizeof(audio_ref), "%s.flac", album_base_name);
-        else
-            snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
+        const char *track_extension = NULL;
+        if (!(opts->out_formats & CLI_FORMAT_DSDIFF_EM)) {
+            if (opts->out_formats & CLI_FORMAT_DSDIFF)
+                track_extension = "dff";
+            else if (opts->out_formats & CLI_FORMAT_DSF)
+                track_extension = "dsf";
+            else if (opts->out_formats & CLI_FORMAT_WAV)
+                track_extension = "wav";
+            else if (opts->out_formats & CLI_FORMAT_FLAC)
+                track_extension = "flac";
+        }
 
         char *cue_path = sa_make_path(final_output, NULL, album_base_name, "cue");
         if (!cue_path) {
             cli_error("Failed to build CUE output path");
             result = DSDPIPE_ERROR_OUT_OF_MEMORY;
         } else {
-            printf("\n[Sink %d] CUE Sheet: %s (ref: %s)\n",
-                   ++sink_count, cue_path, audio_ref);
-            result = dsdpipe_add_sink_cue(pipe, cue_path, audio_ref);
+            printf("\n[Sink %d] CUE Sheet: %s\n", ++sink_count, cue_path);
+            if (track_extension) {
+                result = dsdpipe_add_sink_cue_tracks(pipe, cue_path, track_extension);
+            } else {
+                char audio_ref[280];
+                snprintf(audio_ref, sizeof(audio_ref), "%s.dff", album_base_name);
+                result = dsdpipe_add_sink_cue(pipe, cue_path, audio_ref);
+            }
             if (result != DSDPIPE_OK)
                 cli_error("Failed to configure CUE output: %s",
                           dsdpipe_get_error_message(pipe));
@@ -857,6 +874,14 @@ int cmd_convert(int argc, char *argv[])
             break;
         case 'a':
             opts.area = optarg;
+            break;
+
+        case OPT_PAUSES:
+            opts.keep_pauses = 1;
+            break;
+
+        case OPT_DSF_NOPAD:
+            opts.dsf_no_padding = 1;
             break;
 
         /* Metadata */

@@ -32,6 +32,14 @@ one window for all files.
   and is skipped.
 - The output formats, their options, the naming and the output folder apply to all files. They start
   with the settings of *File > Options*.
+- **Keep pauses between tracks** adds the pause after a track to its end. The expected size does not
+  count the pauses.
+- **No padding between DSF tracks** is for players that click between tracks. The last milliseconds of
+  a track move to the start of the next one. The last track, and one whose next track is not chosen,
+  stay as they are.
+- Tags of an SACD image that were edited through `sacd-vfs` are used for the output and its names.
+- The cover is the one in the tags, or else an image next to the source: with the name of the source,
+  `cover` or `folder`, as `.jpg`, `.jpeg` or `.png`. WAV files get no cover.
 - The area (stereo or multichannel) and the tracks are chosen for each file. Only the areas that the
   disc has can be chosen.
 - **Add to Queue** is available when nothing is missing; the line at the bottom says what is. That
@@ -44,6 +52,8 @@ one window for all files.
 | Album | Title, artist, label, release date, catalogue number, genre, position in a set, copyright, hybrid disc, size |
 | Area | Channels, DSD rate, how far DST compressed the audio, number of tracks, playing time |
 | Track | Title, performer, composer (tooltip), playing time, ISRC |
+
+For an SACD image with edited tags, these are the edited texts.
 
 ### Queue
 

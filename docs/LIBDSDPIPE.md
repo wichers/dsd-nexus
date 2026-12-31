@@ -152,6 +152,55 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 
 - All text in `dsdpipe_metadata_t` is UTF-8. Text of a DSDIFF file or tag that is not valid UTF-8 is taken as Latin-1
 - Tracks of a DSDIFF file are numbered by their position. Track numbers in its ID3 tags are not used
+- `start_frame` is the position in the source, `duration_*` the length as converted
+
+### Edited tags of an SACD image
+
+The SACD source reads the tags in `<image>.xml`, the [sidecar file](LIBSACDVFS.md#sidecar-files) of libsacdvfs. It never changes that file.
+
+| Case | Result |
+|---|---|
+| Edited tag | Replaces all texts of the track, so a text that is not in the tag is empty |
+| Removed tag, or a tag without texts | Texts of the disc |
+| Album texts | Changed only if all tracks of the area are edited and have the same value |
+| Track number and count, times, catalogue number | Always those of the disc |
+| Damaged file or tag | A warning; the edits that can be read are used |
+
+### Pictures
+
+`picture` is the front cover: one JPEG, PNG or other image of at most `DSDPIPE_MAX_PICTURE_SIZE` bytes. Copies of the metadata share its data.
+
+1. The tag of the track, then that of the album. A front cover comes before other pictures; links are skipped.
+2. For a source that is a regular file, an image next to it: `<name of the source>`, `cover`, `Cover`, `folder` or `Folder`, with `.jpg`, `.jpeg` or `.png`. The contents must be JPEG or PNG. An unusable file gives a warning and the next one is tried.
+
+| Output | Picture |
+|---|---|
+| DSF, DSDIFF, ID3 files | `APIC` frame |
+| Edit Master | In the tag of the album; in that of a track only if it is another one |
+| FLAC | `PICTURE` block |
+| WAV, XML, CUE, print | None |
+
+## Pauses
+
+A pause is what lies between the end of a track and the start of the next one, on a disc or between the markers of a DSDIFF file. It is left out unless `dsdpipe_set_keep_pauses()` is on.
+
+| | Pauses kept |
+|---|---|
+| Track | Ends with the pause after it, also if the next track is not selected |
+| `duration_*`, progress | Include the pause; `pause_seconds` is its length |
+| Edit Master | `TRACK_STOP` comes before the pause, so converting the file again can keep or drop it |
+| CUE sheet | `INDEX 00` at the pause, `INDEX 01` at the track |
+| Before the first track, after the last | Never kept |
+
+The times in a CUE sheet are positions in a file with the selected tracks one after the other, as in an Edit Master. They are rounded to 1/75 s. A CUE sheet of `dsdpipe_add_sink_cue_tracks()` has a `FILE` line for each track instead: every track starts at 0 and a kept pause belongs to the file before it, so there is no `INDEX 00`.
+
+## DSF Without Padding
+
+The audio of a DSF file is a number of whole blocks (`DSF_BLOCK_SIZE_PER_CHANNEL`). Zeros fill the last one, which some players make audible as a click. `dsdpipe_set_dsf_no_padding()` avoids that for the DSF sinks that are added after it.
+
+- Audio that does not fill the last block of a track moves to the start of the next one, so tracks start up to 12 ms early at DSD64. Joined together, the tracks have the same audio as with padding.
+- Still padded: the last selected track, and a track if the one with the next number is not selected.
+- `sink_dsf.c` keeps a file open after `track_end`, until the next track or the end of the run shows where the rest belongs. An error in completing it is an error of the next track.
 
 ## Thread Safety
 
@@ -167,8 +216,10 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 - ID3v2.2 frames are stored under their ID3v2.3 names.
 - All four text encodings are converted to UTF-8. Text marked ISO-8859-1 that is valid UTF-8 is read as UTF-8, and the other way around.
 - Damaged frames are skipped and do not fail the source.
+- The texts of a track's tag come before those of the album's tag.
+- `TXXX:Comment` is the track message if the tag has no `COMM`, because libsacdvfs stores it there.
 
-`src/id3_render.c` writes ID3v2.4 tags through `libs/libdsdid3`, which libsacdvfs shares.
+`src/id3_render.c` writes ID3v2.4 tags through `libs/libdsdid3`, which libsacdvfs shares. Text frames without a field in `dsdpipe_metadata_t` are copied, except those that ID3v2.4 dropped or that describe the old file (`s_dropped_keys`). A FLAC file gets the `TXXX` ones as `NAME=value`.
 
 ## API Summary
 
@@ -182,19 +233,22 @@ int dsdpipe_reset(dsdpipe_t *pipe);
 int dsdpipe_set_source_sacd(pipe, path, channel_type);
 int dsdpipe_set_source_dsdiff(pipe, path);
 int dsdpipe_set_source_dsf(pipe, path);
+int dsdpipe_set_keep_pauses(pipe, keep_pauses);
 
 // Track Selection
 int dsdpipe_select_tracks_str(pipe, "1-3,5,7-9");
 int dsdpipe_select_all_tracks(pipe);
 
 // Sinks
+int dsdpipe_set_dsf_no_padding(pipe, no_padding);     // before adding the sink
 int dsdpipe_add_sink_dsf(pipe, path, write_id3);
 int dsdpipe_add_sink_dsdiff(pipe, path, write_dst, edit_master, write_id3);
 int dsdpipe_add_sink_wav(pipe, path, bit_depth, sample_rate);
 int dsdpipe_add_sink_flac(pipe, path, bit_depth, compression);
 int dsdpipe_add_sink_print(pipe, path);              // NULL = stdout
 int dsdpipe_add_sink_xml(pipe, path);
-int dsdpipe_add_sink_cue(pipe, path, audio_filename);
+int dsdpipe_add_sink_cue(pipe, path, audio_filename);       // One file with all tracks
+int dsdpipe_add_sink_cue_tracks(pipe, path, extension);     // One file per track
 
 // PCM conversion
 int dsdpipe_set_pcm_quality(pipe, quality);
@@ -204,6 +258,12 @@ int dsdpipe_set_pcm_sample_rate(pipe, sample_rate);   // 0 = automatic
 int dsdpipe_set_progress_callback(pipe, callback, userdata);
 int dsdpipe_run(pipe);
 void dsdpipe_cancel(pipe);
+
+// Metadata
+int dsdpipe_get_album_metadata(pipe, metadata);
+int dsdpipe_get_track_metadata(pipe, track_number, metadata);
+int dsdpipe_metadata_set_picture(metadata, mime_type, data, size);
+void dsdpipe_metadata_free(metadata);
 ```
 
 ## Example Usage
@@ -242,6 +302,7 @@ libs/libdsdpipe/
     ├── track_select.c      # Track selection parsing
     ├── metadata.c          # Metadata utilities
     ├── metadata_tags.c     # Metadata tag storage
+    ├── cover_file.c        # Cover in a file next to the source
     ├── id3_parser.c        # ID3v2 tag to metadata
     ├── id3_render.c        # Metadata to ID3v2.4 tag
     ├── source_sacd.c       # SACD ISO source

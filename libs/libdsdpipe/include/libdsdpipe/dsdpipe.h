@@ -171,6 +171,22 @@ typedef struct dsdpipe_format_s {
  * Metadata Structure
  *============================================================================*/
 
+/** @brief Largest picture in bytes; a FLAC file has no room for more than 16 MiB */
+#define DSDPIPE_MAX_PICTURE_SIZE ((size_t)16 * 1024 * 1024 - 1024)
+
+/**
+ * @brief Front cover
+ *
+ * Copies of the metadata share the data. Change it with
+ * dsdpipe_metadata_set_picture() only.
+ */
+typedef struct dsdpipe_picture_s {
+    const char *mime_type;          /**< Such as "image/jpeg"; NULL without a picture */
+    const uint8_t *data;            /**< Contents of the image file */
+    size_t size;                    /**< Size of data in bytes; 0 without a picture */
+    struct sa_buffer_ref_t *buffer; /**< Internal: holds the data and the MIME type */
+} dsdpipe_picture_t;
+
 /**
  * @brief Metadata container for album and track information
  *
@@ -211,6 +227,10 @@ typedef struct dsdpipe_metadata_s {
 
     /* Flexible tag storage for arbitrary metadata (ID3 frames, custom fields) */
     metadata_tags_t *tags;          /**< Key-value tag storage (may be NULL) */
+
+    double pause_seconds;           /**< Part of the duration that is a pause kept at the end, see
+                                         dsdpipe_set_keep_pauses() */
+    dsdpipe_picture_t picture;      /**< Cover from the tags, or from a file next to the source */
 } dsdpipe_metadata_t;
 
 /*============================================================================
@@ -368,6 +388,20 @@ dsdpipe_source_type_t DSDPIPE_API dsdpipe_get_source_type(dsdpipe_t *pipe);
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_get_source_format(dsdpipe_t *pipe, dsdpipe_format_t *format);
+
+/**
+ * @brief Keep the pauses between tracks, which can contain sound
+ *
+ * A pause becomes the end of the track before it, also if the track after it is
+ * not selected. The durations in the track metadata include it. What comes
+ * before the first track is never kept. Off by default; the setting stays when
+ * the source is replaced. A DSF source has no pauses.
+ *
+ * @param pipe Pipeline handle
+ * @param keep_pauses Keep the pauses
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_keep_pauses(dsdpipe_t *pipe, bool keep_pauses);
 
 /*============================================================================
  * Track Selection Functions
@@ -533,7 +567,9 @@ int DSDPIPE_API dsdpipe_add_sink_xml(dsdpipe_t *pipe, const char *output_path);
  * @brief Add a CUE sheet sink
  *
  * Generates a CUE sheet file containing track listings with timing.
- * Designed as a companion file for DSDIFF edit masters.
+ * Designed as a companion file for DSDIFF edit masters: the times are positions
+ * in a file with the selected tracks one after the other. For one file per
+ * track use dsdpipe_add_sink_cue_tracks().
  *
  * @param pipe Pipeline handle
  * @param output_path Output CUE file path
@@ -543,6 +579,22 @@ int DSDPIPE_API dsdpipe_add_sink_xml(dsdpipe_t *pipe, const char *output_path);
 int DSDPIPE_API dsdpipe_add_sink_cue(dsdpipe_t *pipe,
                           const char *output_path,
                           const char *audio_filename);
+
+/**
+ * @brief Add a CUE sheet sink for outputs with one file per track
+ *
+ * Refers to the file of each track by the name that the track outputs use.
+ * Call dsdpipe_set_track_filename_format() before the outputs are added, so
+ * that all of them use the same names.
+ *
+ * @param pipe Pipeline handle
+ * @param output_path Output CUE file path, in the folder of the track files
+ * @param extension Extension of the track files without a dot, such as "flac"
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_add_sink_cue_tracks(dsdpipe_t *pipe,
+                          const char *output_path,
+                          const char *extension);
 
 /**
  * @brief Add an ID3v2.4 tag sink
@@ -629,6 +681,23 @@ int DSDPIPE_API dsdpipe_set_pcm_sample_rate(dsdpipe_t *pipe, int sample_rate);
  * @return DSDPIPE_OK on success, error code otherwise
  */
 int DSDPIPE_API dsdpipe_set_pcm_use_fp64(dsdpipe_t *pipe, bool use_fp64);
+
+/**
+ * @brief Write DSF files without padding between tracks
+ *
+ * The audio of a DSF file is a number of whole blocks. Zeros fill the last one,
+ * which some players make audible as a click. Without padding, the audio that
+ * does not fill the last block (less than 4096 bytes per channel) moves to the
+ * start of the next track. No audio is lost. The last track is still padded, and
+ * so is a track if the one with the next number is not selected.
+ *
+ * Applies to DSF sinks that are added after this call. Off by default.
+ *
+ * @param pipe Pipeline handle
+ * @param no_padding Move the audio instead of padding it
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_set_dsf_no_padding(dsdpipe_t *pipe, bool no_padding);
 
 /**
  * @brief Set track filename format for output sinks
@@ -768,6 +837,19 @@ void DSDPIPE_API dsdpipe_metadata_free(dsdpipe_metadata_t *metadata);
  */
 int DSDPIPE_API dsdpipe_metadata_copy(dsdpipe_metadata_t *dest,
                            const dsdpipe_metadata_t *src);
+
+/**
+ * @brief Replace the picture
+ *
+ * @param metadata Metadata to change
+ * @param mime_type Such as "image/jpeg"
+ * @param data Contents of the image file, which are copied; NULL removes the picture
+ * @param size Size of data, at most DSDPIPE_MAX_PICTURE_SIZE
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_metadata_set_picture(dsdpipe_metadata_t *metadata,
+                                              const char *mime_type,
+                                              const uint8_t *data, size_t size);
 
 /**
  * @brief Set an arbitrary metadata tag

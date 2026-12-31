@@ -18,7 +18,7 @@
 
 /**
  * @file dsd_id3.h
- * @brief Writer for ID3v2.4 tags with UTF-8 text frames
+ * @brief Writer for ID3v2.4 tags with UTF-8 text frames and a cover
  *
  * The setters of id3v2lib write ISO-8859-1 or UTF-16 and keep one frame per id,
  * which leaves no room for a second user-defined text.
@@ -55,6 +55,14 @@ void dsd_id3_add_text(dsd_id3_writer_t *writer, const char *id, const char *text
  * @param text UTF-8 text; nothing is added if it is NULL or empty
  */
 void dsd_id3_add_user_text(dsd_id3_writer_t *writer, const char *description, const char *text);
+
+/**
+ * Add a picture as the front cover (APIC).
+ * @param mime_type Such as "image/jpeg"
+ * @param data Contents of the image file; nothing is added if it is NULL
+ */
+void dsd_id3_add_picture(dsd_id3_writer_t *writer, const char *mime_type, const uint8_t *data,
+                         size_t size);
 
 /**
  * Release the writer and return the tag.

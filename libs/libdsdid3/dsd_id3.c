@@ -30,17 +30,15 @@ void dsd_id3_begin(dsd_id3_writer_t *writer)
     }
 }
 
-/** Add a frame with an encoding byte, an optional description and a text */
-static void add_frame(dsd_id3_writer_t *writer, const char *id, const char *description,
-                      const char *text)
+/** Add a frame whose content starts with an encoding byte and a head */
+static void add_frame(dsd_id3_writer_t *writer, const char *id, const char *head,
+                      size_t head_size, const void *body, size_t body_size)
 {
-    if (writer->failed || !text || !text[0]) {
+    if (writer->failed) {
         return;
     }
 
-    const size_t description_size = description ? strlen(description) + 1 : 0;
-    const size_t text_size = strlen(text) + 1;
-    const size_t size = 1 + description_size + text_size;
+    const size_t size = 1 + head_size + body_size;
     char *data = (char *)malloc(size);
 
     if (!data) {
@@ -48,10 +46,10 @@ static void add_frame(dsd_id3_writer_t *writer, const char *id, const char *desc
         return;
     }
     data[0] = ID3v2_ENCODING_UTF8;
-    if (description) {
-        memcpy(data + 1, description, description_size);
+    if (head_size > 0) {
+        memcpy(data + 1, head, head_size);
     }
-    memcpy(data + 1 + description_size, text, text_size);
+    memcpy(data + 1 + head_size, body, body_size);
 
     ID3v2_BinaryFrameInput input = {
         .id = id,
@@ -69,12 +67,37 @@ static void add_frame(dsd_id3_writer_t *writer, const char *id, const char *desc
 
 void dsd_id3_add_text(dsd_id3_writer_t *writer, const char *id, const char *text)
 {
-    add_frame(writer, id, NULL, text);
+    if (text && text[0]) {
+        add_frame(writer, id, NULL, 0, text, strlen(text) + 1);
+    }
 }
 
 void dsd_id3_add_user_text(dsd_id3_writer_t *writer, const char *description, const char *text)
 {
-    add_frame(writer, "TXXX", description, text);
+    if (text && text[0]) {
+        add_frame(writer, "TXXX", description, strlen(description) + 1, text, strlen(text) + 1);
+    }
+}
+
+void dsd_id3_add_picture(dsd_id3_writer_t *writer, const char *mime_type, const uint8_t *data,
+                         size_t size)
+{
+    if (!data) {
+        return;
+    }
+
+    const size_t mime_size = strlen(mime_type) + 1;
+    char *head = (char *)malloc(mime_size + 2);
+
+    if (!head) {
+        writer->failed = true;
+        return;
+    }
+    memcpy(head, mime_type, mime_size);
+    head[mime_size] = 3;            /* front cover */
+    head[mime_size + 1] = '\0';     /* no description */
+    add_frame(writer, "APIC", head, mime_size + 2, data, size);
+    free(head);
 }
 
 uint8_t *dsd_id3_finish(dsd_id3_writer_t *writer, size_t *size)

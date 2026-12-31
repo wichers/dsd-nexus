@@ -2,8 +2,9 @@
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * @brief CUE sheet metadata sink for edit master companion files
- * Generates CUE sheet files (.cue) as companion to DSDIFF edit master files.
+ * @brief CUE sheet metadata sink
+ * Generates CUE sheet files (.cue) for one file with all tracks, such as a DSDIFF
+ * edit master, or for one file per track.
  * Timing is in MM:SS:FF format (75 frames per second, SACD standard).
  *
  * DSD-Nexus is free software; you can redistribute it and/or
@@ -25,9 +26,11 @@
 
 #include <libdsdpipe/metadata_tags.h>
 #include <libsautil/mem.h>
+#include <libsautil/sa_path.h>
 #include <libsautil/sastring.h>
 #include <libsautil/compat.h>
 
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -52,9 +55,10 @@ typedef struct cue_track_info_s {
     uint8_t track_number;
     char *title;                    /**< Track title */
     char *performer;                /**< Track performer */
+    char *audio_filename;           /**< File of this track, NULL if all tracks share one */
     char isrc[13];                  /**< ISRC code */
-    uint32_t start_frame;           /**< Start position in SACD frames (75fps) */
-    uint32_t duration_frames;       /**< Duration in SACD frames (75fps) */
+    double duration_seconds;        /**< Length in the audio file, with a kept pause */
+    double pause_seconds;           /**< Length of the kept pause at the end */
 } cue_track_info_t;
 
 /*============================================================================
@@ -64,7 +68,9 @@ typedef struct cue_track_info_s {
 typedef struct dsdpipe_sink_cue_ctx_s {
     /* Configuration */
     char *path;                     /**< Output CUE file path */
-    char *audio_filename;           /**< Referenced audio file name */
+    char *audio_filename;           /**< File with all tracks, or NULL */
+    char *track_extension;          /**< Of the files with one track each, or NULL */
+    dsdpipe_track_format_t track_filename_format;
 
     /* Format info */
     dsdpipe_format_t format;
@@ -141,6 +147,19 @@ static int cue_write_text(FILE *fd, const char *before, const char *text, const 
     fprintf(fd, "%s \"%s\"%s\n", before, escaped, after);
     sa_free(escaped);
     return DSDPIPE_OK;
+}
+
+static long long cue_frames(double seconds)
+{
+    return llround(seconds * CUE_FRAMES_PER_SEC);
+}
+
+static void cue_write_index(FILE *fd, int index, long long frames)
+{
+    fprintf(fd, "      INDEX %02d %02lld:%02lld:%02lld\n", index,
+            frames / CUE_FRAMES_PER_SEC / 60,
+            frames / CUE_FRAMES_PER_SEC % 60,
+            frames % CUE_FRAMES_PER_SEC);
 }
 
 /*============================================================================
@@ -231,6 +250,7 @@ static void cue_sink_close(void *ctx)
         if (cue_ctx->tracks[i].performer) {
             sa_free(cue_ctx->tracks[i].performer);
         }
+        sa_free(cue_ctx->tracks[i].audio_filename);
     }
     cue_ctx->track_count = 0;
 
@@ -263,8 +283,17 @@ static int cue_sink_track_start(void *ctx, uint8_t track_number,
         if (metadata->isrc[0]) {
             sa_strlcpy(track->isrc, metadata->isrc, sizeof(track->isrc));
         }
-        track->start_frame = metadata->start_frame;
-        track->duration_frames = metadata->duration_frames;
+        track->duration_seconds = metadata->duration_seconds;
+        track->pause_seconds = metadata->pause_seconds;
+    }
+    if (cue_ctx->track_extension) {
+        char *name = dsdpipe_get_track_filename(metadata, cue_ctx->track_filename_format);
+        track->audio_filename = name ? sa_make_path(NULL, NULL, name, cue_ctx->track_extension)
+                                     : NULL;
+        sa_free(name);
+        if (!track->audio_filename) {
+            copied = DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
     }
 
     cue_ctx->current_track = track_number;
@@ -289,7 +318,7 @@ static int cue_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
 {
     (void)ctx;
     (void)buffer;
-    /* CUE sheet is metadata-only; timing comes from start_frame/duration_frames */
+    /* CUE sheet is metadata-only; timing comes from the lengths of the tracks */
     return DSDPIPE_OK;
 }
 
@@ -356,18 +385,26 @@ static int cue_sink_finalize(void *ctx)
     }
 
     /* Write audio file reference */
-    {
+    if (!cue_ctx->track_extension) {
         const char *audio_file = cue_ctx->audio_filename
                                      ? cue_ctx->audio_filename : "audio.dff";
         dsdpipe_keep_error(&written, cue_write_text(fd, "FILE", audio_file, " WAVE"));
     }
 
-    /* Write tracks using frame-based timing from SACD TOC */
+    /* Write tracks at their positions in the audio file */
     {
-        uint64_t prev_abs_end = 0;
+        double position = 0.0;
+        double pause = 0.0;         /* Kept at the end of the track before */
 
         for (int i = 0; i < cue_ctx->track_count; i++) {
             cue_track_info_t *track = &cue_ctx->tracks[i];
+
+            if (track->audio_filename) {
+                dsdpipe_keep_error(&written,
+                                   cue_write_text(fd, "FILE", track->audio_filename, " WAVE"));
+                position = 0.0;
+                pause = 0.0;    /* It is in the file of the track before */
+            }
 
             fprintf(fd, "  TRACK %02d AUDIO\n", track->track_number);
 
@@ -383,29 +420,15 @@ static int cue_sink_finalize(void *ctx)
             }
 
             /* INDEX 00 (pre-gap) and INDEX 01 (track start) */
-            if ((uint64_t)track->start_frame > prev_abs_end) {
-                /* There is a gap between previous track end and this track start.
-                 * Write INDEX 00 at the previous track's end position. */
-                int prev_sec = (int)(prev_abs_end / CUE_FRAMES_PER_SEC);
-                fprintf(fd, "      INDEX 00 %02d:%02d:%02d\n",
-                        prev_sec / 60,
-                        prev_sec % 60,
-                        (int)(prev_abs_end % CUE_FRAMES_PER_SEC));
-
-                fprintf(fd, "      INDEX 01 %02d:%02d:%02d\n",
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) / 60),
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) % 60),
-                        (int)(track->start_frame % CUE_FRAMES_PER_SEC));
-            } else {
-                fprintf(fd, "      INDEX 01 %02d:%02d:%02d\n",
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) / 60),
-                        (int)((track->start_frame / CUE_FRAMES_PER_SEC) % 60),
-                        (int)(track->start_frame % CUE_FRAMES_PER_SEC));
+            long long start = cue_frames(position);
+            long long pause_start = cue_frames(position - pause);
+            if (pause_start < start) {
+                cue_write_index(fd, 0, pause_start);
             }
+            cue_write_index(fd, 1, start);
 
-            /* Update previous track absolute end for next iteration */
-            prev_abs_end = (uint64_t)track->start_frame +
-                           (uint64_t)track->duration_frames;
+            position += track->duration_seconds;
+            pause = track->pause_seconds;
         }
     }
 
@@ -430,6 +453,7 @@ static void cue_sink_destroy(void *ctx)
 
     cue_sink_close(ctx);
     sa_free(cue_ctx->audio_filename);
+    sa_free(cue_ctx->track_extension);
     sa_free(cue_ctx);
 }
 
@@ -452,7 +476,8 @@ static const dsdpipe_sink_ops_t s_cue_sink_ops = {
  * Factory Function
  *============================================================================*/
 
-int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename)
+int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename,
+                            const char *track_extension, dsdpipe_track_format_t format)
 {
     dsdpipe_sink_cue_ctx_t *ctx;
 
@@ -465,14 +490,14 @@ int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename)
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    /* Store audio filename reference */
-    if (audio_filename) {
-        ctx->audio_filename = dsdpipe_strdup(audio_filename);
-        if (!ctx->audio_filename) {
-            sa_free(ctx);
-            return DSDPIPE_ERROR_OUT_OF_MEMORY;
-        }
+    int copied = DSDPIPE_OK;
+    dsdpipe_copy_string(&copied, &ctx->audio_filename, audio_filename);
+    dsdpipe_copy_string(&copied, &ctx->track_extension, track_extension);
+    if (copied != DSDPIPE_OK) {
+        cue_sink_destroy(ctx);
+        return copied;
     }
+    ctx->track_filename_format = format;
 
     sink->type = DSDPIPE_SINK_CUE;
     sink->ops = &s_cue_sink_ops;

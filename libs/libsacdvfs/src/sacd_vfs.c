@@ -26,6 +26,8 @@
 #include "vfs_sidecar.h"
 #include "vfs_source.h"
 
+#include <sacd_sidecar.h>
+
 #include <libsacd/sacd.h>
 #include <libsautil/log.h>
 #include <libsautil/macros.h>
@@ -212,7 +214,7 @@ int vfs_set_image(sacd_vfs_ctx_t *ctx, const char *iso_path)
 {
     sacd_vfs_close(ctx);
     ctx->iso_path = sa_strdup(iso_path);
-    ctx->sidecar_path = sa_asprintf("%s.xml", iso_path);
+    ctx->sidecar_path = sacd_sidecar_path(iso_path);
     if (!ctx->iso_path || !ctx->sidecar_path) {
         sacd_vfs_close(ctx);
         return SACD_VFS_ERROR_MEMORY;

@@ -132,6 +132,8 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     if (rc != DSDPIPE_OK)
         return rc;
 
+    dsdpipe_set_keep_pauses(m_pipe, param.keepPauses);
+
     /* === Select tracks === */
     QByteArray trackSpec = param.trackSpec.toUtf8();
     if (param.trackSpec.toLower() == QStringLiteral("all")) {
@@ -192,6 +194,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
     /* === Add sinks === */
     if (param.outputFormats & DSD_FORMAT_DSF) {
+        dsdpipe_set_dsf_no_padding(m_pipe, param.dsfNoPadding);
         rc = dsdpipe_add_sink_dsf(m_pipe, outDir.constData(), param.writeId3);
         if (rc != DSDPIPE_OK) return rc;
     }
@@ -230,21 +233,24 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     }
 
     if (param.outputFormats & DSD_FORMAT_CUE) {
-        const char *audioExt = ".dff";
-        if (!(param.outputFormats & (DSD_FORMAT_EDIT_MASTER | DSD_FORMAT_DSDIFF))) {
-            if (param.outputFormats & DSD_FORMAT_DSF)
-                audioExt = ".dsf";
+        const char *trackExtension = nullptr;
+        if (!(param.outputFormats & DSD_FORMAT_EDIT_MASTER)) {
+            if (param.outputFormats & DSD_FORMAT_DSDIFF)
+                trackExtension = "dff";
+            else if (param.outputFormats & DSD_FORMAT_DSF)
+                trackExtension = "dsf";
             else if (param.outputFormats & DSD_FORMAT_WAV)
-                audioExt = ".wav";
+                trackExtension = "wav";
             else if (param.outputFormats & DSD_FORMAT_FLAC)
-                audioExt = ".flac";
+                trackExtension = "flac";
         }
-        const QByteArray audioRef = albumName + audioExt;
 
         char *cuePath = sa_make_path(outDir.constData(), nullptr,
                                      albumName.constData(), "cue");
         if (!cuePath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
-        rc = dsdpipe_add_sink_cue(m_pipe, cuePath, audioRef.constData());
+        rc = trackExtension
+                 ? dsdpipe_add_sink_cue_tracks(m_pipe, cuePath, trackExtension)
+                 : dsdpipe_add_sink_cue(m_pipe, cuePath, (albumName + ".dff").constData());
         sa_free(cuePath);
         if (rc != DSDPIPE_OK) return rc;
     }

@@ -22,6 +22,7 @@
 #include "dsdpipe_internal.h"
 
 #include <libdsdpipe/metadata_tags.h>
+#include <libsautil/buffer.h>
 #include <libsautil/mem.h>
 #include <libsautil/sastring.h>
 
@@ -110,6 +111,77 @@ int dsdpipe_metadata_set_string(char **field, const char *value)
 }
 
 /*============================================================================
+ * Pictures
+ *============================================================================*/
+
+const char *dsdpipe_picture_type(const uint8_t *data, size_t size)
+{
+    if (size >= 3 && memcmp(data, "\xFF\xD8\xFF", 3) == 0) {
+        return "image/jpeg";
+    }
+    if (size >= 8 && memcmp(data, "\x89PNG\r\n\x1A\n", 8) == 0) {
+        return "image/png";
+    }
+    return NULL;
+}
+
+static void picture_free(dsdpipe_picture_t *picture)
+{
+    sa_buffer_unref(&picture->buffer);
+    memset(picture, 0, sizeof(*picture));
+}
+
+int dsdpipe_picture_share(dsdpipe_picture_t *picture, const dsdpipe_picture_t *src)
+{
+    dsdpipe_picture_t shared = *src;
+
+    if (src->buffer) {
+        shared.buffer = sa_buffer_ref(src->buffer);
+        if (!shared.buffer) {
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
+    }
+    picture_free(picture);
+    *picture = shared;
+    return DSDPIPE_OK;
+}
+
+bool dsdpipe_picture_equal(const dsdpipe_picture_t *a, const dsdpipe_picture_t *b)
+{
+    return a->size == b->size &&
+           (a->data == b->data || memcmp(a->data, b->data, a->size) == 0);
+}
+
+int dsdpipe_metadata_set_picture(dsdpipe_metadata_t *metadata, const char *mime_type,
+                                 const uint8_t *data, size_t size)
+{
+    if (!metadata || (data && (!mime_type || size == 0 || size > DSDPIPE_MAX_PICTURE_SIZE))) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    if (!data) {
+        picture_free(&metadata->picture);
+        return DSDPIPE_OK;
+    }
+
+    const size_t mime_size = strlen(mime_type) + 1;
+    sa_buffer_ref_t *buffer = sa_buffer_alloc(size + mime_size);
+    if (!buffer) {
+        return DSDPIPE_ERROR_OUT_OF_MEMORY;
+    }
+    memcpy(buffer->data, data, size);
+    memcpy(buffer->data + size, mime_type, mime_size);
+
+    picture_free(&metadata->picture);
+    metadata->picture = (dsdpipe_picture_t){
+        .mime_type = (const char *)buffer->data + size,
+        .data = buffer->data,
+        .size = size,
+        .buffer = buffer,
+    };
+    return DSDPIPE_OK;
+}
+
+/*============================================================================
  * Metadata Lifecycle
  *============================================================================*/
 
@@ -186,6 +258,8 @@ void dsdpipe_metadata_free(dsdpipe_metadata_t *metadata)
         metadata->tags = NULL;
     }
 
+    picture_free(&metadata->picture);
+
     /* Clear non-pointer fields */
     metadata->year = 0;
     metadata->month = 0;
@@ -197,6 +271,7 @@ void dsdpipe_metadata_free(dsdpipe_metadata_t *metadata)
     metadata->start_frame = 0;
     metadata->duration_frames = 0;
     metadata->duration_seconds = 0.0;
+    metadata->pause_seconds = 0.0;
     memset(metadata->isrc, 0, sizeof(metadata->isrc));
 }
 
@@ -221,6 +296,7 @@ int dsdpipe_metadata_copy(dsdpipe_metadata_t *dest,
     dest->start_frame = src->start_frame;
     dest->duration_frames = src->duration_frames;
     dest->duration_seconds = src->duration_seconds;
+    dest->pause_seconds = src->pause_seconds;
 
     /* Copy ISRC */
     sa_strlcpy(dest->isrc, src->isrc, sizeof(dest->isrc));
@@ -262,6 +338,9 @@ int dsdpipe_metadata_copy(dsdpipe_metadata_t *dest,
     if (result != DSDPIPE_OK) goto error;
 
     result = dsdpipe_metadata_set_string(&dest->track_message, src->track_message);
+    if (result != DSDPIPE_OK) goto error;
+
+    result = dsdpipe_picture_share(&dest->picture, &src->picture);
     if (result != DSDPIPE_OK) goto error;
 
     /* Copy tags */

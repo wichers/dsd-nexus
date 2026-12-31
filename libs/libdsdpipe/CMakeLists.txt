@@ -20,6 +20,7 @@ set(DSDPIPE_SOURCES
     src/track_select.c
     src/metadata.c
     src/metadata_tags.c
+    src/cover_file.c
     src/id3_parser.c
     src/frame_queue.c
     src/reader_thread.c
@@ -74,6 +75,7 @@ else()
             libdsf
             libdst
             dsdid3
+            sacdsidecar
     )
     # libdsdpcm for DSD-to-PCM conversion
     if(TARGET libdsdpcm)

@@ -26,6 +26,7 @@
 #include <libdsdiff/dsdiff.h>
 #include <libdsdpipe/dsdpipe.h>
 #include <libdsdpcm/dsdpcm.h>
+#include <libsautil/mem.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,9 @@
 #include <cmocka.h>
 
 #define DSD_SILENCE 0x69
+
+/** Named after the artist and title of iso_default_disc() */
+#define EDIT_MASTER "master/Test artist - Test album.dff"
 
 static dsdpipe_t *create_pipe(void)
 {
@@ -828,6 +832,362 @@ static void test_sacd_track_that_is_gone_is_an_error(void **state)
     check_truncated_sacd(12, false);
 }
 
+/* =============================================================================
+ * CUE sheets and pauses
+ * ===========================================================================*/
+
+/* Frames in the area: tracks at 5 to 24, 28 to 36 and 39 to 50 */
+static const iso_track_t s_paused_tracks[] = {
+    {.pause = 5, .frames = 20, .title = "First"},
+    {.pause = 3, .frames = 9, .title = "Second"},
+    {.pause = 2, .frames = 12, .title = "Third"}
+};
+
+static void write_paused_disc(frame_format_t format)
+{
+    iso_disc_t disc;
+    iso_image_t image = {0};
+
+    iso_default_disc(&disc, format);
+    set_sacd_area(&disc.stereo, 2, format);
+    disc.stereo.tracks = s_paused_tracks;
+    disc.stereo.track_count = 3;
+    iso_build(&disc, &image);
+    assert_true(iso_write(&image, "disc.iso", 0, 0));
+    iso_free(&image);
+}
+
+/** Positions of a track in an Edit Master, in frames */
+typedef struct {
+    int number;
+    uint32_t start;
+    uint32_t stop;
+} position_t;
+
+static uint32_t marker_frame(const dsdiff_marker_t *marker)
+{
+    uint64_t seconds = marker->time.hours * 3600u + marker->time.minutes * 60u +
+                       marker->time.seconds;
+    uint64_t samples = seconds * DSD64_RATE + marker->time.samples;
+
+    assert_int_equal(samples % (DSD64_RATE / FRAME_RATE), 0);
+    return (uint32_t)(samples / (DSD64_RATE / FRAME_RATE));
+}
+
+static void assert_markers(const char *path, const position_t *tracks, int count)
+{
+    dsdiff_t *file = NULL;
+    int marker_count = 0, starts = 0, stops = 0;
+
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, path), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_dsd_marker_count(file, &marker_count), DSDIFF_SUCCESS);
+    for (int i = 0; i < marker_count; i++) {
+        dsdiff_marker_t marker = {0};
+        assert_int_equal(dsdiff_get_dsd_marker(file, i, &marker), DSDIFF_SUCCESS);
+        if (marker.mark_type == DSDIFF_MARK_TRACK_START) {
+            assert_true(starts < count);
+            assert_int_equal(marker_frame(&marker), tracks[starts++].start);
+        } else if (marker.mark_type == DSDIFF_MARK_TRACK_STOP) {
+            assert_true(stops < count);
+            assert_int_equal(marker_frame(&marker), tracks[stops++].stop);
+        }
+        sa_free(marker.marker_text);
+    }
+    assert_int_equal(starts, count);
+    assert_int_equal(stops, count);
+    dsdiff_close(file);
+}
+
+/** INDEX 01 is the start of a track, INDEX 00 the end of the one before if there is a pause */
+static void assert_cue(const char *path, const position_t *tracks, int count)
+{
+    FILE *file = fopen(path, "rb");
+    char line[512];
+    int track = -1, starts = 0;
+    bool has_pause = false;
+
+    assert_non_null(file);
+    while (fgets(line, sizeof(line), file)) {
+        int number, index, minutes, seconds, frames;
+        if (sscanf(line, " TRACK %d AUDIO", &number) == 1) {
+            assert_true(++track < count);
+            assert_int_equal(number, tracks[track].number);
+            has_pause = false;
+        } else if (sscanf(line, " INDEX %d %d:%d:%d", &index, &minutes, &seconds, &frames) == 4) {
+            uint32_t position = (uint32_t)((minutes * 60 + seconds) * 75 + frames);
+            assert_true(track >= 0);
+            if (index == 0) {
+                assert_true(track > 0);
+                assert_int_equal(position, tracks[track - 1].stop);
+                has_pause = true;
+            } else {
+                assert_int_equal(position, tracks[track].start);
+                assert_true(has_pause ==
+                            (track > 0 && tracks[track - 1].stop < tracks[track].start));
+                starts++;
+            }
+        }
+    }
+    fclose(file);
+    assert_int_equal(starts, count);
+}
+
+static void check_cue(const char *selection, bool keep_pauses, const position_t *tracks, int count)
+{
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    dsdpipe_t *pipe = open_sacd(DSDPIPE_CHANNEL_STEREO);
+    assert_int_equal(dsdpipe_set_keep_pauses(pipe, keep_pauses), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "master", false, true, false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_cue(pipe, "album.cue", "album.dff"), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    assert_markers(EDIT_MASTER, tracks, count);
+    assert_cue("album.cue", tracks, count);
+}
+
+static void test_cue_of_all_tracks(void **state)
+{
+    static const position_t tracks[] = {{1, 0, 20}, {2, 20, 29}, {3, 29, 41}};
+    static const position_t with_pauses[] = {{1, 0, 20}, {2, 23, 32}, {3, 34, 46}};
+    (void)state;
+    check_cue("all", false, tracks, 3);
+    check_cue("all", true, with_pauses, 3);
+}
+
+/** Every FILE exists and has one track, which starts with it */
+static void check_track_cue(const char *selection, bool keep_pauses, const char *const *files,
+                            int count)
+{
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    dsdpipe_t *pipe = open_sacd(DSDPIPE_CHANNEL_STEREO);
+    assert_int_equal(dsdpipe_set_keep_pauses(pipe, keep_pauses), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_TITLE), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, ".", false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_cue_tracks(pipe, "tracks.cue", "dsf"), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    FILE *cue = fopen("tracks.cue", "rb");
+    char line[512], name[512];
+    int found = 0, tracks = 0, starts = 0;
+    assert_non_null(cue);
+    while (fgets(line, sizeof(line), cue)) {
+        int index, minutes, seconds, frames;
+        if (sscanf(line, "FILE \"%511[^\"]\" WAVE", name) == 1) {
+            assert_true(found < count);
+            assert_string_equal(name, files[found++]);
+            assert_true(file_exists(name));
+        } else if (strstr(line, " TRACK ")) {
+            assert_int_equal(++tracks, found);
+        } else if (sscanf(line, " INDEX %d %d:%d:%d", &index, &minutes, &seconds, &frames) == 4) {
+            assert_int_equal(index, 1);
+            assert_int_equal(minutes + seconds + frames, 0);
+            starts++;
+        }
+    }
+    fclose(cue);
+    assert_int_equal(found, count);
+    assert_int_equal(tracks, count);
+    assert_int_equal(starts, count);
+}
+
+static void test_cue_of_track_files(void **state)
+{
+    static const char *const all[] = {"01 - First.dsf", "02 - Second.dsf", "03 - Third.dsf"};
+    static const char *const first_and_third[] = {"01 - First.dsf", "03 - Third.dsf"};
+    (void)state;
+    check_track_cue("all", false, all, 3);
+    check_track_cue("all", true, all, 3);
+    check_track_cue("1,3", false, first_and_third, 2);
+}
+
+static void test_cue_of_selected_tracks(void **state)
+{
+    static const position_t second[] = {{2, 0, 9}};
+    static const position_t first_and_third[] = {{1, 0, 20}, {3, 20, 32}};
+    static const position_t with_pause[] = {{1, 0, 20}, {3, 23, 35}};
+    (void)state;
+    check_cue("2", false, second, 1);
+    check_cue("2", true, second, 1);
+    check_cue("1,3", false, first_and_third, 2);
+    check_cue("1,3", true, with_pause, 2);
+}
+
+/** @param set_first Choose the option before the source instead of after it */
+static void check_kept_pauses(frame_format_t format, bool set_first)
+{
+    const size_t frame_bytes = dsd_frame_bytes(DSD64_RATE, 2);
+    const size_t pcm_frame_bytes = DSD64_RATE / 32 / FRAME_RATE * 2 * 3;
+    static const uint32_t lengths[] = {23, 11, 12};
+    static const uint32_t pauses[] = {3, 2, 0};
+    dsdpipe_t *pipe = create_pipe();
+
+    write_paused_disc(format);
+    if (set_first)
+        assert_int_equal(dsdpipe_set_keep_pauses(pipe, true), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_source_sacd(pipe, "disc.iso", DSDPIPE_CHANNEL_STEREO), DSDPIPE_OK);
+    if (!set_first)
+        assert_int_equal(dsdpipe_set_keep_pauses(pipe, true), DSDPIPE_OK);
+    for (uint8_t i = 0; i < 3; i++) {
+        dsdpipe_metadata_t metadata;
+        dsdpipe_metadata_init(&metadata);
+        assert_int_equal(dsdpipe_get_track_metadata(pipe, i + 1, &metadata), DSDPIPE_OK);
+        assert_int_equal(metadata.duration_frames, lengths[i]);
+        assert_float_equal(metadata.duration_seconds, lengths[i] / 75.0, 1e-9);
+        assert_float_equal(metadata.pause_seconds, pauses[i] / 75.0, 1e-9);
+        dsdpipe_metadata_free(&metadata);
+    }
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_wav(pipe, "out", 24, 0), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "master", true, true, false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+
+    assert_sacd_track("out/01.dsf", 2, 5, 23, NULL);
+    assert_sacd_track("out/02.dsf", 2, 28, 11, NULL);
+    assert_sacd_track("out/03.dsf", 2, 39, 12, NULL);
+    static const char *const wavs[] = {"out/01.wav", "out/02.wav", "out/03.wav"};
+    for (int i = 0; i < 3; i++) {
+        wav_file_t wav = read_wav(wavs[i]);
+        assert_int_equal(wav.size, lengths[i] * pcm_frame_bytes);
+        free_wav(&wav);
+    }
+
+    /* Splitting the Edit Master loses nothing, or only the pauses */
+    pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, EDIT_MASTER), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_keep_pauses(pipe, true), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "split", false), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "again", false, true, false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+    assert_sacd_track("split/01.dsf", 2, 5, 23, NULL);
+    assert_sacd_track("split/02.dsf", 2, 28, 11, NULL);
+    assert_sacd_track("split/03.dsf", 2, 39, 12, NULL);
+    static const position_t positions[] = {{1, 0, 20}, {2, 23, 32}, {3, 34, 46}};
+    assert_markers("again/Test artist - Test album.dff", positions, 3);
+
+    pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, EDIT_MASTER), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "short", false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+    assert_sacd_track("short/01.dsf", 2, 5, 20, NULL);
+    assert_sacd_track("short/02.dsf", 2, 28, 9, NULL);
+    assert_sacd_track("short/03.dsf", 2, 39, 12, NULL);
+
+    size_t size;
+    uint32_t count;
+    free(read_dff(EDIT_MASTER, format == FRAME_FORMAT_DST, &size, &count));
+    if (format == FRAME_FORMAT_DST)
+        assert_int_equal(count, 46);
+    else
+        assert_int_equal(size, 46 * frame_bytes);
+}
+
+static void test_kept_pauses_dsd(void **state)
+{
+    (void)state;
+    check_kept_pauses(FRAME_FORMAT_DSD_3_IN_14, true);
+}
+
+static void test_kept_pauses_dst(void **state)
+{
+    (void)state;
+    check_kept_pauses(FRAME_FORMAT_DST, false);
+}
+
+/* =============================================================================
+ * DSF without padding
+ * ===========================================================================*/
+
+#define DSF_BLOCK 4096u
+
+/** Convert the paused disc to <dir>/01.dsf and so on */
+static void convert_to_dsf(const char *dir, const char *selection, bool no_padding)
+{
+    dsdpipe_t *pipe = create_pipe();
+
+    assert_int_equal(dsdpipe_set_source_sacd(pipe, "disc.iso", DSDPIPE_CHANNEL_STEREO), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_ONLY), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_set_dsf_no_padding(pipe, no_padding), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, dir, true), DSDPIPE_OK);
+    run_and_destroy(pipe);
+}
+
+static void assert_same_file(const char *actual_path, const char *expected_path)
+{
+    size_t actual_size, expected_size;
+    uint8_t *actual = read_file(actual_path, &actual_size);
+    uint8_t *expected = read_file(expected_path, &expected_size);
+
+    assert_audio(actual, actual_size, expected, expected_size);
+    free(actual);
+    free(expected);
+}
+
+/** The audio of tracks 1 to count, one after the other. Free with free(). */
+static uint8_t *join_tracks(const char *dir, int count, bool whole_blocks, size_t *size)
+{
+    uint8_t *joined = NULL;
+
+    *size = 0;
+    for (int i = 1; i <= count; i++) {
+        char path[64];
+        size_t track_size;
+        snprintf(path, sizeof(path), "%s/%02d.dsf", dir, i);
+        uint8_t *track = read_dsf(path, &track_size);
+        if (whole_blocks && i < count)
+            assert_int_equal(track_size % (2 * DSF_BLOCK), 0);
+        joined = realloc(joined, *size + track_size);
+        assert_non_null(joined);
+        memcpy(joined + *size, track, track_size);
+        *size += track_size;
+        free(track);
+    }
+    return joined;
+}
+
+static void assert_same_audio(const char *moved_dir, const char *plain_dir, int count)
+{
+    size_t moved_size, plain_size;
+    uint8_t *moved = join_tracks(moved_dir, count, true, &moved_size);
+    uint8_t *plain = join_tracks(plain_dir, count, false, &plain_size);
+
+    assert_audio(moved, moved_size, plain, plain_size);
+    free(moved);
+    free(plain);
+}
+
+static void test_dsf_without_padding(void **state)
+{
+    (void)state;
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    convert_to_dsf("plain", "all", false);
+
+    convert_to_dsf("all", "all", true);
+    assert_same_audio("all", "plain", 3);
+
+    /* The last selected track gets the padding, also if the disc goes on */
+    convert_to_dsf("two", "1-2", true);
+    assert_same_audio("two", "plain", 2);
+}
+
+/** Audio only moves to the track that comes next on the disc */
+static void test_padding_before_a_gap(void **state)
+{
+    (void)state;
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    convert_to_dsf("plain", "all", false);
+
+    convert_to_dsf("gap", "1,3", true);
+    assert_same_file("gap/01.dsf", "plain/01.dsf");
+    assert_same_file("gap/03.dsf", "plain/03.dsf");
+
+    convert_to_dsf("one", "2", true);
+    assert_same_file("one/02.dsf", "plain/02.dsf");
+}
+
 static void test_metadata_as_the_only_output(void **state)
 {
     uint8_t *dsd = make_noise(dsd_frame_bytes(DSD64_RATE, 2), 3);
@@ -1027,6 +1387,13 @@ int main(void)
         pipe_test(test_sacd_areas),
         pipe_test(test_unreadable_sacd_frames_become_silence),
         pipe_test(test_sacd_track_that_is_gone_is_an_error),
+        pipe_test(test_cue_of_all_tracks),
+        pipe_test(test_cue_of_selected_tracks),
+        pipe_test(test_cue_of_track_files),
+        pipe_test(test_kept_pauses_dsd),
+        pipe_test(test_kept_pauses_dst),
+        pipe_test(test_dsf_without_padding),
+        pipe_test(test_padding_before_a_gap),
         pipe_test(test_metadata_as_the_only_output),
         pipe_test(test_id3_files),
         pipe_test(test_progress_counts_playing_time),

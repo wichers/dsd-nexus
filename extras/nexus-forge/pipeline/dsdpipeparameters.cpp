@@ -15,6 +15,8 @@ DsdPipeParameters::DsdPipeParameters()
     , outputFormats(DSD_FORMAT_NONE)
     , channelType(0)         // DSDPIPE_CHANNEL_STEREO
     , trackSpec(QStringLiteral("all"))
+    , keepPauses(false)
+    , dsfNoPadding(false)
     , pcmBitDepth(24)
     , pcmSampleRate(0)       // auto
     , pcmQuality(1)          // DSDPIPE_PCM_QUALITY_NORMAL
@@ -29,6 +31,8 @@ DsdPipeParameters::DsdPipeParameters()
 void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
 {
     outputFormats = other.outputFormats;
+    keepPauses = other.keepPauses;
+    dsfNoPadding = other.dsfNoPadding;
     pcmBitDepth = other.pcmBitDepth;
     pcmSampleRate = other.pcmSampleRate;
     pcmQuality = other.pcmQuality;

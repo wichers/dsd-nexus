@@ -53,6 +53,10 @@ struct DsdPipeParameters {
     // Track selection
     QString trackSpec;          ///< "all", "1-5", "1,3,5"
 
+    bool keepPauses;            ///< Keep the pause between two tracks, at the end of the first
+
+    bool dsfNoPadding;          ///< Move the end of a track that does not fill a block to the next
+
     // PCM options (WAV/FLAC)
     int pcmBitDepth;            ///< 16, 24, or 32
     int pcmSampleRate;          ///< 0 = auto
@@ -90,7 +94,7 @@ struct DsdPipeParameters {
         quint64 bytes = 0;
         bool upperBound = false;    ///< Compressed output is smaller by an unknown amount
     };
-    /** @brief Expected size of the audio files */
+    /** @brief Expected size of the audio files, without pauses that are kept */
     OutputSize outputSize() const;
 };
 

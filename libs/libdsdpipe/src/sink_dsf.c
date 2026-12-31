@@ -27,6 +27,7 @@
 #include <libsautil/sastring.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 /*============================================================================
  * DSF Sink Context
@@ -37,12 +38,18 @@ typedef struct dsdpipe_sink_dsf_ctx_s {
     char *base_path;                    /**< Base output path */
     bool write_id3;                     /**< Whether to write ID3 tags */
     dsdpipe_track_format_t track_filename_format; /**< Track filename format */
+    bool no_padding;                    /**< Move an incomplete block group to the next track */
 
     /* Current state */
     dsf_t *dsf_handle;                  /**< Current DSF file handle */
     dsdpipe_format_t format;           /**< Audio format */
     uint8_t current_track;              /**< Current track number */
     bool track_is_open;                 /**< Whether a track file is open */
+
+    /* Audio that is held back without padding */
+    uint8_t *rest;                      /**< Less than one block group, not written yet */
+    size_t rest_size;                   /**< Bytes in rest */
+    size_t group_size;                  /**< Bytes of one block for every channel */
 
     /* Current track metadata, which includes that of the album */
     dsdpipe_metadata_t track_metadata; /**< Current track metadata */
@@ -110,13 +117,69 @@ static char *generate_track_filename(const char *base_path,
     return full_path;
 }
 
+static int write_audio(dsdpipe_sink_dsf_ctx_t *dsf_ctx, const uint8_t *data, size_t size)
+{
+    size_t written = 0;
+
+    if (dsf_write_audio_data(dsf_ctx->dsf_handle, data, size, &written) != DSF_SUCCESS) {
+        return DSDPIPE_ERROR_WRITE;
+    }
+    dsf_ctx->bytes_written += written;
+    return DSDPIPE_OK;
+}
+
+/**
+ * @brief Write complete block groups and hold back what is left
+ */
+static int write_block_groups(dsdpipe_sink_dsf_ctx_t *dsf_ctx, const uint8_t *data, size_t size)
+{
+    int result;
+
+    if (dsf_ctx->rest_size > 0 && size >= dsf_ctx->group_size - dsf_ctx->rest_size) {
+        const size_t missing = dsf_ctx->group_size - dsf_ctx->rest_size;
+
+        memcpy(dsf_ctx->rest + dsf_ctx->rest_size, data, missing);
+        data += missing;
+        size -= missing;
+        dsf_ctx->rest_size = 0;
+        result = write_audio(dsf_ctx, dsf_ctx->rest, dsf_ctx->group_size);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
+    }
+
+    if (dsf_ctx->rest_size == 0) {
+        const size_t complete = size - size % dsf_ctx->group_size;
+
+        result = write_audio(dsf_ctx, data, complete);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
+        data += complete;
+        size -= complete;
+    }
+
+    memcpy(dsf_ctx->rest + dsf_ctx->rest_size, data, size);
+    dsf_ctx->rest_size += size;
+    return DSDPIPE_OK;
+}
+
 /**
  * @brief Close the current track file if open
+ *
+ * @param keep_rest Leave the audio that is held back to the next track
  */
-static int close_current_track(dsdpipe_sink_dsf_ctx_t *dsf_ctx)
+static int close_current_track(dsdpipe_sink_dsf_ctx_t *dsf_ctx, bool keep_rest)
 {
+    int result = DSDPIPE_OK;
+
     if (!dsf_ctx->dsf_handle) {
         return DSDPIPE_OK;
+    }
+
+    if (dsf_ctx->rest_size > 0 && !keep_rest) {
+        result = write_audio(dsf_ctx, dsf_ctx->rest, dsf_ctx->rest_size);
+        dsf_ctx->rest_size = 0;
     }
 
     int finalize_result = dsf_finalize(dsf_ctx->dsf_handle);
@@ -127,9 +190,9 @@ static int close_current_track(dsdpipe_sink_dsf_ctx_t *dsf_ctx)
     dsf_ctx->track_is_open = false;
 
     if (finalize_result != DSF_SUCCESS || close_result != DSF_SUCCESS) {
-        return DSDPIPE_ERROR_FILE_WRITE;
+        dsdpipe_keep_error(&result, DSDPIPE_ERROR_FILE_WRITE);
     }
-    return DSDPIPE_OK;
+    return result;
 }
 
 /*============================================================================
@@ -162,6 +225,17 @@ static int dsf_sink_open(void *ctx, const char *path,
     /* Store format */
     dsf_ctx->format = *format;
 
+    if (dsf_ctx->no_padding) {
+        dsf_ctx->group_size = (size_t)DSF_BLOCK_SIZE_PER_CHANNEL * format->channel_count;
+        dsf_ctx->rest_size = 0;
+        dsf_ctx->rest = (uint8_t *)sa_malloc(dsf_ctx->group_size);
+        if (!dsf_ctx->rest) {
+            sa_free(dsf_ctx->base_path);
+            dsf_ctx->base_path = NULL;
+            return DSDPIPE_ERROR_OUT_OF_MEMORY;
+        }
+    }
+
     /* Initialize statistics */
     dsf_ctx->frames_written = 0;
     dsf_ctx->bytes_written = 0;
@@ -182,9 +256,12 @@ static void dsf_sink_close(void *ctx)
     }
 
     /* Close any open track */
-    close_current_track(dsf_ctx);
+    close_current_track(dsf_ctx, false);
     dsdpipe_metadata_free(&dsf_ctx->track_metadata);
     dsf_ctx->have_track_metadata = false;
+    sa_free(dsf_ctx->rest);
+    dsf_ctx->rest = NULL;
+    dsf_ctx->rest_size = 0;
 
     /* Free base path */
     if (dsf_ctx->base_path) {
@@ -211,8 +288,11 @@ static int dsf_sink_track_start(void *ctx, uint8_t track_number,
         return DSDPIPE_ERROR_NOT_CONFIGURED;
     }
 
-    /* Close any previously open track */
-    close_current_track(dsf_ctx);
+    /* Without padding, the file of the previous track is still open */
+    result = close_current_track(dsf_ctx, track_number == dsf_ctx->current_track + 1);
+    if (result != DSDPIPE_OK) {
+        return result;
+    }
 
     /* Store track metadata for ID3 generation */
     dsf_ctx->have_track_metadata = metadata != NULL;
@@ -308,7 +388,10 @@ static int dsf_sink_track_end(void *ctx, uint8_t track_number)
         result = write_id3_tag(dsf_ctx);
     }
 
-    dsdpipe_keep_error(&result, close_current_track(dsf_ctx));
+    /* Only the next track shows where the rest of the audio belongs */
+    if (!dsf_ctx->no_padding) {
+        dsdpipe_keep_error(&result, close_current_track(dsf_ctx, false));
+    }
     if (result == DSDPIPE_OK) {
         dsf_ctx->tracks_written++;
     }
@@ -318,7 +401,6 @@ static int dsf_sink_track_end(void *ctx, uint8_t track_number)
 static int dsf_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
 {
     dsdpipe_sink_dsf_ctx_t *dsf_ctx = (dsdpipe_sink_dsf_ctx_t *)ctx;
-    size_t written = 0;
     int result;
 
     if (!dsf_ctx || !buffer) {
@@ -337,19 +419,12 @@ static int dsf_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
     /* Write audio data to DSF file */
     /* Note: dsf_write_audio_data expects DSDIFF byte-interleaved format,
      * which is what libsacd/source_sacd provides after DST decoding */
-    result = dsf_write_audio_data(dsf_ctx->dsf_handle,
-                                  buffer->data,
-                                  buffer->size,
-                                  &written);
-
-    if (result != DSF_SUCCESS) {
-        return DSDPIPE_ERROR_WRITE;
+    result = dsf_ctx->no_padding ? write_block_groups(dsf_ctx, buffer->data, buffer->size)
+                                 : write_audio(dsf_ctx, buffer->data, buffer->size);
+    if (result == DSDPIPE_OK) {
+        dsf_ctx->frames_written++;
     }
-
-    dsf_ctx->frames_written++;
-    dsf_ctx->bytes_written += written;
-
-    return DSDPIPE_OK;
+    return result;
 }
 
 static int dsf_sink_finalize(void *ctx)
@@ -360,7 +435,7 @@ static int dsf_sink_finalize(void *ctx)
         return DSDPIPE_ERROR_INVALID_ARG;
     }
 
-    return close_current_track(dsf_ctx);
+    return close_current_track(dsf_ctx, false);
 }
 
 static uint32_t dsf_sink_get_capabilities(void *ctx)
@@ -425,6 +500,7 @@ int dsdpipe_sink_dsf_create(dsdpipe_sink_t **sink,
     /* Store configuration */
     ctx->write_id3 = config->opts.dsf.write_id3;
     ctx->track_filename_format = config->track_filename_format;
+    ctx->no_padding = config->opts.dsf.no_padding;
 
     /* Initialize metadata structures */
     dsdpipe_metadata_init(&ctx->track_metadata);

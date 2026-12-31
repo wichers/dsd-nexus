@@ -26,6 +26,7 @@ private slots:
     void initTestCase() { useSettings(m_dir); }
     void readsBothAreas();
     void readsOnlyArea();
+    void readsEditedTexts();
     void computesCompression();
     void readsConvertedFiles_data();
     void readsConvertedFiles();
@@ -101,6 +102,51 @@ void TestDiscInfo::readsOnlyArea()
     info = DiscInfo::read(writeDisc(m_dir, "multichannel.iso", disc), &error);
     QCOMPARE(info.areas.size(), 1);
     QVERIFY(info.area(DSDPIPE_CHANNEL_MULTICHANNEL));
+}
+
+/** An ID3v2.3 tag with texts of less than 100 characters */
+static QByteArray id3Tag(const QList<QPair<QByteArray, QByteArray>> &texts)
+{
+    QByteArray frames;
+    for (const auto &[id, text] : texts) {
+        frames += id + QByteArray(3, '\0') + char(text.size() + 1) + QByteArray(3, '\0') + text;
+    }
+    return QByteArray("ID3\3\0\0\0\0", 8) + char(frames.size() >> 7) + char(frames.size() & 0x7f)
+           + frames;
+}
+
+void TestDiscInfo::readsEditedTexts()
+{
+    Disc disc;
+    disc.multichannelTracks = 2;
+    const QString path = writeDisc(m_dir, "edited.iso", disc);
+
+    QFile sidecar(path + ".xml");
+    QVERIFY(sidecar.open(QIODevice::WriteOnly));
+    sidecar.write("<SacdId3Overlay version=\"1\"><Area type=\"stereo\">");
+    for (int i = 1; i <= 2; ++i) {
+        const QByteArray number = QByteArray::number(i);
+        sidecar.write("<Track number=\"" + number + "\"><Id3>"
+                      + id3Tag({{"TIT2", "Edited " + number}, {"TPE1", "Edited artist"},
+                                {"TALB", "Edited album"}}).toBase64()
+                      + "</Id3></Track>");
+    }
+    sidecar.write("</Area></SacdId3Overlay>");
+    sidecar.close();
+
+    QString error;
+    const DiscInfo info = DiscInfo::read(path, &error);
+    QVERIFY2(info.isValid(), qPrintable(error));
+    QCOMPARE(info.title, QString("Edited album"));
+    QCOMPARE(info.catalogNumber, QString("TEST-0001"));
+
+    const AreaInfo *stereo = info.area(DSDPIPE_CHANNEL_STEREO);
+    const AreaInfo *multichannel = info.area(DSDPIPE_CHANNEL_MULTICHANNEL);
+    QVERIFY(stereo && multichannel);
+    QCOMPARE(stereo->tracks.at(1).title, QString("Edited 2"));
+    QCOMPARE(stereo->tracks.at(1).performer, QString("Edited artist"));
+    QCOMPARE(stereo->tracks.at(1).seconds, 1.0);
+    QCOMPARE(multichannel->tracks.at(1).title, QString("Track 2"));
 }
 
 void TestDiscInfo::computesCompression()

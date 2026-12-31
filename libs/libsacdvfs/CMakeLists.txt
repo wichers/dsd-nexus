@@ -53,7 +53,7 @@ target_include_directories(libsacdvfs
 # Link libraries (PUBLIC so consumers of libsacdvfs also link against dependencies)
 target_link_libraries(libsacdvfs
     PUBLIC libsacd libdst
-    PRIVATE sautil dsdid3
+    PRIVATE sautil dsdid3 sacdsidecar
 )
 
 

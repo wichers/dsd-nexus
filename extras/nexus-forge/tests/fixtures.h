@@ -26,6 +26,7 @@ struct Disc {
     int stereoTracks = 2;
     int multichannelTracks = 0;
     unsigned framesPerTrack = 75;   ///< 75 frames are one second
+    unsigned pauseFrames = 0;       ///< Before every track
     unsigned dstFrameSize = 0;      ///< Bytes of unreadable DST frames, 0 for DSD
 };
 

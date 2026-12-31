@@ -105,6 +105,8 @@ Edits of `Disc.iso` are saved in `Disc.iso.xml`:
 - Saving first takes over the tags that others saved. For a track edited by both, the last to save wins.
 - Tags that are not saved yet survive a changed or unreachable image. They are only dropped, with a warning,
   if the image is another disc now.
+- libdsdpipe uses the edited tags when it converts the image, see
+  [Edited tags of an SACD image](LIBDSDPIPE.md#edited-tags-of-an-sacd-image). It only reads the file.
 
 ## Threads
 
@@ -131,7 +133,7 @@ options go in `EXTRA_OPTS` there.
 | `vfs_disc.c` | Reads all names, sizes and tags of an image at once |
 | `vfs_audio.c` | Reads and decodes the audio of an open file |
 | `dsf_layout.c` | Offsets and header of a DSF file; no I/O |
-| `vfs_sidecar.c` | Loads and saves sidecar files |
+| `vfs_sidecar.c` | Loads and saves sidecar files; `libs/libsacdsidecar`, shared with libdsdpipe, parses them |
 | `vfs_source.c` | Lookups and listings in the source directory |
 | `sacd_id3.c` | Makes a tag from the texts of a disc |
 

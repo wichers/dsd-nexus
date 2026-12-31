@@ -58,6 +58,11 @@ OutputOptionsWidget::OutputOptionsWidget(QWidget *parent)
     options->addWidget(createDsdOptions(), 1);
     options->addWidget(createNaming(), 1);
     layout->addLayout(options);
+
+    m_chkKeepPauses = new QCheckBox(tr("Keep pauses between tracks"), this);
+    m_chkKeepPauses->setToolTip(tr("Some discs have sound in the pauses, such as applause. A pause "
+                                   "becomes the end of the track before it."));
+    layout->addWidget(m_chkKeepPauses);
     layout->addLayout(createOutputDir());
 
     const QList<QCheckBox *> checks = findChildren<QCheckBox *>();
@@ -137,6 +142,10 @@ QWidget *OutputOptionsWidget::createDsdOptions()
                                  "player can play them."));
     layout->addWidget(m_chkWriteId3);
     layout->addWidget(m_chkWriteDst);
+    m_chkDsfNoPadding = new QCheckBox(tr("No padding between DSF tracks"), group);
+    m_chkDsfNoPadding->setToolTip(tr("For players that click between tracks. The last milliseconds "
+                                     "of a track move to the start of the next one."));
+    layout->addWidget(m_chkDsfNoPadding);
     layout->addStretch();
     return group;
 }
@@ -194,6 +203,8 @@ void OutputOptionsWidget::setParameters(const DsdPipeParameters &param)
     m_spinFlacCompression->setValue(param.flacCompression);
     m_chkWriteId3->setChecked(param.writeId3);
     m_chkWriteDst->setChecked(param.writeDst);
+    m_chkKeepPauses->setChecked(param.keepPauses);
+    m_chkDsfNoPadding->setChecked(param.dsfNoPadding);
     select(m_cboTrackFormat, param.trackFormat);
     select(m_cboAlbumFormat, param.albumFormat);
     m_editOutputDir->setText(QDir::toNativeSeparators(param.outputDir));
@@ -210,6 +221,8 @@ DsdPipeParameters OutputOptionsWidget::parameters() const
     param.flacCompression = m_spinFlacCompression->value();
     param.writeId3 = m_chkWriteId3->isChecked();
     param.writeDst = m_chkWriteDst->isChecked();
+    param.keepPauses = m_chkKeepPauses->isChecked();
+    param.dsfNoPadding = m_chkDsfNoPadding->isChecked();
     param.trackFormat = m_cboTrackFormat->currentData().toInt();
     param.albumFormat = m_cboAlbumFormat->currentData().toInt();
     param.outputDir = QDir::fromNativeSeparators(m_editOutputDir->text().trimmed());
@@ -231,6 +244,7 @@ void OutputOptionsWidget::updateEnabled()
     m_grpPcm->setEnabled(chosen & (DSD_FORMAT_WAV | DSD_FORMAT_FLAC));
     m_spinFlacCompression->setEnabled(chosen & DSD_FORMAT_FLAC);
     m_chkWriteDst->setEnabled(chosen & (DSD_FORMAT_DSDIFF | DSD_FORMAT_EDIT_MASTER));
+    m_chkDsfNoPadding->setEnabled(chosen & DSD_FORMAT_DSF);
     m_chkWriteId3->setEnabled(chosen & (DSD_FORMAT_DSF | DSD_FORMAT_DSDIFF
                                         | DSD_FORMAT_EDIT_MASTER));
     emit changed();
@@ -263,6 +277,9 @@ DsdPipeParameters OutputOptionsWidget::defaults()
                                            param.flacCompression).toInt();
     param.writeId3 = settings.value("options/default_write_id3", param.writeId3).toBool();
     param.writeDst = settings.value("options/default_write_dst", param.writeDst).toBool();
+    param.keepPauses = settings.value("options/default_keep_pauses", param.keepPauses).toBool();
+    param.dsfNoPadding = settings.value("options/default_dsf_no_padding",
+                                        param.dsfNoPadding).toBool();
     param.trackFormat = settings.value("options/default_track_format", param.trackFormat).toInt();
     param.albumFormat = settings.value("options/default_album_format", param.albumFormat).toInt();
     param.outputDir = settings.value("options/default_output_dir",
@@ -282,6 +299,8 @@ void OutputOptionsWidget::saveDefaults(const DsdPipeParameters &param)
     settings.setValue("options/default_flac_compression", param.flacCompression);
     settings.setValue("options/default_write_id3", param.writeId3);
     settings.setValue("options/default_write_dst", param.writeDst);
+    settings.setValue("options/default_keep_pauses", param.keepPauses);
+    settings.setValue("options/default_dsf_no_padding", param.dsfNoPadding);
     settings.setValue("options/default_track_format", param.trackFormat);
     settings.setValue("options/default_album_format", param.albumFormat);
     settings.setValue("options/default_output_dir", param.outputDir);

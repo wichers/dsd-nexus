@@ -85,6 +85,7 @@ typedef struct dsdpipe_source_dsdiff_ctx_s {
 
     /* State flags */
     bool is_open;                       /**< Whether source is open */
+    bool keep_pauses;                   /**< Whether a track includes the pause after it */
 } dsdpipe_source_dsdiff_ctx_t;
 
 /*============================================================================
@@ -218,6 +219,20 @@ static int parse_tracks_from_markers(dsdpipe_source_dsdiff_ctx_t *ctx)
 
     align_tracks(ctx);
     return DSDPIPE_OK;
+}
+
+/**
+ * @brief End of a track as it is read, with the pause after it if that is kept
+ */
+static uint64_t get_track_end(const dsdpipe_source_dsdiff_ctx_t *ctx, uint8_t track_number)
+{
+    uint64_t end = ctx->tracks[track_number - 1].end_sample;
+
+    if (ctx->keep_pauses && track_number < ctx->track_count &&
+        ctx->tracks[track_number].start_sample > end) {
+        end = ctx->tracks[track_number].start_sample;
+    }
+    return end;
 }
 
 /**
@@ -441,8 +456,9 @@ static int dsdiff_source_seek_track(void *ctx, uint8_t track_number)
     }
 
     const dsdiff_track_info_t *track = &dsdiff_ctx->tracks[track_number - 1];
+    uint64_t end_sample = get_track_end(dsdiff_ctx, track_number);
 
-    if (track->start_sample < track->end_sample) {
+    if (track->start_sample < end_sample) {
         if (dsdiff_ctx->format.type == DSDPIPE_FORMAT_DST) {
             int result = seek_dst_frame(dsdiff_ctx,
                                         track->start_sample / dsdiff_ctx->samples_per_frame);
@@ -457,7 +473,7 @@ static int dsdiff_source_seek_track(void *ctx, uint8_t track_number)
 
     dsdiff_ctx->current_track = track_number;
     dsdiff_ctx->current_sample = track->start_sample;
-    dsdiff_ctx->track_end_sample = track->end_sample;
+    dsdiff_ctx->track_end_sample = end_sample;
 
     return DSDPIPE_OK;
 }
@@ -652,8 +668,11 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
     metadata->track_number = track_number;
     metadata->track_total = dsdiff_ctx->track_count;
 
-    uint64_t sample_count = track->end_sample - track->start_sample;
+    uint64_t end_sample = get_track_end(dsdiff_ctx, track_number);
+    uint64_t sample_count = end_sample - track->start_sample;
     metadata->duration_seconds = (double)sample_count / (double)dsdiff_ctx->format.sample_rate;
+    metadata->pause_seconds = (double)(end_sample - track->end_sample) /
+                              (double)dsdiff_ctx->format.sample_rate;
     metadata->duration_frames = (uint32_t)(sample_count / dsdiff_ctx->samples_per_frame);
     metadata->start_frame = (uint32_t)(track->start_sample / dsdiff_ctx->samples_per_frame);
 
@@ -678,10 +697,15 @@ static int dsdiff_source_get_track_frames(void *ctx, uint8_t track_number,
     }
 
     const dsdiff_track_info_t *track = &dsdiff_ctx->tracks[track_number - 1];
-    uint64_t sample_count = track->end_sample - track->start_sample;
+    uint64_t sample_count = get_track_end(dsdiff_ctx, track_number) - track->start_sample;
     *frames = (sample_count + dsdiff_ctx->samples_per_frame - 1) / dsdiff_ctx->samples_per_frame;
 
     return DSDPIPE_OK;
+}
+
+static void dsdiff_source_set_keep_pauses(void *ctx, bool keep_pauses)
+{
+    ((dsdpipe_source_dsdiff_ctx_t *)ctx)->keep_pauses = keep_pauses;
 }
 
 static void dsdiff_source_destroy(void *ctx)
@@ -710,6 +734,7 @@ static const dsdpipe_source_ops_t s_dsdiff_source_ops = {
     .get_album_metadata = dsdiff_source_get_album_metadata,
     .get_track_metadata = dsdiff_source_get_track_metadata,
     .get_track_frames = dsdiff_source_get_track_frames,
+    .set_keep_pauses = dsdiff_source_set_keep_pauses,
     .destroy = dsdiff_source_destroy
 };
 

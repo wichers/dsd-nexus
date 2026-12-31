@@ -39,6 +39,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include <libdsdpipe/metadata_tags.h>
 #include <libsautil/compat.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
@@ -81,6 +82,7 @@ typedef struct dsdpipe_sink_flac_ctx_s {
 
     /* Metadata for current track */
     FLAC__StreamMetadata *vorbis_comment;
+    FLAC__StreamMetadata *picture;      /**< NULL without a cover */
 #endif
 
     /* Conversion buffer (for converting input PCM to FLAC__int32) */
@@ -295,6 +297,27 @@ static bool add_vorbis_comment(FLAC__StreamMetadata *vc, const char *name,
     return true;
 }
 
+typedef struct {
+    FLAC__StreamMetadata *comments;
+    bool complete;
+} user_texts_t;
+
+/**
+ * @brief Add a user-defined text of an ID3 tag, unless there is a comment with its name
+ */
+static int add_user_text(void *ctx, const char *key, const char *value)
+{
+    user_texts_t *texts = (user_texts_t *)ctx;
+    const char *name = key + 5;
+
+    if (strncmp(key, "TXXX:", 5) == 0 && name[0] &&
+        FLAC__format_vorbiscomment_entry_name_is_legal(name) &&
+        FLAC__metadata_object_vorbiscomment_find_entry_from(texts->comments, 0, name) < 0) {
+        texts->complete &= add_vorbis_comment(texts->comments, name, value);
+    }
+    return 0;
+}
+
 /*============================================================================
  * Helper: Build Vorbis comment metadata from dsdpipe_metadata_t
  *============================================================================*/
@@ -366,11 +389,35 @@ static FLAC__StreamMetadata *build_vorbis_comments(
         complete &= add_vorbis_comment(vc, "DISCNUMBER", disc_str);
     }
 
-    if (!complete) {
+    user_texts_t texts = {vc, true};
+    metadata_tags_enumerate(metadata->tags, &texts, add_user_text);
+
+    if (!complete || !texts.complete) {
         FLAC__metadata_object_delete(vc);
         return NULL;
     }
     return vc;
+}
+
+/**
+ * @brief Make the block for the front cover
+ */
+static FLAC__StreamMetadata *build_picture(const dsdpipe_picture_t *picture)
+{
+    FLAC__StreamMetadata *block = FLAC__metadata_object_new(FLAC__METADATA_TYPE_PICTURE);
+    if (!block) {
+        return NULL;
+    }
+
+    block->data.picture.type = FLAC__STREAM_METADATA_PICTURE_TYPE_FRONT_COVER;
+    /* Copied, because the functions take data that is not const */
+    if (!FLAC__metadata_object_picture_set_mime_type(block, (char *)picture->mime_type, true) ||
+        !FLAC__metadata_object_picture_set_data(block, (FLAC__byte *)picture->data,
+                                                (FLAC__uint32)picture->size, true)) {
+        FLAC__metadata_object_delete(block);
+        return NULL;
+    }
+    return block;
 }
 
 /*============================================================================
@@ -443,6 +490,10 @@ static int close_encoder(dsdpipe_sink_flac_ctx_t *ctx)
     if (ctx->vorbis_comment) {
         FLAC__metadata_object_delete(ctx->vorbis_comment);
         ctx->vorbis_comment = NULL;
+    }
+    if (ctx->picture) {
+        FLAC__metadata_object_delete(ctx->picture);
+        ctx->picture = NULL;
     }
 
     return result;
@@ -572,11 +623,16 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
     /* Set total samples if known (enables seeking) */
     FLAC__stream_encoder_set_total_samples_estimate(flac_ctx->encoder, 0);
 
-    /* Build and set Vorbis comment metadata */
+    /* Build and set the Vorbis comments and the cover */
     flac_ctx->vorbis_comment = build_vorbis_comments(metadata, track_number);
-    FLAC__StreamMetadata *metadata_array[1] = { flac_ctx->vorbis_comment };
-    if (!flac_ctx->vorbis_comment ||
-        !FLAC__stream_encoder_set_metadata(flac_ctx->encoder, metadata_array, 1)) {
+    const bool has_picture = metadata && metadata->picture.data;
+    if (has_picture) {
+        flac_ctx->picture = build_picture(&metadata->picture);
+    }
+    FLAC__StreamMetadata *metadata_array[2] = { flac_ctx->vorbis_comment, flac_ctx->picture };
+    if (!flac_ctx->vorbis_comment || (has_picture && !flac_ctx->picture) ||
+        !FLAC__stream_encoder_set_metadata(flac_ctx->encoder, metadata_array,
+                                           has_picture ? 2 : 1)) {
         sa_free(output_path);
         close_encoder(flac_ctx);
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
