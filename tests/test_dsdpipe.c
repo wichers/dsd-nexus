@@ -1037,38 +1037,55 @@ typedef struct {
     uint32_t stop;
 } position_t;
 
-static uint32_t marker_frame(const dsdiff_marker_t *marker)
+static uint64_t marker_time(const dsdiff_marker_t *marker)
 {
     uint64_t seconds = marker->time.hours * 3600u + marker->time.minutes * 60u +
                        marker->time.seconds;
-    uint64_t samples = seconds * DSD64_RATE + marker->time.samples;
-
-    assert_int_equal(samples % (DSD64_RATE / FRAME_RATE), 0);
-    return (uint32_t)(samples / (DSD64_RATE / FRAME_RATE));
+    return seconds * DSD64_RATE + marker->time.samples;
 }
 
+static void assert_marker(dsdiff_t *file, int index, dsdiff_mark_type_t type, uint32_t frame)
+{
+    const int32_t frame_samples = DSD64_RATE / FRAME_RATE;
+    dsdiff_marker_t marker = {0};
+
+    assert_int_equal(dsdiff_get_dsd_marker(file, index, &marker), DSDIFF_SUCCESS);
+    assert_int_equal(marker.mark_type, type);
+    assert_int_equal(marker.mark_channel, DSDIFF_MARK_CHANNEL_ALL);
+    assert_int_equal(marker_time(&marker) + marker.offset, (uint64_t)frame * frame_samples);
+    assert_int_equal(marker.offset % frame_samples, 0);
+    /* Sadie warns about an old Edit Master if there is no offset */
+    assert_int_not_equal(marker.offset, 0);
+    sa_free(marker.marker_text);
+}
+
+/**
+ * The rules for an Edited Master in the DSDIFF specification: an ID, a start time,
+ * and no two markers at the same time except for ProgramStart
+ */
 static void assert_markers(const char *path, const position_t *tracks, int count)
 {
     dsdiff_t *file = NULL;
-    int marker_count = 0, starts = 0, stops = 0;
+    dsdiff_timecode_t start;
+    char id[64] = "";
+    uint32_t id_size = sizeof(id);
+    int marker_count = 0, index = 0;
 
     assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
     assert_int_equal(dsdiff_open(file, path), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_emid(file, &id_size, id), DSDIFF_SUCCESS);
+    assert_true(strlen(id) > 0);
+    assert_int_equal(dsdiff_get_start_timecode(file, &start), DSDIFF_SUCCESS);
+    assert_int_equal(start.hours + start.minutes + start.seconds + start.samples, 0);
+
     assert_int_equal(dsdiff_get_dsd_marker_count(file, &marker_count), DSDIFF_SUCCESS);
-    for (int i = 0; i < marker_count; i++) {
-        dsdiff_marker_t marker = {0};
-        assert_int_equal(dsdiff_get_dsd_marker(file, i, &marker), DSDIFF_SUCCESS);
-        if (marker.mark_type == DSDIFF_MARK_TRACK_START) {
-            assert_true(starts < count);
-            assert_int_equal(marker_frame(&marker), tracks[starts++].start);
-        } else if (marker.mark_type == DSDIFF_MARK_TRACK_STOP) {
-            assert_true(stops < count);
-            assert_int_equal(marker_frame(&marker), tracks[stops++].stop);
-        }
-        sa_free(marker.marker_text);
+    assert_marker(file, index++, DSDIFF_MARK_PROGRAM_START, 0);
+    for (int i = 0; i < count; i++) {
+        assert_marker(file, index++, DSDIFF_MARK_TRACK_START, tracks[i].start);
+        if (i == count - 1 || tracks[i].stop < tracks[i + 1].start)
+            assert_marker(file, index++, DSDIFF_MARK_TRACK_STOP, tracks[i].stop);
     }
-    assert_int_equal(starts, count);
-    assert_int_equal(stops, count);
+    assert_int_equal(index, marker_count);
     dsdiff_close(file);
 }
 
@@ -1118,6 +1135,33 @@ static void check_cue(const char *selection, bool keep_pauses, const position_t 
 
     assert_markers(EDIT_MASTER, tracks, count);
     assert_cue("album.cue", tracks, count);
+}
+
+static void read_edit_master_id(const char *selection, char *id, uint32_t size)
+{
+    dsdiff_t *file = NULL;
+    dsdpipe_t *pipe = open_sacd(DSDPIPE_CHANNEL_STEREO);
+
+    assert_int_equal(dsdpipe_select_tracks_str(pipe, selection), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "master", false, true, false), DSDPIPE_OK);
+    run_and_destroy(pipe);
+    assert_int_equal(dsdiff_new(&file), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_open(file, EDIT_MASTER), DSDIFF_SUCCESS);
+    assert_int_equal(dsdiff_get_emid(file, &size, id), DSDIFF_SUCCESS);
+    dsdiff_close(file);
+}
+
+static void test_edit_master_id(void **state)
+{
+    char all[64], again[64], two[64];
+    (void)state;
+
+    write_paused_disc(FRAME_FORMAT_DSD_3_IN_14);
+    read_edit_master_id("all", all, sizeof(all));
+    read_edit_master_id("all", again, sizeof(again));
+    read_edit_master_id("1,3", two, sizeof(two));
+    assert_string_equal(all, again);
+    assert_string_not_equal(all, two);
 }
 
 static void test_cue_of_all_tracks(void **state)
@@ -1565,6 +1609,7 @@ int main(void)
         pipe_test(test_damage_around_a_track_is_not_counted),
         pipe_test(test_unreadable_sacd_frames_become_silence),
         pipe_test(test_sacd_track_that_is_gone_is_an_error),
+        pipe_test(test_edit_master_id),
         pipe_test(test_cue_of_all_tracks),
         pipe_test(test_cue_of_selected_tracks),
         pipe_test(test_cue_of_track_files),

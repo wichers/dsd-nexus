@@ -60,7 +60,8 @@ typedef struct dsdpipe_sink_dsdiff_ctx_s {
 
     /* Sample position tracking (for edit master markers) */
     uint64_t current_sample;            /**< Current sample position */
-    uint64_t track_start_sample;        /**< Track start sample position */
+    bool stop_pending;                  /**< The last track ended here, without a pause */
+    uint64_t id_hash;                   /**< Of what the Edited Master ID identifies */
 
     /* Album metadata (cached for DIIN) */
     dsdpipe_metadata_t album_metadata; /**< Cached album metadata */
@@ -73,7 +74,6 @@ typedef struct dsdpipe_sink_dsdiff_ctx_s {
     uint64_t frames_written;            /**< Total frames written */
     uint64_t bytes_written;             /**< Total bytes written */
     uint64_t tracks_written;            /**< Total tracks written */
-    uint64_t markers_added;             /**< Total markers added */
 
     /* State flags */
     bool is_open;                       /**< Whether sink is open */
@@ -250,75 +250,97 @@ static int add_standard_comments(dsdiff_t *handle, const dsdpipe_metadata_t *met
     return dsdiff_add_comment(handle, &comment);
 }
 
-static int add_marker(dsdiff_t *handle, const dsdiff_marker_t *marker)
+/** @brief FNV-1a hash of some more bytes */
+static uint64_t hash_bytes(uint64_t hash, const void *data, size_t size)
 {
-    return (dsdiff_add_dsd_marker(handle, marker) == DSDIFF_SUCCESS)
+    const uint8_t *bytes = (const uint8_t *)data;
+
+    for (size_t i = 0; i < size; i++) {
+        hash = (hash ^ bytes[i]) * UINT64_C(0x100000001b3);
+    }
+    return hash;
+}
+
+static uint64_t hash_text(uint64_t hash, const char *text)
+{
+    /* With the terminator, so that "a", "bc" differs from "ab", "c" */
+    return text ? hash_bytes(hash, text, strlen(text) + 1) : hash_bytes(hash, "", 1);
+}
+
+static uint64_t hash_number(uint64_t hash, uint64_t number)
+{
+    char text[24];
+
+    snprintf(text, sizeof(text), "%llu", (unsigned long long)number);
+    return hash_text(hash, text);
+}
+
+/**
+ * @brief Add a marker (edit master mode)
+ *
+ * The time is one frame late and the offset takes that back. Authoring programs
+ * see markers without an offset as those of an old Edit Master, and warn about it.
+ */
+static int add_marker(dsdpipe_sink_dsdiff_ctx_t *ctx, dsdiff_mark_type_t type,
+                      uint64_t sample_pos, const char *text)
+{
+    const uint32_t frame_samples = ctx->format.sample_rate / ctx->format.frame_rate;
+    dsdiff_marker_t marker = {0};
+
+    samples_to_timecode(sample_pos + frame_samples, ctx->format.sample_rate, &marker.time);
+    marker.offset = -(int32_t)frame_samples;
+    marker.mark_type = type;
+    marker.mark_channel = DSDIFF_MARK_CHANNEL_ALL;
+    marker.track_flags = DSDIFF_TRACK_FLAG_NONE;
+    if (text && text[0]) {
+        marker.text_length = (uint32_t)strlen(text);
+        marker.marker_text = (char *)text;
+    }
+
+    ctx->id_hash = hash_number(ctx->id_hash, type);
+    ctx->id_hash = hash_number(ctx->id_hash, sample_pos);
+    ctx->id_hash = hash_text(ctx->id_hash, text);
+
+    return (dsdiff_add_dsd_marker(ctx->dsdiff_handle, &marker) == DSDIFF_SUCCESS)
            ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
 }
 
 /**
- * @brief Add PROGRAM_START marker at position 0 (edit master mode)
+ * @brief Add what an Edit Master needs in front of its first track
  */
-static int add_program_start_marker(dsdiff_t *handle)
+static int begin_edit_master(dsdpipe_sink_dsdiff_ctx_t *ctx)
 {
-    dsdiff_marker_t marker = {0};
+    ctx->id_hash = UINT64_C(0xcbf29ce484222325);
+    ctx->id_hash = hash_text(ctx->id_hash, ctx->album_metadata.album_artist);
+    ctx->id_hash = hash_text(ctx->id_hash, ctx->album_metadata.album_title);
+    ctx->id_hash = hash_text(ctx->id_hash, ctx->album_metadata.catalog_number);
+    ctx->id_hash = hash_number(ctx->id_hash, ctx->format.channel_count);
+    ctx->id_hash = hash_number(ctx->id_hash, ctx->format.sample_rate);
+    ctx->id_hash = hash_number(ctx->id_hash, get_audio_type(&ctx->format, ctx->write_dst));
 
-    marker.time.hours = 0;
-    marker.time.minutes = 0;
-    marker.time.seconds = 0;
-    marker.time.samples = 0;
-    marker.mark_type = DSDIFF_MARK_PROGRAM_START;
-    marker.mark_channel = DSDIFF_MARK_CHANNEL_ALL;
-    marker.track_flags = DSDIFF_TRACK_FLAG_NONE;
-    marker.offset = 0;
-    marker.text_length = 0;
-    marker.marker_text = NULL;
-
-    return add_marker(handle, &marker);
+    return add_marker(ctx, DSDIFF_MARK_PROGRAM_START, 0, NULL);
 }
 
 /**
- * @brief Add TRACK_START marker (edit master mode)
+ * @brief Add the end of the last track and the Edited Master ID
+ *
+ * The ID depends only on the contents, so that converting again gives the same file.
  */
-static int add_track_start_marker(dsdiff_t *handle, uint64_t sample_pos,
-                                   uint32_t sample_rate, const char *track_title)
+static int end_edit_master(dsdpipe_sink_dsdiff_ctx_t *ctx)
 {
-    dsdiff_marker_t marker = {0};
+    char id[17];
 
-    samples_to_timecode(sample_pos, sample_rate, &marker.time);
-    marker.mark_type = DSDIFF_MARK_TRACK_START;
-    marker.mark_channel = DSDIFF_MARK_CHANNEL_ALL;
-    marker.track_flags = DSDIFF_TRACK_FLAG_NONE;
-    marker.offset = 0;
-
-    if (track_title && track_title[0]) {
-        marker.text_length = (uint32_t)strlen(track_title);
-        marker.marker_text = (char *)track_title;
-    } else {
-        marker.text_length = 0;
-        marker.marker_text = NULL;
+    if (ctx->stop_pending) {
+        ctx->stop_pending = false;
+        int result = add_marker(ctx, DSDIFF_MARK_TRACK_STOP, ctx->current_sample, NULL);
+        if (result != DSDPIPE_OK) {
+            return result;
+        }
     }
 
-    return add_marker(handle, &marker);
-}
-
-/**
- * @brief Add TRACK_STOP marker (edit master mode)
- */
-static int add_track_stop_marker(dsdiff_t *handle, uint64_t sample_pos,
-                                  uint32_t sample_rate)
-{
-    dsdiff_marker_t marker = {0};
-
-    samples_to_timecode(sample_pos, sample_rate, &marker.time);
-    marker.mark_type = DSDIFF_MARK_TRACK_STOP;
-    marker.mark_channel = DSDIFF_MARK_CHANNEL_ALL;
-    marker.track_flags = DSDIFF_TRACK_FLAG_NONE;
-    marker.offset = 0;
-    marker.text_length = 0;
-    marker.marker_text = NULL;
-
-    return add_marker(handle, &marker);
+    snprintf(id, sizeof(id), "%016llx", (unsigned long long)ctx->id_hash);
+    return (dsdiff_set_emid(ctx->dsdiff_handle, id) == DSDIFF_SUCCESS)
+           ? DSDPIPE_OK : DSDPIPE_ERROR_FILE_WRITE;
 }
 
 /**
@@ -330,6 +352,7 @@ static int close_file(dsdpipe_sink_dsdiff_ctx_t *ctx)
         return DSDPIPE_OK;
     }
 
+    int master_result = ctx->edit_master ? end_edit_master(ctx) : DSDPIPE_OK;
     int finalize_result = dsdiff_finalize(ctx->dsdiff_handle);
     int close_result = dsdiff_close(ctx->dsdiff_handle);
 
@@ -339,7 +362,7 @@ static int close_file(dsdpipe_sink_dsdiff_ctx_t *ctx)
     if (finalize_result != DSDIFF_SUCCESS || close_result != DSDIFF_SUCCESS) {
         return DSDPIPE_ERROR_FILE_WRITE;
     }
-    return DSDPIPE_OK;
+    return master_result;
 }
 
 /** @brief The ID3 tag of a file, not of one of its tracks */
@@ -395,6 +418,12 @@ static int create_dsdiff_file(dsdpipe_sink_dsdiff_ctx_t *ctx, const char *filena
 
     /* Determine audio type */
     audio_type = get_audio_type(&ctx->format, ctx->write_dst);
+
+    if (ctx->edit_master) {
+        /* Can only be set before the file is created */
+        const dsdiff_timecode_t start = {0};
+        dsdiff_set_start_timecode(ctx->dsdiff_handle, &start);
+    }
 
     /* Create DSDIFF file */
     result = dsdiff_create(ctx->dsdiff_handle, filename, audio_type,
@@ -479,9 +508,8 @@ static int dsdiff_sink_open(void *ctx, const char *path,
     dsdiff_ctx->frames_written = 0;
     dsdiff_ctx->bytes_written = 0;
     dsdiff_ctx->tracks_written = 0;
-    dsdiff_ctx->markers_added = 0;
     dsdiff_ctx->current_sample = 0;
-    dsdiff_ctx->track_start_sample = 0;
+    dsdiff_ctx->stop_pending = false;
 
     /* Cache album metadata */
     if (metadata) {
@@ -507,11 +535,10 @@ static int dsdiff_sink_open(void *ctx, const char *path,
             return result;
         }
 
-        result = add_program_start_marker(dsdiff_ctx->dsdiff_handle);
+        result = begin_edit_master(dsdiff_ctx);
         if (result != DSDPIPE_OK) {
             return result;
         }
-        dsdiff_ctx->markers_added++;
     }
 
     dsdiff_ctx->is_open = true;
@@ -569,18 +596,13 @@ static int dsdiff_sink_track_start(void *ctx, uint8_t track_number,
     }
 
     if (dsdiff_ctx->edit_master) {
-        /* Edit master mode: add TRACK_START marker */
-        dsdiff_ctx->track_start_sample = dsdiff_ctx->current_sample;
-
-        const char *title = metadata ? metadata->track_title : NULL;
-        result = add_track_start_marker(dsdiff_ctx->dsdiff_handle,
-                                        dsdiff_ctx->track_start_sample,
-                                        dsdiff_ctx->format.sample_rate,
-                                        title);
+        /* This also ends the track before it: two markers may not have the same time */
+        dsdiff_ctx->stop_pending = false;
+        result = add_marker(dsdiff_ctx, DSDIFF_MARK_TRACK_START, dsdiff_ctx->current_sample,
+                            metadata ? metadata->track_title : NULL);
         if (result != DSDPIPE_OK) {
             return result;
         }
-        dsdiff_ctx->markers_added++;
         dsdiff_ctx->track_is_open = true;
     } else {
         /* Per-track mode: create new file */
@@ -621,13 +643,16 @@ static int dsdiff_sink_track_end(void *ctx, uint8_t track_number)
 
     int result;
     if (dsdiff_ctx->edit_master) {
-        /* Edit master mode: add TRACK_STOP marker, before a kept pause */
+        /* A kept pause belongs to the track, but comes after its TRACK_STOP marker */
         uint64_t pause_samples = (uint64_t)llround(dsdiff_ctx->track_metadata.pause_seconds *
                                                    dsdiff_ctx->format.sample_rate);
-        result = add_track_stop_marker(dsdiff_ctx->dsdiff_handle,
-                                       dsdiff_ctx->current_sample - pause_samples,
-                                       dsdiff_ctx->format.sample_rate);
-        dsdiff_ctx->markers_added++;
+        result = DSDPIPE_OK;
+        if (pause_samples > 0) {
+            result = add_marker(dsdiff_ctx, DSDIFF_MARK_TRACK_STOP,
+                                dsdiff_ctx->current_sample - pause_samples, NULL);
+        } else {
+            dsdiff_ctx->stop_pending = true;
+        }
         dsdiff_ctx->track_is_open = false;
 
         /* Write per-track ID3 tag if enabled */

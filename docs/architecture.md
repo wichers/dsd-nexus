@@ -94,6 +94,7 @@ Two daemons test it, on Linux only:
 ## Test discs
 
 - `tests/iso_builder.c` makes small discs in memory. Most tests use it.
+- `tests/sadie/` has discs that the authoring software Sadie made of our Edit Masters. Its `README.md` tells how.
 - `tests/sacd-spec/` has images from another project with published checksums of their audio. Its `README.md`
   says what is checked with them and what differs from real discs.
 

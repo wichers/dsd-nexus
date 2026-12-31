@@ -1,4 +1,4 @@
-# Unpacks the images of tests/sacd-spec and lists their names, for tests/test_spec_images.c
+# Unpacks the images of tests/sacd-spec or tests/sadie and lists their names in names.txt
 #
 #   cmake -DARCHIVE=<images.tar.xz> -DDESTINATION=<directory> -P unpack_test_images.cmake
 

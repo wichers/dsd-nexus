@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 ### Changed for programs that use the libraries
 
@@ -89,6 +89,8 @@
   dither, which distorts quiet passages.
 - **WAV with more than two channels:** the file did not say which speaker a channel belongs to, so that
   players had to guess.
+- **Edit Master:** Sadie and other SACD authoring software refused the file, because it had no Edited Master
+  ID and two markers at the same time between tracks. It now follows the DSDIFF specification.
 - **Edit Master:** a text in the tag of a track is no longer hidden by the same text in the tag of the album.
 
 ## 0.3.3
