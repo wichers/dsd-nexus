@@ -1,3 +1,9 @@
+sacd-vfs (0.5.4-1) unstable; urgency=medium
+
+  * New release of DSD-Nexus, without changes to sacd-vfs
+
+ -- Alexander Wichers <sander.wichers@gmail.com>  Fri, 01 Jan 2027 18:31:37 +0000
+
 sacd-vfs (0.5.3-1) unstable; urgency=medium
 
   * New release of DSD-Nexus, without changes to sacd-vfs
