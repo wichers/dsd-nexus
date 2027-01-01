@@ -395,9 +395,11 @@ static int dsf_source_get_track_metadata(void *ctx, uint8_t track_number,
         return result;
     }
 
-    /* Set track-specific fields */
-    metadata->track_number = 1;
-    metadata->track_total = 1;
+    /* The file is one track of an album, and its tag can tell which */
+    if (metadata->track_number == 0) {
+        metadata->track_number = 1;
+        metadata->track_total = 1;
+    }
 
     /* Get duration */
     result = dsf_get_duration(dsf_ctx->dsf, &duration);

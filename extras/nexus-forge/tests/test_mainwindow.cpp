@@ -56,6 +56,7 @@ private slots:
     void explainsUnreadableFile();
     void explainsEmptyFolder();
     void copiesAndConverts();
+    void readsReplacedImageAgain();
     void showsLooseFilesAsOneAlbum();
     void selectsNeighbourAfterClosing();
     void asksBeforeItCloses();
@@ -85,16 +86,7 @@ private:
         QVERIFY(enter.isAccepted());
         QCoreApplication::sendEvent(m_window.data(), &drop);
         QVERIFY(opened.count() == 1 || opened.wait(30000));
-        QTRY_VERIFY(!isReading());
-    }
-
-    bool isReading() const
-    {
-        for (int row = 0; row < m_session->library.count(); ++row) {
-            if (m_session->library.at(row).state == Album::Reading)
-                return true;
-        }
-        return false;
+        QTRY_VERIFY(!m_session->library.isReading());
     }
 
     template<typename Widget> Widget *find(const char *name) const
@@ -314,7 +306,7 @@ void TestMainWindow::explainsUnreadableFile()
     contents.title = "Complete";
     writeDisc(*m_dir, "broken.iso", contents);
     click("readAgain");
-    QTRY_VERIFY(!isReading());
+    QTRY_VERIFY(!m_session->library.isReading());
     QCOMPARE(textOf("title"), QString("Complete"));
     QVERIFY(find<QPushButton>("convert")->isVisible());
 }
@@ -337,7 +329,7 @@ void TestMainWindow::copiesAndConverts()
     QTimer::singleShot(0, this, [&] {
         auto *dialog = m_window->findChild<QDialog *>();
         QVERIFY(dialog);
-        dialog->findChild<QLineEdit *>("path")->setText(copy);
+        dialog->findChild<QLineEdit *>("path")->setText(m_dir->filePath("copy"));
         dialog->accept();
     });
     find<QAction>("copyAlbum")->trigger();
@@ -354,6 +346,19 @@ void TestMainWindow::copiesAndConverts()
     QCOMPARE(notified.count(), 2);
     QVERIFY(!find<QPushButton>("cancelCopy")->isVisible());
     QVERIFY(find<QAction>("closeAlbum")->isEnabled());
+}
+
+void TestMainWindow::readsReplacedImageAgain()
+{
+    const QString first = disc("First");
+    const QString second = disc("Second");
+    open({second, first});
+    QCOMPARE(m_session->library.at(0).name(), QString("Second"));
+    m_session->copyAlbum(m_session->library.at(1).id, second);
+    QTRY_VERIFY_WITH_TIMEOUT(!m_session->copier.isCopying(), 60000);
+    QTRY_VERIFY(!m_session->library.isReading());
+    QCOMPARE(m_session->library.count(), 2);
+    QCOMPARE(m_session->library.at(0).name(), QString("First"));
 }
 
 /** Each file is an entry until its tags are read */

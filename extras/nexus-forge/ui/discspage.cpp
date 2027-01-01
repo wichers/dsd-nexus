@@ -37,6 +37,12 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+namespace {
+
+constexpr int REFRESH_INTERVAL_MS = 100;
+
+} // namespace
+
 DiscsPage::DiscsPage(Session &session, QWidget *parent)
     : QWidget(parent)
     , m_session(session)
@@ -55,6 +61,9 @@ DiscsPage::DiscsPage(Session &session, QWidget *parent)
     layout->addWidget(m_pages, 1);
     layout->addWidget(m_copyStrip);
     layout->addWidget(m_convertStrip);
+    m_later.setSingleShot(true);
+    m_later.setInterval(REFRESH_INTERVAL_MS);
+    connect(&m_later, &QTimer::timeout, this, &DiscsPage::refresh);
     createActions();
     connectAll();
     refresh();
@@ -119,7 +128,7 @@ void DiscsPage::connectAll()
 
     connect(&library, &QAbstractItemModel::dataChanged, this, [this, &library](const QModelIndex &index) {
         if (m_ids.contains(library.at(index.row()).id))
-            refresh();
+            refreshSoon();
     });
     connect(&m_session.discPlayer, &DiscPlayer::trackChanged, this, &DiscsPage::refreshPlaying);
     connect(&m_session.player, &Player::stateChanged, this, &DiscsPage::refreshPlaying);
@@ -150,7 +159,16 @@ void DiscsPage::fillConvertMenu(QMenu *menu)
 void DiscsPage::setAlbums(const QList<int> &ids)
 {
     m_ids = ids;
-    refresh();
+    refreshSoon();
+}
+
+/** A folder can have thousands of files. The list of their albums does not follow each one that is read. */
+void DiscsPage::refreshSoon()
+{
+    if (m_ids.size() < 2 || !m_session.library.isReading())
+        refresh();
+    else if (!m_later.isActive())
+        m_later.start();
 }
 
 QList<const Album *> DiscsPage::shownAlbums() const
@@ -345,7 +363,7 @@ void DiscsPage::addTasks(bool startsNow)
 bool DiscsPage::leaveOutDuplicates(QList<DsdPipeParameters> *tasks)
 {
     const auto isPending = [this](const DsdPipeParameters &task) {
-        return m_session.queue.pending(task.source, task.channelType) != nullptr;
+        return m_session.queue.isPending(task);
     };
     QStringList names;
     for (const DsdPipeParameters &task : std::as_const(*tasks)) {

@@ -9,6 +9,8 @@
  */
 
 #include "fixtures.h"
+#include "pipeline/album.h"
+#include "pipeline/albumfolder.h"
 #include "pipeline/conversionqueue.h"
 #include "pipeline/outputsettings.h"
 #include "ui/outputoptionswidget.h"
@@ -33,6 +35,8 @@ private slots:
     }
     void convertsToAlbumFolder();
     void convertsBothAreasToOneAlbumFolder();
+    void convertsTrackFilesToOneAlbumFolder();
+    void keepsTrackFilesWithEqualNames();
     void continuesAfterFailure();
     void retriesOnlyFailedTasks();
     void convertsInListOrder();
@@ -65,6 +69,17 @@ private:
                                              outputFolder);
         QFile::remove(param.source);
         return param;
+    }
+
+    /** Tasks of an album that is made of these files */
+    QList<DsdPipeParameters> tasksOfFiles(const QStringList &files, uint32_t formats)
+    {
+        Album album;
+        album.state = Album::Ready;
+        album.channelTypes = {DSDPIPE_CHANNEL_STEREO};
+        for (const QString &file : files)
+            album.sources << Album::Source{file, task(*m_dir, file, formats).disc, {}};
+        return album.tasks(task(*m_dir, files.first(), formats));
     }
 
     static bool convertAll(ConversionQueue &queue)
@@ -115,7 +130,7 @@ void TestConversionQueue::convertsBothAreasToOneAlbumFolder()
     /* DST frames are copied as they are, because the disc has none that can be decoded */
     DsdPipeParameters stereo = task(*m_dir, writeDisc(*m_dir, "a.iso", disc), DSD_FORMAT_DSDIFF);
     stereo.writeDst = true;
-    stereo.albumFolder = std::make_shared<AlbumFolder>();
+    stereo.albumFolder = std::make_shared<AlbumFolder>(true, false);
     DsdPipeParameters multichannel = stereo;
     multichannel.channelType = DSDPIPE_CHANNEL_MULTICHANNEL;
     DsdPipeParameters elsewhere = multichannel;
@@ -133,7 +148,7 @@ void TestConversionQueue::convertsBothAreasToOneAlbumFolder()
     QCOMPARE(folder(0), album + "/Stereo");
     QCOMPARE(folder(1), album + "/Multi-channel");
     /* Converted again, without touching the first files */
-    QCOMPARE(folder(2), album + "/Stereo (1)");
+    QCOMPARE(folder(2), album + " (1)/Stereo");
     QVERIFY(folder(3).startsWith(elsewhere.outputDir + '/'));
     QVERIFY(folder(3).endsWith("/Multi-channel"));
 }
@@ -421,6 +436,67 @@ void TestConversionQueue::stopsWithoutTheCopy()
     queue.clear();
 }
 
+void TestConversionQueue::convertsTrackFilesToOneAlbumFolder()
+{
+    Disc disc;
+    disc.stereoTracks = 3;
+    const QStringList files = writeTracks(*m_dir, "files", disc);
+    ConversionQueue queue;
+    queue.add(tasksOfFiles(files, DSD_FORMAT_DSF | DSD_FORMAT_CUE));
+    QCOMPARE(queue.count(), 3);
+    const auto hide = [&](bool isHidden) {
+        const QString hidden = files.at(1) + ".hidden";
+        return isHidden ? QFile::rename(files.at(1), hidden) : QFile::rename(hidden, files.at(1));
+    };
+    const auto names = [](const QStringList &paths) {
+        QStringList result;
+        for (const QString &path : paths)
+            result << QFileInfo(path).fileName();
+        return result;
+    };
+    QVERIFY(hide(true));
+    QVERIFY(convertAll(queue));
+    QCOMPARE(queue.countOf(ConversionTask::Failed), 1);
+
+    /* The file that failed joins the others, with the number of its tag */
+    QVERIFY(hide(false));
+    QSignalSpy stopped(&queue, &ConversionQueue::stopped);
+    queue.retryFailed();
+    QVERIFY(stopped.count() == 1 || stopped.wait(60000));
+    QCOMPARE(queue.countOf(ConversionTask::Finished), 3);
+    const QString folder = queue.at(0).outputPath;
+    QCOMPARE(queue.at(1).outputPath, folder);
+    QCOMPARE(queue.at(2).outputPath, folder);
+    QCOMPARE(names(filesIn(folder, "dsf")), names(files));
+    QCOMPARE(filesIn(folder, "cue").size(), 3);
+
+    /* Converted again, they get a folder together */
+    stopped.clear();
+    queue.retry({0, 1, 2});
+    QVERIFY(stopped.count() == 1 || stopped.wait(60000));
+    QCOMPARE(queue.countOf(ConversionTask::Finished), 3);
+    QCOMPARE(queue.at(0).outputPath, folder + " (1)");
+    QCOMPARE(queue.at(2).outputPath, folder + " (1)");
+    QCOMPARE(filesIn(folder + " (1)", "dsf").size(), 3);
+    QCOMPARE(filesIn(folder, "dsf").size(), 3);
+}
+
+/** Such files have the same number and title in their tags */
+void TestConversionQueue::keepsTrackFilesWithEqualNames()
+{
+    Disc disc;
+    disc.stereoTracks = 1;
+    const QString file = writeTracks(*m_dir, "files", disc).first();
+    const QString other = m_dir->filePath("files/other.dsf");
+    QVERIFY(QFile::copy(file, other));
+
+    ConversionQueue queue;
+    queue.add(tasksOfFiles({file, other}, DSD_FORMAT_DSF));
+    QVERIFY(convertAll(queue));
+    QCOMPARE(queue.countOf(ConversionTask::Finished), 2);
+    QCOMPARE(filesIn(m_dir->filePath("out"), "dsf").size(), 2);
+}
+
 void TestConversionQueue::continuesAfterFailure()
 {
     ConversionQueue queue;
@@ -584,15 +660,23 @@ void TestConversionQueue::tellsHowFarItIs()
 
     /* What ended before the last start does not count */
     queue.add({param, param});
-    QVERIFY(queue.pending(param.source, DSDPIPE_CHANNEL_STEREO));
-    QVERIFY(!queue.pending(param.source, DSDPIPE_CHANNEL_MULTICHANNEL));
+    QVERIFY(queue.isPending(param));
+    DsdPipeParameters other = param;
+    other.channelType = DSDPIPE_CHANNEL_MULTICHANNEL;
+    QVERIFY(!queue.isPending(other));
+    /* A drive can have another disc since */
+    Disc disc;
+    disc.stereoTracks = 3;
+    other = param;
+    other.disc = task(*m_dir, writeDisc(*m_dir, "other.iso", disc), DSD_FORMAT_DSF).disc;
+    QVERIFY(!queue.isPending(other));
     queue.start();
     QCOMPARE(queue.progress().position, 1);
     QCOMPARE(queue.progress().total, 2);
     QSignalSpy stopped(&queue, &ConversionQueue::stopped);
     QVERIFY(stopped.wait(60000));
     QCOMPARE(queue.progress().percent, 100.0);
-    QVERIFY(!queue.pending(param.source, DSDPIPE_CHANNEL_STEREO));
+    QVERIFY(!queue.isPending(param));
     QCOMPARE(queue.countOf(ConversionTask::Finished), 3);
 }
 

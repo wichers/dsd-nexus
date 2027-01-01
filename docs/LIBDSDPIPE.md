@@ -190,7 +190,8 @@ dsdpipe_buffer_unref(buffer);                   // Release (returns to pool auto
 ## Metadata
 
 - All text in `dsdpipe_metadata_t` is UTF-8. Text of a DSDIFF file or tag that is not valid UTF-8 is taken as Latin-1
-- Tracks of a DSDIFF file are numbered by their position. Track numbers in its ID3 tags are not used
+- The track number of a file with one track is that in its ID3 tag, or 1. File names and tags of the output have it too
+- Tracks of a DSDIFF file with more tracks are numbered by their position. Track numbers in its ID3 tags are not used
 - `start_frame` is the position in the source, `duration_*` the length as converted
 
 ### Edited tags of an SACD image

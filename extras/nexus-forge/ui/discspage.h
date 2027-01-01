@@ -19,6 +19,7 @@
 #ifndef UI_DISCSPAGE_H
 #define UI_DISCSPAGE_H
 
+#include <QTimer>
 #include <QWidget>
 
 #include "pipeline/dsdpipeparameters.h"
@@ -65,6 +66,7 @@ private:
     QList<const Album *> shownAlbums() const;
 
     void refresh();
+    void refreshSoon();
     void refreshPlaying();
     void refreshStrip();
     void refreshCopy();
@@ -80,6 +82,7 @@ private:
     Session &m_session;
     QList<int> m_ids;
     DsdPipeParameters m_settings;       ///< For the albums that are added
+    QTimer m_later;
 
     QStackedWidget *m_pages;
     AlbumPage *m_album;

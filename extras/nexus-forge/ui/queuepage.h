@@ -56,12 +56,18 @@ private:
     QLayout *createHead();
     void createTable();
     QList<int> selectedRows() const;
-    /** @brief The selected task, or else the running or first one; -1 without tasks */
+    /** @brief The task whose details are shown: a selected one, or else the running or first one;
+     *         -1 without tasks */
     int currentRow() const;
+    /** @brief The selected tasks, or else the one that is shown */
+    QList<int> commandRows() const;
+    /** @brief Of those, the ones that do not run */
+    QList<int> changeableRows() const;
     void refresh();
 
     void editSettings();
     void changeOutputFolder();
+    void explainUnchanged();
     void openOutputFolder();
     void showTaskMenu(const QPoint &position);
 

@@ -35,6 +35,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QSplitter>
 #include <QToolButton>
@@ -185,7 +186,7 @@ void QueuePage::createActions()
     connect(m_settings, &QAction::triggered, this, &QueuePage::editSettings);
     connect(m_folder, &QAction::triggered, this, &QueuePage::changeOutputFolder);
     connect(m_openFolder, &QAction::triggered, this, &QueuePage::openOutputFolder);
-    connect(m_retry, &QAction::triggered, this, [this] { m_queue.retry(selectedRows()); });
+    connect(m_retry, &QAction::triggered, this, [this] { m_queue.retry(commandRows()); });
     connect(m_remove, &QAction::triggered, this, [this] { m_queue.remove(selectedRows()); });
 }
 
@@ -275,8 +276,19 @@ QList<int> QueuePage::selectedRows() const
     for (const QModelIndex &index : selected)
         rows << index.row();
     std::sort(rows.begin(), rows.end());
-    if (rows.isEmpty() && currentRow() >= 0)
-        rows << currentRow();
+    return rows;
+}
+
+QList<int> QueuePage::commandRows() const
+{
+    const QList<int> selected = selectedRows();
+    return selected.isEmpty() && currentRow() >= 0 ? QList<int>{currentRow()} : selected;
+}
+
+QList<int> QueuePage::changeableRows() const
+{
+    QList<int> rows = commandRows();
+    rows.removeIf([this](int row) { return m_queue.at(row).isActive(); });
     return rows;
 }
 
@@ -325,19 +337,17 @@ void QueuePage::refresh()
     m_clear->setEnabled(count > (m_queue.isBusy() ? 1 : 0));
 
     /* Only while the tasks can be seen, because other pages have commands with the same keys */
-    bool canChange = false;
-    bool canRetry = false;
-    if (isVisible()) {
-        const QList<int> rows = selectedRows();
-        for (const int row : rows) {
-            canChange = canChange || !m_queue.at(row).isActive();
-            canRetry = canRetry || m_queue.at(row).hasEnded();
-        }
-    }
-    for (QAction *action : {m_settings, m_folder, m_remove})
-        action->setEnabled(canChange);
-    m_retry->setEnabled(canRetry);
-    m_openFolder->setEnabled(isVisible() && current >= 0);
+    const bool isShown = isVisible();
+    const QList<int> rows = commandRows();
+    const bool canChange = isShown && !changeableRows().isEmpty();
+    m_settings->setEnabled(canChange);
+    m_folder->setEnabled(canChange);
+    /* After a task was removed, the same key must not remove one that the user did not select */
+    m_remove->setEnabled(canChange && !selectedRows().isEmpty());
+    m_retry->setEnabled(isShown && std::any_of(rows.cbegin(), rows.cend(), [this](int row) {
+        return m_queue.at(row).hasEnded();
+    }));
+    m_openFolder->setEnabled(isShown && current >= 0);
 }
 
 /* === Commands === */
@@ -355,24 +365,34 @@ void QueuePage::showTaskMenu(const QPoint &position)
 
 void QueuePage::editSettings()
 {
-    QList<int> rows = selectedRows();
-    rows.removeIf([this](int row) { return m_queue.at(row).isActive(); });
+    const QList<int> rows = changeableRows();
     if (rows.isEmpty())
         return;
     const QString name = rows.size() == 1 ? m_queue.at(rows.first()).title()
                                           : tr("%1 Tasks").arg(rows.size());
     OutputDialog dialog(name, m_queue.at(rows.first()).param, this);
-    if (dialog.exec() == QDialog::Accepted)
-        m_queue.setSettings(rows, dialog.parameters());
+    if (dialog.exec() == QDialog::Accepted && !m_queue.setSettings(rows, dialog.parameters()))
+        explainUnchanged();
 }
 
 void QueuePage::changeOutputFolder()
 {
-    const QList<int> rows = selectedRows();
+    const QList<int> rows = changeableRows();
+    if (rows.isEmpty())
+        return;
     const QString folder = QFileDialog::getExistingDirectory(this, tr("Select Output Folder"),
                                                              m_queue.at(rows.first()).param.outputDir);
-    if (!folder.isEmpty())
-        m_queue.setOutputFolder(rows, folder);
+    if (!folder.isEmpty() && !m_queue.setOutputFolder(rows, folder))
+        explainUnchanged();
+}
+
+/** The queue goes on while a dialog is open */
+void QueuePage::explainUnchanged()
+{
+    const ConversionTask *running = m_queue.running();
+    QMessageBox::information(this, tr("Task Not Changed"),
+                             tr("The conversion of \"%1\" has started in the meantime, with the settings "
+                                "that it had.").arg(running ? running->title() : QString()));
 }
 
 /** The folder of the album, or the one for all albums if there is nothing yet */

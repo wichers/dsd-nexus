@@ -97,7 +97,19 @@ const Album *DiscPlayer::album() const
 
 int DiscPlayer::track() const
 {
-    return m_player.index();
+    const Album *playing = album();
+    const int index = m_player.index();
+    /* The path of a single source can change, but not its tracks */
+    if (!playing || index < 0 || playing->sources.size() == 1)
+        return index;
+    /* Files that were opened later can be before the one that plays */
+    const PlaylistItem &item = m_player.items().at(index);
+    const QList<Album::Track> tracks = playing->tracks(m_channelType);
+    for (int i = 0; i < tracks.size(); ++i) {
+        if (playing->sources.at(tracks.at(i).source).path == item.path)
+            return i;
+    }
+    return -1;
 }
 
 int DiscPlayer::shownTrack() const
@@ -117,7 +129,7 @@ int DiscPlayer::shownTrack() const
 void DiscPlayer::play(int albumId, int index)
 {
     const Album *album = m_library.album(albumId);
-    if (!album || album->state != Album::Ready)
+    if (!album || album->state != Album::Ready || index >= album->shownTracks().size())
         return;
     const int type = album->shownTracks().at(index).channelType;
     for (const int before : album->channelTypes) {
@@ -169,8 +181,9 @@ void DiscPlayer::followLibrary()
         || (m_player.state() == Player::State::Stopped && isOutdated(*playing));
     if (!needsPlaylist)
         return;
-    const bool hasTrack = track() < playing->tracks(type).size();
-    setAlbum(m_albumId, type, hasTrack ? track() : 0, hasTrack ? m_player.position() : 0.0);
+    const int now = track();
+    const bool hasTrack = now >= 0 && now < playing->tracks(type).size();
+    setAlbum(m_albumId, type, hasTrack ? now : 0, hasTrack ? m_player.position() : 0.0);
 }
 
 void DiscPlayer::stopUsing(const QString &source)

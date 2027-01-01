@@ -96,6 +96,12 @@ void DiscSource::remember(const QString &source)
     QSettings().setValue(RECENT_KEY, sources.mid(0, MAX_RECENT));
 }
 
+bool DiscSource::isAtWork(const QString &source)
+{
+    const QMutexLocker locker(&claims().mutex);
+    return claims().sources.value(source, Use::Listening) == Use::Work;
+}
+
 /* === Claim === */
 
 DiscSource::Claim::Claim(const QString &source, Use use)

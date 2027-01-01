@@ -24,6 +24,8 @@
 #include <QAbstractListModel>
 #include <QThreadPool>
 
+#include <atomic>
+
 /**
  * @brief The albums that are open
  *
@@ -44,12 +46,15 @@ public:
     /** @brief Open what is in a drive or on a server now */
     void openDisc(const QString &source);
     void readAgain(int id);
+    /** @brief A file was written: read it again if it is open */
+    void fileChanged(const QString &path);
     void close(const QList<int> &ids);
 
     int count() const { return static_cast<int>(m_albums.size()); }
     const Album &at(int row) const { return m_albums.at(row); }
     const Album *album(int id) const;       ///< nullptr if it is not open
     int rowOf(int id) const;                ///< -1 if it is not open
+    bool isReading() const;                 ///< Whether any album is
 
     void chooseAreas(int id, const QList<int> &channelTypes);
     /** @param index In Album::shownTracks() */
@@ -89,6 +94,7 @@ private:
     Album *find(int id);
     void notify(int id);
 
+    std::atomic<bool> m_isClosing{false};
     QThreadPool m_reader;
     QThreadPool m_discReader;       ///< A server that does not answer does not hold up files
     QList<Album> m_albums;

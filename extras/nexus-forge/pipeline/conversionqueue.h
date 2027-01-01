@@ -47,6 +47,8 @@ struct ConversionTask {
     bool isActive() const { return status == Running || status == Stopping; }
     bool hasEnded() const { return status == Finished || status == Failed; }
     bool hasProblems() const { return !problems.damaged.isEmpty() || !problems.loud.isEmpty(); }
+    /** @brief Whether it is for this disc in this source */
+    bool converts(const QString &source, const DiscInfo &disc) const;
     QString title() const;
     /** @brief Such as "15% · 3:54 left" or "Finished, too loud" */
     QString stateText() const;
@@ -80,8 +82,8 @@ public:
     const ConversionTask *running() const;
     bool isBusy() const { return m_runningId != 0; }
     Progress progress() const;
-    /** @brief The task of an area that still waits or runs, or nullptr */
-    const ConversionTask *pending(const QString &source, int channelType) const;
+    /** @brief Whether a task for the same area of the same disc still waits or runs */
+    bool isPending(const DsdPipeParameters &param) const;
     /** @brief How far it is, such as "3 of 4 · 9:39 left" or "3 tasks, 1 ended" */
     QString progressText() const;
     /** @brief All tasks in words, such as "3 finished, 1 failed" */
@@ -100,8 +102,9 @@ public:
     void remove(const QList<int> &rows);
     void removeFinished();
     void clear();
-    void setSettings(const QList<int> &rows, const DsdPipeParameters &settings);
-    void setOutputFolder(const QList<int> &rows, const QString &folder);
+    /** @return Whether all could be changed */
+    bool setSettings(const QList<int> &rows, const DsdPipeParameters &settings);
+    bool setOutputFolder(const QList<int> &rows, const QString &folder);
     /** @brief Choose a track of a queued task. The last one cannot be left out. */
     void setTrackChosen(int row, int number, bool isChosen);
 
@@ -132,6 +135,7 @@ private:
     void setProgress(const ConversionProgress &progress);
     void finishTask(DsdConverter::Result result, const QString &error, const AudioProblems &problems);
     template<typename Predicate> void removeIf(Predicate predicate);
+    template<typename Change> bool changeTasks(const QList<int> &rows, Change change);
     void move(const QList<int> &ids, int row);
 
     DsdConverter m_converter;

@@ -246,8 +246,10 @@ Sidebar::Sidebar(DiscLibrary &library, QMenu *openMenu, const AlbumLook &look, Q
     });
     /* What replaces an entry that goes away */
     connect(&m_library, &DiscLibrary::merged, this, [this](int id, int intoId) {
-        if (m_albums->selectionModel()->isRowSelected(m_library.rowOf(id)))
-            m_albums->selectionModel()->select(m_library.index(m_library.rowOf(intoId)), QItemSelectionModel::Select);
+        QItemSelectionModel *selection = m_albums->selectionModel();
+        const QModelIndex album = m_library.index(m_library.rowOf(intoId));
+        if (selection->isRowSelected(m_library.rowOf(id)) && !selection->isSelected(album))
+            selection->select(album, QItemSelectionModel::Select);
     });
     connect(&m_library, &QAbstractItemModel::rowsRemoved, this, [this](const QModelIndex &, int first) {
         if (m_library.count() > 0 && !m_albums->selectionModel()->hasSelection() && !isQueueSelected())
@@ -272,15 +274,19 @@ QList<int> Sidebar::selectedAlbums() const
 
 void Sidebar::selectAlbums(const QList<int> &ids)
 {
-    QItemSelection selection;
-    QModelIndex first;
+    QList<int> rows;
     for (const int id : ids) {
-        const QModelIndex index = m_library.index(m_library.rowOf(id));
-        if (!index.isValid())
-            continue;
-        selection.select(index, index);
-        if (!first.isValid())
-            first = index;
+        if (m_library.rowOf(id) >= 0)
+            rows << m_library.rowOf(id);
+    }
+    const QModelIndex first = rows.isEmpty() ? QModelIndex() : m_library.index(rows.first());
+    /* A selection of thousands of single rows is very slow, one of a few ranges is not */
+    std::sort(rows.begin(), rows.end());
+    QItemSelection selection;
+    for (qsizetype from = 0, to = 0; from < rows.size(); from = to) {
+        while (to < rows.size() && rows.at(to) - rows.at(from) == to - from)
+            ++to;
+        selection.select(m_library.index(rows.at(from)), m_library.index(rows.at(to - 1)));
     }
     {
         const QScopedValueRollback<bool> selecting(m_isSelecting, true);

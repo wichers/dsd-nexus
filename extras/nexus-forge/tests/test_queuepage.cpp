@@ -24,6 +24,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QLabel>
+#include <QMessageBox>
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -56,6 +57,7 @@ private slots:
     void showsTheImportantTask();
     void changesTracksOfQueuedTask();
     void changesSettingsOfSelectedTasks();
+    void explainsTaskThatStartedMeanwhile();
     void showsResults();
     void offersOnlyWhatIsPossible();
     void leavesKeysToOtherPages();
@@ -163,6 +165,35 @@ void TestQueuePage::changesSettingsOfSelectedTasks()
     QCOMPARE(m_queue->at(2).param.outputFormats, uint32_t(DSD_FORMAT_WAV));
 }
 
+void TestQueuePage::explainsTaskThatStartedMeanwhile()
+{
+    m_queue->add({taskOf("First"), taskOf("Second")});
+    select({0, 1});
+    QString explanation;
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = m_page->findChild<OutputDialog *>();
+        QVERIFY(dialog);
+        const QList<QCheckBox *> boxes = dialog->findChildren<QCheckBox *>();
+        for (QCheckBox *box : boxes) {
+            if (box->text() == "WAV")
+                box->click();
+        }
+        m_queue->start();
+        QTimer::singleShot(0, this, [&] {
+            auto *box = m_page->findChild<QMessageBox *>();
+            QVERIFY(box);
+            explanation = box->text();
+            box->accept();
+        });
+        dialog->accept();
+    });
+    action("taskSettings")->trigger();
+    QVERIFY(explanation.contains("First"));
+    QCOMPARE(m_queue->at(0).param.outputFormats, uint32_t(DSD_FORMAT_DSF));
+    QCOMPARE(m_queue->at(1).param.outputFormats, uint32_t(DSD_FORMAT_DSF | DSD_FORMAT_WAV));
+    QTRY_VERIFY_WITH_TIMEOUT(!m_queue->isBusy(), 60000);
+}
+
 void TestQueuePage::showsResults()
 {
     DsdPipeParameters damaged = taskOf("Damaged");
@@ -197,7 +228,7 @@ void TestQueuePage::offersOnlyWhatIsPossible()
     m_queue->add({taskOf("First"), taskOf("Second")});
     QVERIFY(action("startQueue")->isEnabled());
     QVERIFY(!action("stopQueue")->isEnabled());
-    QVERIFY(action("removeTask")->isEnabled());
+    QVERIFY(!action("removeTask")->isEnabled());
     QVERIFY(!action("retryTask")->isEnabled());
 
     m_queue->start();       /* The end is reported by the event loop, which does not run yet */
@@ -210,6 +241,7 @@ void TestQueuePage::offersOnlyWhatIsPossible()
     QVERIFY(action("removeTask")->isEnabled());
     action("removeTask")->trigger();
     QCOMPARE(m_queue->count(), 1);
+    QVERIFY(!action("removeTask")->isEnabled());
 
     QTRY_VERIFY_WITH_TIMEOUT(!m_queue->isBusy(), 60000);
     QVERIFY(action("retryTask")->isEnabled());
@@ -220,6 +252,7 @@ void TestQueuePage::offersOnlyWhatIsPossible()
 void TestQueuePage::leavesKeysToOtherPages()
 {
     m_queue->add({taskOf("First")});
+    select({0});
     QVERIFY(action("removeTask")->isEnabled());
     m_page->hide();
     QVERIFY(!action("removeTask")->isEnabled());

@@ -63,7 +63,9 @@ private:
 
     int convert(const DsdPipeParameters &param, QString &errorMessage);
     void destroyPipeline();
-    int configurePipeline(const DsdPipeParameters &param);
+    /** @param errorMessage Receives a reason that the result does not tell */
+    int configurePipeline(const DsdPipeParameters &param, AlbumFolder &albumFolder,
+                          QString &errorMessage);
     AudioProblems audioProblems(const DsdPipeParameters &param) const;
 
     static int progressCallback(const struct dsdpipe_progress_s *progress,

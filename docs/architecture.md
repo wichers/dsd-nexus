@@ -26,6 +26,8 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | `ConversionQueue` | Model of the tasks, which it converts one after another |
 
 - An `Album` is identified by its ID, and a `ConversionTask` too. Rows change when others are closed or moved.
+- A drive can have another disc since a task was added. `ConversionTask::converts()` compares the source and its contents.
+- A file that joins an album can change the rows of its tracks. `DiscPlayer::track()` finds the one that plays by its path.
 - **A disc is needed for something else:** before `DiscLibrary` or `ConversionQueue` uses a drive or server, it emits
   `sourceNeeded()`, and `DiscPlayer::stopUsing()` closes it. `Session::copyAlbum()` does the same.
 - **A copy takes the place of its disc:** when `DiscCopier::started()` hands over the `DiscCopy`, `DiscLibrary::useCopy()`
@@ -71,6 +73,7 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 
 | Type | Responsibility |
 |---|---|
+| `AlbumFolder` | The output folder that the tasks of an album share. Files of a completed task are never replaced. |
 | `DiscInfo` | What a source contains; read once and then passed along with the task |
 | `DiscSource` | Tells drives and servers from files, opens them, and remembers the last ones |
 | `AudioProblems` | Tracks of a finished task that are damaged or too loud |

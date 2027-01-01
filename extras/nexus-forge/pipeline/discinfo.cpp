@@ -22,6 +22,7 @@ extern "C" {
 #include <QFileInfo>
 #include <QLocale>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -366,6 +367,21 @@ const AreaInfo *DiscInfo::area(int channelType) const
             return &area;
     }
     return nullptr;
+}
+
+bool DiscInfo::isSameDisc(const DiscInfo &other) const
+{
+    const auto areEqualTracks = [](const TrackInfo &a, const TrackInfo &b) {
+        return a.seconds == b.seconds && a.title == b.title;
+    };
+    const auto areEqualAreas = [&](const AreaInfo &a, const AreaInfo &b) {
+        return a.channelType == b.channelType
+            && std::equal(a.tracks.cbegin(), a.tracks.cend(), b.tracks.cbegin(), b.tracks.cend(),
+                          areEqualTracks);
+    };
+    return size == other.size && title == other.title && catalogNumber == other.catalogNumber
+        && std::equal(areas.cbegin(), areas.cend(), other.areas.cbegin(), other.areas.cend(),
+                      areEqualAreas);
 }
 
 DiscInfo DiscInfo::read(const QString &path, QString *error)

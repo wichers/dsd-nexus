@@ -158,8 +158,8 @@ The cover is the one in the tags, or else an image next to the source: with the 
 - Leave the disc in until its tasks have finished. A task converts the disc that is there when it starts, also with
   **Retry**. After a change of the disc, open the source again.
 - A drive or player does one thing at a time. Converting and copying go before listening: they stop the player, and the disc
-  cannot be played until they are done. While a conversion or a copy uses a disc, reading it again is refused, and
-  another task that needs it fails; **Retry** it afterwards.
+  cannot be played until they are done. While a conversion or a copy uses a disc, it is not read again, and another task
+  that needs it fails; **Retry** it afterwards.
 
 ### Listening
 
@@ -248,14 +248,25 @@ queue page to change those.
 - WAV files get no cover.
 - **Discs with both areas** says which area such a disc starts with when it is opened.
 
-#### Both areas of a disc
+#### Album folder
 
-**Both** adds a task for each area. `dsdctl convert --area both` converts one after the other.
+Each album gets a new folder in the output folder, which is named after its tags. If the name is taken, a number follows it, such
+as `Artist - Title (1)`. This is also the case for an album that is converted again.
 
 | Case | Folder of the files |
 |---|---|
 | Both areas | `Stereo` and `Multi-channel` in one album folder, each with its own CUE sheet, XML file and disc log |
 | One area, or a disc that has only one | The album folder itself |
+| Loose files of an album | One album folder for all. Each has its own CUE sheet, XML file and disc log, with the name of the track |
+
+- A DSF file, or a DSDIFF file with one track, keeps the track number of its tag, in Nexus Forge and `dsdctl`. Without one it
+  is track 1.
+- Loose files that would get the same name, such as their Edit Masters, go to different album folders.
+- After **Retry**, a file that failed goes to the folder with the others.
+
+#### Both areas of a disc
+
+**Both** adds a task for each area. `dsdctl convert --area both` converts one after the other.
 
 - `--tracks` of `dsdctl` applies to both areas. In Nexus Forge the tracks are chosen for each area.
 - If one area fails, the other is still converted. `dsdctl` then ends with an error status.
@@ -274,7 +285,9 @@ queue page to change those.
 - A task whose disc is still being copied is as fast as the copy, and says so. If the copy fails or is
   cancelled, the task fails, also with **Retry**: copy the disc and add it again.
 - A task fails if the network connection to its source is lost.
-- A running task cannot be changed or removed.
+- A running task cannot be changed or removed. If a task starts while its settings are open, a message tells that it keeps the
+  settings that it had.
+- **Remove Task** (Del) removes the tasks that are selected.
 - Double-click a task to change its settings, or to open the album folder of a finished one.
 - The sidebar shows the progress and the remaining time of the whole queue.
 - The queue is not kept when the program closes.
@@ -303,7 +316,7 @@ Steps of the Conversion* hides them.
 **Copy to ISO** on the page of a disc from a drive or server makes an ISO file of it. *File > Copy to ISO File* also does
 that for an SACD image.
 
-- The file name is suggested from the artist and title.
+- The file name is suggested from the artist and title. It always gets the extension `.iso`.
 - The copy does not start if the disk has too little free space. An existing file stays as it is until the copy is complete.
 - As soon as the copy has started, the disc can be played and converted from it. Before that part is copied, the player and the
   queue wait for it.

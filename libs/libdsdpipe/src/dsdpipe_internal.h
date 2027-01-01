@@ -839,6 +839,16 @@ bool dsdpipe_picture_equal(const dsdpipe_picture_t *a, const dsdpipe_picture_t *
 int dsdpipe_cover_file_read(const char *source_path, dsdpipe_metadata_t *metadata);
 
 /**
+ * @brief Number of a track for file names and tags
+ * @param track_number Number in the source, for a track without one in its metadata
+ */
+static inline uint8_t dsdpipe_number_in_album(const dsdpipe_metadata_t *metadata,
+                                              uint8_t track_number)
+{
+    return metadata && metadata->track_number > 0 ? metadata->track_number : track_number;
+}
+
+/**
  * @brief Set a metadata string as one of several steps that are all taken
  */
 static inline void dsdpipe_copy_string(int *result, char **field, const char *value)

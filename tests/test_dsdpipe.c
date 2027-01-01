@@ -741,6 +741,61 @@ static bool contains(const uint8_t *data, size_t size, const char *text)
     return false;
 }
 
+static void assert_third_of_nine(dsdpipe_t *pipe)
+{
+    dsdpipe_metadata_t metadata;
+
+    assert_int_equal(dsdpipe_get_track_metadata(pipe, 1, &metadata), DSDPIPE_OK);
+    assert_int_equal(metadata.track_number, 3);
+    assert_int_equal(metadata.track_total, 9);
+    dsdpipe_metadata_free(&metadata);
+}
+
+/** Files of one track, converted into the same folder, would replace each other as 01 */
+static void test_file_with_one_track_keeps_its_number(void **state)
+{
+    (void)state;
+    const size_t size = dsd_frame_bytes(DSD64_RATE, 2);
+    uint8_t *dsd = make_noise(size, 5);
+    dsdpipe_metadata_t metadata;
+    uint8_t *tag;
+    size_t tag_size;
+
+    dsdpipe_metadata_init(&metadata);
+    metadata.track_total = 9;
+    assert_int_equal(dsdpipe_id3_render(&metadata, 3, &tag, &tag_size), DSDPIPE_OK);
+    write_dsf("in.dsf", DSD64_RATE, 2, dsd, size, tag, tag_size);
+    free(tag);
+    free(dsd);
+
+    dsdpipe_t *pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsf(pipe, "in.dsf"), DSDPIPE_OK);
+    assert_third_of_nine(pipe);
+    assert_int_equal(dsdpipe_add_sink_dsf(pipe, "out", true), DSDPIPE_OK);
+    assert_int_equal(dsdpipe_add_sink_dsdiff(pipe, "out", false, false, true), DSDPIPE_OK);
+    if (dsdpipe_has_flac_support()) {
+        assert_int_equal(dsdpipe_add_sink_flac(pipe, "out", 24, 0), DSDPIPE_OK);
+    }
+    run_and_destroy(pipe);
+
+    pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsf(pipe, "out/03.dsf"), DSDPIPE_OK);
+    assert_third_of_nine(pipe);
+    dsdpipe_destroy(pipe);
+
+    pipe = create_pipe();
+    assert_int_equal(dsdpipe_set_source_dsdiff(pipe, "out/03.dff"), DSDPIPE_OK);
+    assert_third_of_nine(pipe);
+    dsdpipe_destroy(pipe);
+
+    if (dsdpipe_has_flac_support()) {
+        size_t flac_size;
+        uint8_t *flac = read_file("out/03.flac", &flac_size);
+        assert_true(contains(flac, flac_size, "TRACKNUMBER=3/9"));
+        free(flac);
+    }
+}
+
 static void test_title_that_is_not_utf8(void **state)
 {
     (void)state;
@@ -1602,6 +1657,7 @@ int main(void)
         pipe_test(test_unusable_dst_frames_become_silence),
         pipe_test(test_track_without_decodable_frames_is_an_error),
         pipe_test(test_equal_track_numbers_in_tags),
+        pipe_test(test_file_with_one_track_keeps_its_number),
         pipe_test(test_title_that_is_not_utf8),
         pipe_test(test_wav_container_for_the_length),
         pipe_test(test_sacd_areas),

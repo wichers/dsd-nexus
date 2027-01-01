@@ -15,6 +15,7 @@ endif()
 # Sources organized by category
 set(NEXUS_PIPELINE_SOURCES
     pipeline/album.cpp
+    pipeline/albumfolder.cpp
     pipeline/conversionqueue.cpp
     pipeline/disccopier.cpp
     pipeline/disccopy.cpp

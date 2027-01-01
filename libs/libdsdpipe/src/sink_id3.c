@@ -113,7 +113,8 @@ static int id3_sink_track_start(void *ctx, uint8_t track_number,
 
     name = dsdpipe_get_track_filename(metadata, id3_ctx->name_format);
     path = name ? sa_make_path(id3_ctx->path, NULL, name, "id3") : NULL;
-    result = path ? write_tag(path, metadata, track_number, id3_ctx->version)
+    result = path ? write_tag(path, metadata, dsdpipe_number_in_album(metadata, track_number),
+                              id3_ctx->version)
                   : DSDPIPE_ERROR_OUT_OF_MEMORY;
 
     sa_free(path);

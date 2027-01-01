@@ -64,6 +64,7 @@ private slots:
     void playsOnlyTheAreaOfTheTrack();
     void goesOnInTheOtherArea();
     void playsLooseFiles();
+    void followsTrackWhenFilesJoin();
     void stopsWhenTheAlbumIsClosed();
     void playsWhatIsBeingCopied();
     void explainsFailedCopy();
@@ -177,6 +178,29 @@ void TestDiscPlayer::playsLooseFiles()
     m_output->play(1.5);
     QTRY_COMPARE(m_discPlayer->track(), 1);
     QCOMPARE(m_output->starts, 1);      /* Without a gap */
+}
+
+void TestDiscPlayer::followsTrackWhenFilesJoin()
+{
+    Disc disc;
+    disc.stereoTracks = 3;
+    const QStringList files = writeTracks(*m_dir, "album", disc);
+    const int id = open(files.at(1));
+    m_discPlayer->play(id, 0);
+    QTRY_VERIFY(m_output->isPlaying);
+
+    /* One goes before it and one after it */
+    QSignalSpy merged(m_library.data(), &DiscLibrary::merged);
+    m_library->openPaths(files);
+    QTRY_COMPARE(merged.count(), 2);
+    QCOMPARE(m_player->state(), Player::State::Playing);
+    QCOMPARE(m_discPlayer->track(), 1);
+    QCOMPARE(m_discPlayer->shownTrack(), 1);
+
+    m_player->stop();
+    QCOMPARE(m_player->items().size(), 3);
+    QCOMPARE(m_player->items().at(m_player->index()).path, files.at(1));
+    QCOMPARE(m_discPlayer->track(), 1);
 }
 
 void TestDiscPlayer::stopsWhenTheAlbumIsClosed()

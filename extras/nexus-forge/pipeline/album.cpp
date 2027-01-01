@@ -17,6 +17,7 @@
  */
 
 #include "album.h"
+#include "albumfolder.h"
 #include "discsource.h"
 #include "services/formatting.h"
 
@@ -138,8 +139,8 @@ QString Album::titleOf(const Track &track) const
 QList<DsdPipeParameters> Album::tasks(const DsdPipeParameters &settings) const
 {
     QList<DsdPipeParameters> result;
+    QSet<int> areas;
     for (const Source &source : sources) {
-        QList<DsdPipeParameters> tasks;
         for (const int type : channelTypes) {
             const AreaInfo *area = source.disc.area(type);
             if (!area)
@@ -151,15 +152,16 @@ QList<DsdPipeParameters> Album::tasks(const DsdPipeParameters &settings) const
             param.channelType = type;
             param.disc = source.disc;
             param.trackSpec = trackSpec(*area, source.skipped.value(type));
-            if (param.selectedTrackCount() > 0)
-                tasks << param;
+            if (param.selectedTrackCount() > 0) {
+                result << param;
+                areas << type;
+            }
         }
-        if (tasks.size() > 1) {
-            const auto folder = std::make_shared<AlbumFolder>();
-            for (DsdPipeParameters &param : tasks)
-                param.albumFolder = folder;
-        }
-        result << tasks;
+    }
+    if (result.size() > 1) {
+        const auto folder = std::make_shared<AlbumFolder>(areas.size() > 1, sources.size() > 1);
+        for (DsdPipeParameters &param : result)
+            param.albumFolder = folder;
     }
     return result;
 }

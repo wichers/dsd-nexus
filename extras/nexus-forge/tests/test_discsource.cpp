@@ -184,6 +184,13 @@ void TestDiscSource::convertsFromServer()
     session.library.openDisc(server);
     QTRY_COMPARE(session.library.at(0).state, Album::Ready);
     QCOMPARE(DiscSource::recent(), QStringList{server});
+    {
+        /* A conversion would have the disc now, so it cannot be another one */
+        const DiscSource::Claim work(server);
+        QVERIFY(work.refusal().isEmpty());
+        session.library.openDisc(server);
+        QCOMPARE(session.library.at(0).state, Album::Ready);
+    }
 
     DsdPipeParameters format;
     format.outputFormats = DSD_FORMAT_DSF;

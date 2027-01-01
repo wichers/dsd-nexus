@@ -72,8 +72,12 @@ CopyDialog::CopyDialog(const DiscInfo &disc, QWidget *parent)
 
 QString CopyDialog::path() const
 {
-    const QString path = QDir::fromNativeSeparators(m_path->text().trimmed());
-    return path.isEmpty() ? path : QFileInfo(path).absoluteFilePath();
+    const QFileInfo file(QDir::fromNativeSeparators(m_path->text().trimmed()));
+    if (file.fileName().isEmpty())
+        return QString();
+    /* The type of a file is known by its extension when it is opened */
+    const bool isIso = file.suffix().compare(QLatin1String("iso"), Qt::CaseInsensitive) == 0;
+    return file.absoluteFilePath() + (isIso ? QString() : QStringLiteral(".iso"));
 }
 
 void CopyDialog::browse()
@@ -83,7 +87,7 @@ void CopyDialog::browse()
     if (chosen.isEmpty())
         return;
     m_path->setText(QDir::toNativeSeparators(chosen));
-    m_replaceable = path();     /* The file dialog has asked */
+    m_replaceable = QFileInfo(chosen).absoluteFilePath();   /* The file dialog has asked */
 }
 
 void CopyDialog::showSpace()

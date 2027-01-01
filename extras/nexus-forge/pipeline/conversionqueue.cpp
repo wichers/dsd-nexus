@@ -69,6 +69,11 @@ QString ConversionTask::title() const
     return param.disc.title.isEmpty() ? DiscSource::name(param.source) : param.disc.title;
 }
 
+bool ConversionTask::converts(const QString &source, const DiscInfo &disc) const
+{
+    return param.source == source && param.disc.isSameDisc(disc);
+}
+
 QString ConversionTask::stateText() const
 {
     switch (status) {
@@ -134,13 +139,12 @@ const ConversionTask *ConversionQueue::running() const
     return row >= 0 ? &at(row) : nullptr;
 }
 
-const ConversionTask *ConversionQueue::pending(const QString &source, int channelType) const
+bool ConversionQueue::isPending(const DsdPipeParameters &param) const
 {
-    for (const auto &each : m_tasks) {
-        if (!each->hasEnded() && each->param.source == source && each->param.channelType == channelType)
-            return each.get();
-    }
-    return nullptr;
+    return std::any_of(m_tasks.begin(), m_tasks.end(), [&param](const auto &each) {
+        return !each->hasEnded() && each->converts(param.source, param.disc)
+            && each->param.channelType == param.channelType;
+    });
 }
 
 ConversionQueue::Progress ConversionQueue::progress() const
@@ -358,24 +362,29 @@ void ConversionQueue::clear()
     removeIf([](int) { return true; });
 }
 
-void ConversionQueue::setSettings(const QList<int> &rows, const DsdPipeParameters &settings)
+template<typename Change>
+bool ConversionQueue::changeTasks(const QList<int> &rows, Change change)
 {
+    bool areAll = true;
     for (const int row : rows) {
-        if (at(row).isActive())
+        if (at(row).isActive()) {
+            areAll = false;
             continue;
-        task(row).param.copyConfigurationFrom(settings);
+        }
+        change(task(row).param);
         notify(row);
     }
+    return areAll;
 }
 
-void ConversionQueue::setOutputFolder(const QList<int> &rows, const QString &folder)
+bool ConversionQueue::setSettings(const QList<int> &rows, const DsdPipeParameters &settings)
 {
-    for (const int row : rows) {
-        if (at(row).isActive())
-            continue;
-        task(row).param.outputDir = folder;
-        notify(row);
-    }
+    return changeTasks(rows, [&](DsdPipeParameters &param) { param.copyConfigurationFrom(settings); });
+}
+
+bool ConversionQueue::setOutputFolder(const QList<int> &rows, const QString &folder)
+{
+    return changeTasks(rows, [&](DsdPipeParameters &param) { param.outputDir = folder; });
 }
 
 void ConversionQueue::setTrackChosen(int row, int number, bool isChosen)

@@ -49,6 +49,9 @@ void remember(const QString &source);
 /** @brief What a drive or server is used for */
 enum class Use { Work, Listening };
 
+/** @brief Whether something reads, converts or copies the disc now */
+bool isAtWork(const QString &source);
+
 /**
  * @brief The right to use a drive or server until the end of the scope
  *

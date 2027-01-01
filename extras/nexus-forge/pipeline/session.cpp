@@ -33,7 +33,10 @@ Session::Session(AudioOutput &output, QSettings &settings)
             library.useCopy(m_copiedAlbum, copier.path(), copy);
     });
     connect(&copier, &DiscCopier::finished, this, [this](ExtractWorker::Result result) {
-        library.endCopy(m_copiedAlbum, result == ExtractWorker::Succeeded);
+        const bool isComplete = result == ExtractWorker::Succeeded;
+        library.endCopy(m_copiedAlbum, isComplete);
+        if (isComplete && !DiscSource::isDisc(copier.source()))
+            library.fileChanged(copier.path());
         m_copiedAlbum = 0;
     });
 }

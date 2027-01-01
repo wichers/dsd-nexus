@@ -77,6 +77,9 @@ struct DiscInfo {
     /** @brief The area of a channel type, or nullptr */
     const AreaInfo *area(int channelType) const;
 
+    /** @brief Whether both were read from the same disc, which can be another one in the same drive */
+    bool isSameDisc(const DiscInfo &other) const;
+
     /**
      * @brief Read a DSF or DSDIFF file, or the SACD in an image, drive or server
      * @param error Receives the reason if the result is not valid

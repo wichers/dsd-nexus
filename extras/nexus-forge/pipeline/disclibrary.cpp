@@ -42,7 +42,7 @@ QCollator naturalOrder()
 }
 
 /** Files as they are, folders replaced by the files inside that can be opened */
-QStringList findFiles(const QStringList &paths)
+QStringList findFiles(const QStringList &paths, const std::atomic<bool> &isCancelled)
 {
     QStringList result;
     for (const QString &path : paths) {
@@ -53,7 +53,7 @@ QStringList findFiles(const QStringList &paths)
         QStringList found;
         QDirIterator it(path, DiscLibrary::namePatterns(), QDir::Files,
                         QDirIterator::Subdirectories);
-        while (it.hasNext())
+        while (!isCancelled && it.hasNext())
             found << it.next();
         std::sort(found.begin(), found.end(), naturalOrder());
         result << found;
@@ -88,6 +88,7 @@ DiscLibrary::DiscLibrary(QObject *parent)
 
 DiscLibrary::~DiscLibrary()
 {
+    m_isClosing = true;
     for (QThreadPool *reader : {&m_reader, &m_discReader}) {
         reader->clear();
         reader->waitForDone();
@@ -109,7 +110,7 @@ void DiscLibrary::openPaths(const QStringList &paths)
     if (paths.isEmpty())
         return;
     m_reader.start([this, paths] {
-        const QStringList files = findFiles(paths);
+        const QStringList files = findFiles(paths, m_isClosing);
         QMetaObject::invokeMethod(this, [this, files] {
             QList<int> ids;
             for (const QString &file : files) {
@@ -132,7 +133,9 @@ void DiscLibrary::openDisc(const QString &source)
         id = add(source);
     } else {
         id = album->id;
-        readAgain(id);      /* Another disc can be in it since the last time */
+        /* Another disc can be in it since the last time, but not while this one is used */
+        if (!DiscSource::isAtWork(source))
+            readAgain(id);
     }
     emit opened({id});
 }
@@ -172,6 +175,17 @@ void DiscLibrary::readAgain(int id)
     *album = fresh;
     notify(id);
     read(id);
+}
+
+void DiscLibrary::fileChanged(const QString &path)
+{
+    QList<int> changed;
+    for (const Album &album : std::as_const(m_albums)) {
+        if (album.path() == path)
+            changed << album.id;
+    }
+    for (const int id : std::as_const(changed))
+        readAgain(id);
 }
 
 void DiscLibrary::read(int id)
@@ -271,6 +285,12 @@ int DiscLibrary::rowOf(int id) const
             return row;
     }
     return -1;
+}
+
+bool DiscLibrary::isReading() const
+{
+    return std::any_of(m_albums.cbegin(), m_albums.cend(),
+                       [](const Album &each) { return each.state == Album::Reading; });
 }
 
 const Album *DiscLibrary::album(int id) const

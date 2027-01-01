@@ -16,7 +16,7 @@
   **Convert** or **Add to Queue**. The queue has a page of its own.
 - **Extract SACD** is now *File > Open Disc*, and then **Copy to ISO** on the page of the disc.
 - *Output Settings* has all options of the conversion, and keeps them for the next discs.
-- Loose DSF and DSDIFF files of an album are shown as one album.
+- Loose DSF and DSDIFF files of an album are shown as one album, and converted into one folder. Before, each file got its own.
 - The program asks before it adds a disc that is already in the queue.
 - Nexus Forge follows the light or dark colours of the system, also while it runs, and has new icons. On macOS it has the
   controls of the system.
@@ -28,6 +28,9 @@
 
 ### Fixed
 
+- A DSF file, or a DSDIFF file with one track, keeps the track number of its tag in file names and tags of the output. Before,
+  it became track 1. This applies to `dsdctl` and libdsdpipe too.
+- **Nexus Forge:** the CUE sheet of an Edit Master has the right file name if albums are named after their title only.
 - libsacd: a source of `sacd_copy_open_input()` can be read on after the function of `sacd_input_set_interrupt()` ended a
   wait. Before, every later read failed. With libdsdpipe, the source of a pipe works again after `dsdpipe_cancel()` and
   `dsdpipe_reset()`.

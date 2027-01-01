@@ -51,7 +51,7 @@ const ConversionTask *taskOf(const Album &album, const ConversionQueue &queue)
     for (int row = 0; row < queue.count(); ++row) {
         const ConversionTask &task = queue.at(row);
         const bool isOfAlbum = std::any_of(album.sources.cbegin(), album.sources.cend(),
-                                           [&](const Album::Source &each) { return each.path == task.param.source; });
+                                           [&](const Album::Source &each) { return task.converts(each.path, each.disc); });
         if (isOfAlbum && (!result || rankOf(task) >= rankOf(*result)))
             result = &task;
     }

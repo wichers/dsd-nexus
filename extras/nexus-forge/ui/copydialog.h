@@ -35,6 +35,7 @@ class CopyDialog : public QDialog
 public:
     explicit CopyDialog(const DiscInfo &disc, QWidget *parent = nullptr);
 
+    /** @brief The chosen file, always with the extension of an image; empty without a name */
     QString path() const;
 
     /** @brief Also asks before an existing file is replaced */
