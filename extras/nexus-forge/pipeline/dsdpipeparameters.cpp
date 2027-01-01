@@ -34,6 +34,7 @@ DsdPipeParameters::DsdPipeParameters()
     , pcmLfeVolume(0.0)
     , flacCompression(5)
     , replayGain(false)
+    , wavpackAudio(DSDPIPE_WAVPACK_DSD)
     , writeDst(false)
     , writeId3(true)
     , id3Version(DSDPIPE_DEFAULT_ID3_VERSION)
@@ -57,6 +58,7 @@ void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
     pcmFilter = other.pcmFilter;
     flacCompression = other.flacCompression;
     replayGain = other.replayGain;
+    wavpackAudio = other.wavpackAudio;
     writeDst = other.writeDst;
     writeId3 = other.writeId3;
     id3Version = other.id3Version;
@@ -71,6 +73,12 @@ bool DsdPipeParameters::isTrackSelected(int number) const
 {
     return trackSpec == QLatin1String("all")
            || trackSpec.split(QLatin1Char(',')).contains(QString::number(number));
+}
+
+bool DsdPipeParameters::hasPcm() const
+{
+    return (outputFormats & (DSD_FORMAT_WAV | DSD_FORMAT_FLAC))
+           || ((outputFormats & DSD_FORMAT_WAVPACK) && wavpackAudio == DSDPIPE_WAVPACK_FLOAT);
 }
 
 bool DsdPipeParameters::cutsOffLoudAudio() const
@@ -127,6 +135,10 @@ DsdPipeParameters::OutputSize DsdPipeParameters::outputSize() const
         bytes += samples * pcmRate * flacBitDepth() / 8.0;
         size.upperBound = true;
     }
+    if (outputFormats & DSD_FORMAT_WAVPACK) {
+        bytes += wavpackAudio == DSDPIPE_WAVPACK_FLOAT ? samples * pcmRate * sizeof(float) : dsd;
+        size.upperBound = true;
+    }
     size.bytes = static_cast<quint64>(bytes);
     return size;
 }
@@ -145,6 +157,9 @@ QString DsdPipeParameters::formatSummary() const
         parts << QStringLiteral("WAV %1-bit").arg(pcmBitDepth);
     if (outputFormats & DSD_FORMAT_FLAC)
         parts << QStringLiteral("FLAC %1-bit").arg(flacBitDepth());
+    if (outputFormats & DSD_FORMAT_WAVPACK)
+        parts << (wavpackAudio == DSDPIPE_WAVPACK_FLOAT ? QStringLiteral("WavPack 32-bit float")
+                                                        : QStringLiteral("WavPack DSD"));
     if (outputFormats & DSD_FORMAT_XML)
         parts << QStringLiteral("XML");
     if (outputFormats & DSD_FORMAT_CUE)

@@ -40,6 +40,7 @@ extern "C" {
  *   --edit-master, --em     Output as single DSDIFF Edit Master
  *   --wav                   Output as WAV (DSD-to-PCM)
  *   --flac                  Output as FLAC (DSD-to-PCM)
+ *   --wavpack, --wv         Output as WavPack
  *   --xml                   Export XML metadata
  *   --cue, --cuesheet       Generate CUE sheet
  *   --print                 Text metadata to stdout
@@ -49,6 +50,9 @@ extern "C" {
  *   -r, --rate <Hz>         Sample rate (default: auto)
  *   -q, --quality <level>   fast, normal, high (default: normal)
  *   -c, --compression <0-8> FLAC compression (default: 5)
+ *
+ * WavPack Options:
+ *   --wavpack-audio <type>  dsd, dsd-fast, float (default: dsd)
  *
  * DST Options:
  *   --dst                   Keep DST compression (DSDIFF only)

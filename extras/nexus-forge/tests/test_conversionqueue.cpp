@@ -59,6 +59,7 @@ private slots:
     void writesDiscLog();
     void convertsToPcmAsChosen();
     void writesReplayGain();
+    void writesWavpack();
     void namesTracksAsChosen();
     void namesEditMasterAsChosen();
     void makesFoldersInFolders();
@@ -292,6 +293,29 @@ void TestConversionQueue::writesReplayGain()
     };
     QCOMPARE(count("plain"), 0);
     QCOMPARE(count("with"), 1);
+}
+
+void TestConversionQueue::writesWavpack()
+{
+    const QString path = writeDisc(*m_dir, "a.iso");
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_WAVPACK | DSD_FORMAT_CUE, "dsd");
+    param.discLog = true;
+    sizesWithSavedOptions(param);
+    param.wavpackAudio = DSDPIPE_WAVPACK_FLOAT;
+    param.outputDir = m_dir->filePath("float");
+    sizesWithSavedOptions(param);
+
+    const auto logOf = [this](const QString &folder) {
+        return contents(filesIn(m_dir->filePath(folder), "log").first());
+    };
+    for (const QString &folder : {QString("dsd"), QString("float")}) {
+        const QStringList tracks = filesIn(m_dir->filePath(folder), "wv");
+        QCOMPARE(tracks.size(), 2);
+        QVERIFY(contents(filesIn(m_dir->filePath(folder), "cue").first())
+                    .contains(QFileInfo(tracks.first()).fileName().toUtf8()));
+    }
+    QVERIFY(!logOf("dsd").contains("PCM:"));
+    QVERIFY(logOf("float").contains("PCM:"));
 }
 
 void TestConversionQueue::namesTracksAsChosen()

@@ -39,6 +39,7 @@ QString sinkName(int sinkType)
     case DSDPIPE_SINK_DSDIFF_EDIT:  return Text::tr("Writing edit master");
     case DSDPIPE_SINK_WAV:          return Text::tr("Writing WAV");
     case DSDPIPE_SINK_FLAC:         return Text::tr("FLAC encoding");
+    case DSDPIPE_SINK_WAVPACK:      return Text::tr("WavPack encoding");
     default:                        return Text::tr("Writing");
     }
 }

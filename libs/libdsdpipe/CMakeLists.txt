@@ -36,7 +36,9 @@ set(DSDPIPE_SOURCES
     src/loudness.c
     src/wav_file.c
     src/sink_wav.c
+    src/track_texts.c
     src/sink_flac.c
+    src/sink_wavpack.c
     src/sink_print.c
     src/sink_cuesheet.c
     src/sink_xml.c
@@ -196,6 +198,59 @@ if(NOT DSDPIPE_STANDALONE)
     # Final status if FLAC still not found
     if(NOT FLAC_FOUND)
         message(STATUS "libdsdpipe: FLAC support disabled (libFLAC not found)")
+    endif()
+endif()
+
+# =============================================================================
+# Optional WavPack Support (for WavPack output in sink_wavpack.c)
+# =============================================================================
+option(DSDPIPE_FETCH_WAVPACK "Fetch WavPack from GitHub if not found on system" ON)
+
+# Folder of wavpack.h, or empty without WavPack support; the tests read the files with it
+set(DSDPIPE_WAVPACK_INCLUDE_DIR "" CACHE INTERNAL "")
+
+if(NOT DSDPIPE_STANDALONE)
+    # The sink uses worker_threads, which 5.7.0 is the first version to have
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(WAVPACK QUIET wavpack>=5.7.0)
+    endif()
+
+    if(WAVPACK_FOUND)
+        set(DSDPIPE_WAVPACK_INCLUDE_DIR "${WAVPACK_INCLUDEDIR}/wavpack" CACHE INTERNAL "")
+        target_link_libraries(dsdpipe PRIVATE ${WAVPACK_LINK_LIBRARIES})
+        message(STATUS "libdsdpipe: WavPack support enabled (system pkg-config: ${WAVPACK_LINK_LIBRARIES})")
+    elseif(DSDPIPE_FETCH_WAVPACK)
+        message(STATUS "libdsdpipe: System WavPack not found, fetching from GitHub...")
+        FetchContent_Declare(
+            wavpack
+            GIT_REPOSITORY https://github.com/dbry/WavPack.git
+            GIT_TAG        5.9.0
+            GIT_SHALLOW    TRUE
+        )
+
+        # The assembly code needs another compiler on some platforms, and hardly saves time:
+        # there is none for DSD
+        set(WAVPACK_ENABLE_ASM OFF CACHE BOOL "" FORCE)
+
+        # As for FLAC above
+        set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+        set(_saved_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+        set(BUILD_SHARED_LIBS OFF)
+        FetchContent_MakeAvailable(wavpack)
+        set(BUILD_SHARED_LIBS ${_saved_BUILD_SHARED_LIBS})
+
+        target_compile_options(wavpack PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>)
+        target_link_libraries(dsdpipe PRIVATE wavpack)
+        set(DSDPIPE_WAVPACK_INCLUDE_DIR "${wavpack_SOURCE_DIR}/include" CACHE INTERNAL "")
+        message(STATUS "libdsdpipe: WavPack support enabled (fetched from GitHub)")
+    endif()
+
+    if(DSDPIPE_WAVPACK_INCLUDE_DIR)
+        target_include_directories(dsdpipe PRIVATE ${DSDPIPE_WAVPACK_INCLUDE_DIR})
+        target_compile_definitions(dsdpipe PRIVATE HAVE_LIBWAVPACK=1)
+    else()
+        message(STATUS "libdsdpipe: WavPack support disabled (libwavpack not found)")
     endif()
 endif()
 

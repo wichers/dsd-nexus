@@ -183,6 +183,8 @@ QLayout *OutputOptionsWidget::createFormats()
         tr("DSD audio, one DSDIFF file for the whole album with track markers"));
     add(DSD_FORMAT_WAV, tr("WAV"), tr("PCM audio, one file per track"));
     add(DSD_FORMAT_FLAC, tr("FLAC"), tr("Compressed PCM audio with tags, one file per track"));
+    add(DSD_FORMAT_WAVPACK, tr("WavPack"),
+        tr("DSD audio without loss in about half the space, with tags, one file per track"));
     add(DSD_FORMAT_XML, tr("XML"), tr("The texts and track list of the album"));
     add(DSD_FORMAT_CUE, tr("CUE"), tr("Cue sheet, for use with an edit master"));
     return grid;
@@ -205,7 +207,7 @@ QFormLayout *OutputOptionsWidget::createMore(QWidget *parent)
     m_cboQuality->addItem(tr("High"), 2);
     m_cboQuality->setItemData(2, tr("Converts with double precision, which takes longer"),
                               Qt::ToolTipRole);
-    form->addRow(tr("Quality"), withHint(m_cboQuality, tr("WAV and FLAC")));
+    form->addRow(tr("Quality"), withHint(m_cboQuality, tr("All PCM formats")));
 
     m_spinVolume = new QDoubleSpinBox(parent);
     m_spinVolume->setObjectName("volume");
@@ -239,6 +241,18 @@ QFormLayout *OutputOptionsWidget::createMore(QWidget *parent)
     m_spinFlacCompression->setToolTip(tr("The sound is the same."));
     form->addRow(tr("FLAC compression"),
                  withHint(m_spinFlacCompression, tr("Higher is smaller but slower")));
+
+    m_cboWavpackAudio = new QComboBox(parent);
+    m_cboWavpackAudio->setObjectName("wavpackAudio");
+    m_cboWavpackAudio->addItem(tr("DSD"), DSDPIPE_WAVPACK_DSD);
+    m_cboWavpackAudio->addItem(tr("DSD, faster"), DSDPIPE_WAVPACK_DSD_FAST);
+    m_cboWavpackAudio->addItem(tr("32-bit float PCM"), DSDPIPE_WAVPACK_FLOAT);
+    m_cboWavpackAudio->setItemData(1, tr("Larger files, for players with a slow processor"),
+                                   Qt::ToolTipRole);
+    connect(m_cboWavpackAudio, &QComboBox::currentIndexChanged, this,
+            &OutputOptionsWidget::updateEnabled);
+    form->addRow(tr("WavPack audio"),
+                 withHint(m_cboWavpackAudio, tr("DSD stays as it is in the source")));
 
     form->addRow(tr("Files"), createFileOptions(parent));
     return form;
@@ -309,6 +323,7 @@ void OutputOptionsWidget::setParameters(const DsdPipeParameters &param)
     m_spinLfeVolume->setValue(param.pcmLfeVolume);
     m_editFilter->setText(QDir::toNativeSeparators(param.pcmFilter));
     m_spinFlacCompression->setValue(param.flacCompression);
+    select(m_cboWavpackAudio, param.wavpackAudio);
     m_chkReplayGain->setChecked(param.replayGain);
     m_chkWriteId3->setChecked(param.writeId3);
     select(m_cboId3Version, param.id3Version);
@@ -332,6 +347,7 @@ DsdPipeParameters OutputOptionsWidget::parameters() const
     param.pcmLfeVolume = m_spinLfeVolume->value();
     param.pcmFilter = QDir::fromNativeSeparators(m_editFilter->text().trimmed());
     param.flacCompression = m_spinFlacCompression->value();
+    param.wavpackAudio = m_cboWavpackAudio->currentData().toInt();
     param.replayGain = m_chkReplayGain->isChecked();
     param.writeId3 = m_chkWriteId3->isChecked();
     param.id3Version = m_cboId3Version->currentData().toInt();
@@ -372,8 +388,10 @@ QString OutputOptionsWidget::problem() const
 void OutputOptionsWidget::updateEnabled()
 {
     const uint32_t chosen = formats();
-    const bool hasPcm = chosen & (DSD_FORMAT_WAV | DSD_FORMAT_FLAC);
-    for (QWidget *field : std::initializer_list<QWidget *>{m_cboBitDepth, m_cboSampleRate, m_cboQuality,
+    const bool hasPcm = parameters().hasPcm();
+    m_cboBitDepth->setEnabled(chosen & (DSD_FORMAT_WAV | DSD_FORMAT_FLAC));
+    m_cboWavpackAudio->setEnabled(chosen & DSD_FORMAT_WAVPACK);
+    for (QWidget *field : std::initializer_list<QWidget *>{m_cboSampleRate, m_cboQuality,
                                                            m_spinVolume, m_spinLfeVolume, m_editFilter,
                                                            m_btnBrowseFilter})
         field->setEnabled(hasPcm);

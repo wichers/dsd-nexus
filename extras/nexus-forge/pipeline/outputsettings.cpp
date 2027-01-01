@@ -33,6 +33,7 @@ const FormatSetting FORMAT_SETTINGS[] = {
     {DSD_FORMAT_EDIT_MASTER, "options/default_fmt_editmaster"},
     {DSD_FORMAT_WAV, "options/default_fmt_wav"},
     {DSD_FORMAT_FLAC, "options/default_fmt_flac"},
+    {DSD_FORMAT_WAVPACK, "options/default_fmt_wavpack"},
     {DSD_FORMAT_XML, "options/default_fmt_xml"},
     {DSD_FORMAT_CUE, "options/default_fmt_cue"},
 };
@@ -53,6 +54,7 @@ void visitSettings(Parameters &param, Visitor visit)
     visit("options/default_pcm_filter", param.pcmFilter);
     visit("options/default_replaygain", param.replayGain);
     visit("options/default_flac_compression", param.flacCompression);
+    visit("options/default_wavpack_audio", param.wavpackAudio);
     visit("options/default_write_id3", param.writeId3);
     visit("options/default_id3_version", param.id3Version);
     visit("options/default_write_dst", param.writeDst);

@@ -38,6 +38,7 @@
 #include <cmocka.h>
 
 #define ALBUM "out/Artist - Album"
+#define LOG "Artist - Album.log"
 
 static const iso_track_t s_tracks[] = {
     {.frames = 10, .title = "One"}, {.frames = 8, .title = "Two"}, {.frames = 6, .title = "Three"}
@@ -208,6 +209,38 @@ static void test_names_follow_the_masks(void **state)
     assert_true(file_exists("out/Artist/Album (1)/Two [02].dsf"));
 }
 
+static int convert_to_wavpack(const char *audio)
+{
+    const char *argv[] = {"convert", "--no-progress", "-f", "wavpack", "--cue", "--disc-log",
+                          "--wavpack-audio", audio, "--track-format", "number", "--album-format",
+                          audio, "disc.iso", "out", NULL};
+
+    return cmd_convert((int)(sizeof(argv) / sizeof(argv[0])) - 1, (char **)argv);
+}
+
+static void test_wavpack_audio(void **state)
+{
+    static const struct { const char *audio, *file, *log, *output; } choices[] = {
+        {"dsd", "out/dsd/01.wv", "out/dsd/" LOG, "WavPack DSD"},
+        {"dsd-fast", "out/dsd-fast/01.wv", "out/dsd-fast/" LOG, "WavPack DSD"},
+        {"float", "out/float/01.wv", "out/float/" LOG, "WavPack 32-bit float"},
+    };
+
+    (void)state;
+    if (!dsdpipe_has_wavpack_support()) {
+        skip();
+    }
+    write_disc("disc.iso", 2, 0, false, false);
+    for (size_t i = 0; i < sizeof(choices) / sizeof(choices[0]); i++) {
+        assert_int_equal(convert_to_wavpack(choices[i].audio), 0);
+        assert_true(file_exists(choices[i].file));
+        char *log = read_text(choices[i].log);
+        assert_non_null(strstr(log, choices[i].output));
+        free(log);
+    }
+    assert_int_not_equal(convert_to_wavpack("mp3"), 0);
+}
+
 static void test_short_track_formats(void **state)
 {
     static const struct { const char *format, *file; } formats[] = {
@@ -303,6 +336,7 @@ int main(void)
         TEST(test_failed_area_does_not_hold_up_the_other),
         TEST(test_wrong_options_convert_nothing),
         TEST(test_names_follow_the_masks),
+        TEST(test_wavpack_audio),
         TEST(test_short_track_formats),
         TEST(test_mask_can_have_the_area),
         TEST(test_discs_of_a_set),

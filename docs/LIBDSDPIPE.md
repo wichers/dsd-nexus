@@ -13,6 +13,7 @@ A simple, composable pipeline library for processing DSD audio from various sour
   - DSF                              - DSDIFF Edit Master
                                      - WAV
                                      - FLAC
+                                     - WavPack
 ```
 
 ## Key Design Principles
@@ -60,9 +61,9 @@ When a run starts, the pipeline chooses for each sink where it takes its data fr
 
 | Sink | Input | Transforms |
 |------|-------|------------|
-| WAV, FLAC | PCM | DST decoder (DST source), DSD-to-PCM converter |
+| WAV, FLAC, WavPack with `DSDPIPE_WAVPACK_FLOAT` | PCM | DST decoder (DST source), DSD-to-PCM converter |
 | DSDIFF with `write_dst`, DST source | DST frames as read | none |
-| DSF, other DSDIFF | DSD | DST decoder (DST source) |
+| DSF, other DSDIFF, other WavPack | DSD | DST decoder (DST source) |
 | Print, XML, CUE, ID3 | metadata only | none |
 
 - The DST decoder supports 2822400 Hz only
@@ -218,6 +219,7 @@ The SACD source reads the tags in `<image>.xml`, the [sidecar file](LIBSACDVFS.m
 | DSF, DSDIFF, ID3 files | `APIC` frame |
 | Edit Master | In the tag of the album; in that of a track only if it is another one |
 | FLAC | `PICTURE` block |
+| WavPack | `Cover Art (Front)` item of the APEv2 tag |
 | WAV, XML, CUE, print | None |
 
 ## Names of Folders and Files
@@ -273,6 +275,17 @@ A pause is what lies between the end of a track and the start of the next one, o
 
 The times in a CUE sheet are positions in a file with the selected tracks one after the other, as in an Edit Master. They are rounded to 1/75 s. A CUE sheet of `dsdpipe_add_sink_cue_tracks()` has a `FILE` line for each track instead: every track starts at 0 and a kept pause belongs to the file before it, so there is no `INDEX 00`.
 
+## WavPack
+
+`dsdpipe_add_sink_wavpack()` writes files with libwavpack (`sink_wavpack.c`). `dsdpipe_wavpack_audio_t` chooses between DSD, in the high or the fast mode of WavPack, and floating point PCM. `dsdpipe_has_wavpack_support()` tells whether the library was built with it.
+
+- A WavPack sample of DSD is one byte with 8 DSD samples of a channel, the first one in the highest bit.
+- The encoder has `WAVPACK_SINK_THREADS` threads. For mono and stereo they only share the work if they get several blocks at once, so the sink collects `WAVPACK_SINK_BATCH` samples.
+- The encoder starts with the first audio. `WavpackCloseFile()` can wait forever for threads that never got any. A track without audio becomes a file with only a tag, which players refuse.
+- The length is written into the first block when the track ends.
+- The texts are those of a FLAC file (`track_texts.c`), with the names that APEv2 has for them (`get_ape_name()`).
+- Two sinks with the same path and names would write the same files, whatever audio they have.
+
 ## DSF Without Padding
 
 The audio of a DSF file is a number of whole blocks (`DSF_BLOCK_SIZE_PER_CHANNEL`). Zeros fill the last one, which some players make audible as a click. `dsdpipe_set_dsf_no_padding()` avoids that for the DSF sinks that are added after it.
@@ -300,7 +313,7 @@ The audio of a DSF file is a number of whole blocks (`DSF_BLOCK_SIZE_PER_CHANNEL
 
 - The date of an ID3v2.3 tag is `TYER` with `TDAT`; it replaces `TDRC` if a tag has both.
 
-`src/id3_render.c` writes tags through `libs/libdsdid3`, which libsacdvfs shares. Text frames without a field in `dsdpipe_metadata_t` are copied, except those that ID3v2.4 dropped or that describe the old file (`s_dropped_keys`). A FLAC file gets the `TXXX` ones as `NAME=value`.
+`src/id3_render.c` writes tags through `libs/libdsdid3`, which libsacdvfs shares. Text frames without a field in `dsdpipe_metadata_t` are copied, except those that ID3v2.4 dropped or that describe the old file (`s_dropped_keys`). FLAC and WavPack files get the `TXXX` ones under their own name (`track_texts.c`).
 
 `dsdpipe_set_id3_version()` chooses the version for the DSF, DSDIFF and ID3 sinks that are added after it. `dsdpipe_id3_render()` always writes ID3v2.4, and so does libsacdvfs.
 
@@ -343,6 +356,7 @@ int dsdpipe_add_sink_dsf(pipe, path, write_id3);
 int dsdpipe_add_sink_dsdiff(pipe, path, write_dst, edit_master, write_id3);
 int dsdpipe_add_sink_wav(pipe, path, bit_depth, sample_rate);
 int dsdpipe_add_sink_flac(pipe, path, bit_depth, compression);
+int dsdpipe_add_sink_wavpack(pipe, path, audio);     // DSD or floating point PCM
 int dsdpipe_add_sink_print(pipe, path);              // NULL = stdout
 int dsdpipe_add_sink_xml(pipe, path);
 int dsdpipe_add_sink_cue(pipe, path, audio_filename);       // One file with all tracks
@@ -434,7 +448,9 @@ libs/libdsdpipe/
     ├── loudness.c          # Loudness for ReplayGain
     ├── wav_file.c          # Writes WAV files
     ├── sink_wav.c          # WAV sink
+    ├── track_texts.c       # Texts for the tags of FLAC and WavPack
     ├── sink_flac.c         # FLAC sink
+    ├── sink_wavpack.c      # WavPack sink
     ├── sink_print.c        # Text metadata sink
     ├── sink_xml.c          # XML metadata sink
     ├── sink_cuesheet.c     # CUE sheet sink

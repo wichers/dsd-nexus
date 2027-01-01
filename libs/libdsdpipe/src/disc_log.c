@@ -130,6 +130,10 @@ void dsdpipe_describe_sink(AVBPrint *text, const dsdpipe_t *pipe, const dsdpipe_
     case DSDPIPE_SINK_FLAC:
         sa_bprintf(text, "FLAC %d-bit", config->opts.flac.bit_depth);
         break;
+    case DSDPIPE_SINK_WAVPACK:
+        sa_bprintf(text, "WavPack %s",
+                   config->opts.wavpack.audio == DSDPIPE_WAVPACK_FLOAT ? "32-bit float" : "DSD");
+        break;
     case DSDPIPE_SINK_PRINT:
         sa_bprintf(text, "text");
         break;

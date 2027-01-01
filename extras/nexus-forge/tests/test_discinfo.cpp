@@ -261,6 +261,15 @@ void TestDiscInfo::predictsOutputSize()
 
     param.outputFormats = DSD_FORMAT_FLAC;
     QVERIFY(param.outputSize().upperBound);
+
+    param.outputFormats = DSD_FORMAT_DSF;
+    const quint64 dsd = param.outputSize().bytes;
+    param.outputFormats = DSD_FORMAT_WAVPACK;
+    QVERIFY(param.outputSize().upperBound);
+    QCOMPARE(param.outputSize().bytes, dsd);
+    param.wavpackAudio = DSDPIPE_WAVPACK_FLOAT;
+    param.pcmSampleRate = 44100;
+    QCOMPARE(param.outputSize().bytes * 2, dsd); /* 32 bits are 1/64 of the rate of DSD64 */
 }
 
 void TestDiscInfo::countsSelectedTracks()

@@ -1,7 +1,7 @@
 # DSD Nexus
 
 Play SACD images straight from your music player, without converting them. Or convert them, and other DSD
-music, to DSF, DSDIFF, WAV and FLAC. For Windows, macOS and Linux.
+music, to DSF, DSDIFF, WAV, FLAC and WavPack. For Windows, macOS and Linux.
 
 **[Download](https://github.com/wichers/dsd-nexus/releases/latest)** ·
 [Installation guide](docs/installation.md) ·
@@ -57,7 +57,7 @@ The desktop application. Open your discs, listen to them, and convert the tracks
 
 - **Plays** SACD images, DSF and DSDIFF without a gap, in stereo and multichannel. A DAC that supports it gets the DSD
   [without conversion](docs/features.md#dsd-without-conversion).
-- **Converts** them to **DSF, DSDIFF, WAV and FLAC**, to several of them at once, also when they are compressed with DST.
+- **Converts** them to **DSF, DSDIFF, WAV, FLAC and WavPack**, to several of them at once, also when they are compressed with DST.
 - **Shows what is on a disc:** cover, titles, performers, label, catalogue number, ISRC and playing times.
 - **Copies a disc** from a PS3 Blu-ray drive or a network player to an ISO file. You can listen to it and convert it while it
   is copied.

@@ -8,6 +8,9 @@
   in *Output Settings*, with an example of each name. **dsdctl** has `--album-format`, `--track-format` and `--em-format`; the
   short formats of `--track-format` still work.
 - **libdsdpipe** makes these names, see `dsdpipe_make_name()`.
+- **WavPack files** (`.wv`) with DSD as it is in the source, in about half the space of a DSF file, or with 32-bit floating point
+  PCM. They have tags and the cover. Choose *WavPack* in **Nexus Forge**, or `--wavpack` and `--wavpack-audio` in **dsdctl**.
+- **libdsdpipe** has `dsdpipe_add_sink_wavpack()`.
 
 ### Changed
 

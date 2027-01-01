@@ -66,7 +66,8 @@ static const char *s_error_strings[] = {
     "Output path too long",                 /* DSDPIPE_ERROR_PATH_TOO_LONG */
     "Failed to create output file",         /* DSDPIPE_ERROR_FILE_CREATE */
     "Failed to write to output file",       /* DSDPIPE_ERROR_FILE_WRITE */
-    "Invalid operation for current state"   /* DSDPIPE_ERROR_INVALID_STATE */
+    "Invalid operation for current state",  /* DSDPIPE_ERROR_INVALID_STATE */
+    "WavPack support not available"         /* DSDPIPE_ERROR_WAVPACK_UNAVAILABLE */
 };
 
 /*============================================================================
@@ -828,6 +829,31 @@ int dsdpipe_add_sink_flac(dsdpipe_t *pipe, const char *output_path,
     dsdpipe_sink_t *sink = NULL;
     int result = dsdpipe_sink_flac_create(&sink, &config);
     return dsdpipe_add_sink(pipe, sink, result, "FLAC");
+}
+
+int dsdpipe_add_sink_wavpack(dsdpipe_t *pipe, const char *output_path,
+                              dsdpipe_wavpack_audio_t audio)
+{
+    if (!pipe || !output_path) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    if (audio != DSDPIPE_WAVPACK_DSD && audio != DSDPIPE_WAVPACK_DSD_FAST &&
+        audio != DSDPIPE_WAVPACK_FLOAT) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_INVALID_ARG,
+                          "Invalid audio %d for WavPack", (int)audio);
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    dsdpipe_sink_config_t config = {0};
+    config.type = DSDPIPE_SINK_WAVPACK;
+    config.path = (char *)output_path;
+    config.names = get_sink_names(pipe, DSDPIPE_NAME_TRACK);
+    config.opts.wavpack.audio = audio;
+
+    dsdpipe_sink_t *sink = NULL;
+    int result = dsdpipe_sink_wavpack_create(&sink, &config);
+    return dsdpipe_add_sink(pipe, sink, result, "WavPack");
 }
 
 int dsdpipe_add_sink_print(dsdpipe_t *pipe, const char *output_path)
@@ -2198,6 +2224,15 @@ int dsdpipe_get_track_metadata(dsdpipe_t *pipe, uint8_t track_number,
 bool dsdpipe_has_flac_support(void)
 {
 #ifdef HAVE_LIBFLAC
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool dsdpipe_has_wavpack_support(void)
+{
+#ifdef HAVE_LIBWAVPACK
     return true;
 #else
     return false;

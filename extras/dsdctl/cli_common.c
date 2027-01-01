@@ -132,6 +132,9 @@ uint32_t cli_parse_format(const char *format)
     if (sa_strcasecmp(format, "flac") == 0) {
         return CLI_FORMAT_FLAC;
     }
+    if (sa_strcasecmp(format, "wavpack") == 0 || sa_strcasecmp(format, "wv") == 0) {
+        return CLI_FORMAT_WAVPACK;
+    }
     if (sa_strcasecmp(format, "xml") == 0) {
         return CLI_FORMAT_XML;
     }
@@ -154,6 +157,8 @@ const char *cli_format_extension(uint32_t format)
     case CLI_FORMAT_DSDIFF_EM: return ".dff";
     case CLI_FORMAT_WAV:       return ".wav";
     case CLI_FORMAT_FLAC:      return ".flac";
+    case CLI_FORMAT_WAVPACK:
+    case CLI_FORMAT_WAVPACK_PCM: return ".wv";
     case CLI_FORMAT_XML:       return ".xml";
     case CLI_FORMAT_CUE:       return ".cue";
     case CLI_FORMAT_PRINT:     return ".txt";
@@ -169,6 +174,8 @@ const char *cli_format_name(uint32_t format)
     case CLI_FORMAT_DSDIFF_EM: return "DSDIFF Edit Master";
     case CLI_FORMAT_WAV:       return "WAV";
     case CLI_FORMAT_FLAC:      return "FLAC";
+    case CLI_FORMAT_WAVPACK:
+    case CLI_FORMAT_WAVPACK_PCM: return "WavPack";
     case CLI_FORMAT_XML:       return "XML Metadata";
     case CLI_FORMAT_CUE:       return "CUE Sheet";
     case CLI_FORMAT_PRINT:     return "Text Metadata";

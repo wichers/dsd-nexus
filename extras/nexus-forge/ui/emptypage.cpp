@@ -34,7 +34,8 @@ EmptyPage::EmptyPage(QAction *openFiles, QAction *openDisc, QWidget *parent)
     icon->setIcon(QStringLiteral("disc-3"), Tone::Muted);
     auto *title = new QLabel(tr("Drop SACD images, DSF or DSDIFF files here"), this);
     title->setFont(bigText(title->font(), 1.5));
-    auto *hint = new QLabel(tr("Listen to them first, and convert them to DSF, DSDIFF, WAV or FLAC."), this);
+    auto *hint = new QLabel(tr("Listen to them first, and convert them to DSF, DSDIFF, WAV, FLAC or WavPack."),
+                            this);
     hint->setForegroundRole(QPalette::PlaceholderText);
     for (QLabel *label : {title, hint}) {
         label->setAlignment(Qt::AlignCenter);

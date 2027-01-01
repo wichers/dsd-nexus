@@ -85,6 +85,7 @@ private:
     QLineEdit *m_editFilter;
     QPushButton *m_btnBrowseFilter;
     QSpinBox *m_spinFlacCompression;
+    QComboBox *m_cboWavpackAudio;
     QCheckBox *m_chkReplayGain;
     QCheckBox *m_chkWriteId3;
     QComboBox *m_cboId3Version;
