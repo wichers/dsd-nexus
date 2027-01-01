@@ -33,10 +33,16 @@ class OutputDialog : public QDialog
     Q_OBJECT
 
 public:
-    /** @brief For the albums that are added from now on, which it saves when it is accepted */
-    explicit OutputDialog(QWidget *parent = nullptr);
-    /** @param name Of what the settings are for, in the title */
-    OutputDialog(const QString &name, const DsdPipeParameters &settings, QWidget *parent = nullptr);
+    /**
+     * @brief For the albums that are added from now on, which it saves when it is accepted
+     * @param example A task whose names are shown as an example; it can be empty
+     */
+    explicit OutputDialog(const DsdPipeParameters &example, QWidget *parent = nullptr);
+    /**
+     * @param name Of what the settings are for, in the title
+     * @param task Has the settings now
+     */
+    OutputDialog(const QString &name, const DsdPipeParameters &task, QWidget *parent = nullptr);
 
     /** @brief The settings; everything about the source is empty */
     DsdPipeParameters parameters() const;

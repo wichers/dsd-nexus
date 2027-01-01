@@ -71,6 +71,7 @@ set(NEXUS_UI_SOURCES
     ui/icons.cpp
     ui/jumpslider.cpp
     ui/mainwindow.cpp
+    ui/namefields.cpp
     ui/outputdialog.cpp
     ui/outputoptionswidget.cpp
     ui/playerbar.cpp

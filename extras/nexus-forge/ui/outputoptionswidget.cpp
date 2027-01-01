@@ -18,6 +18,7 @@
 
 #include "outputoptionswidget.h"
 #include "fold.h"
+#include "namefields.h"
 #include "pipeline/outputsettings.h"
 
 #include <libdsdpipe/dsdpipe.h>
@@ -67,7 +68,7 @@ QLayout *withButton(QLineEdit *field, QPushButton *button)
     return row;
 }
 
-/** Put the fields of both forms below each other */
+/** Put the fields of all forms below each other */
 void alignLabels(const QList<QFormLayout *> &forms)
 {
     QList<QWidget *> labels;
@@ -85,12 +86,17 @@ void alignLabels(const QList<QFormLayout *> &forms)
         label->setMinimumWidth(width);
 }
 
+void setSpacing(QFormLayout *form)
+{
+    form->setHorizontalSpacing(14);
+    form->setVerticalSpacing(9);
+}
+
 QFormLayout *createForm()
 {
     auto *form = new QFormLayout();
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    form->setHorizontalSpacing(14);
-    form->setVerticalSpacing(9);
+    setSpacing(form);
     return form;
 }
 
@@ -105,7 +111,9 @@ OutputOptionsWidget::OutputOptionsWidget(QWidget *parent)
     m_more->setRowVisible(0, false);
     m_more->setContentsMargins(0, 0, 0, 0);
     more->setLayout(m_more);
-    alignLabels({main, m_more});
+    m_names = new NameFields(this);
+    setSpacing(m_names->form());
+    alignLabels({main, m_names->form(), m_more});
     auto *fold = new Fold(tr("More options"), more, this);
     fold->setObjectName("more");
     connect(fold, &Fold::toggled, this, &OutputOptionsWidget::resized);
@@ -114,6 +122,7 @@ OutputOptionsWidget::OutputOptionsWidget(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
     layout->addLayout(main);
+    layout->addWidget(m_names);
     layout->addWidget(fold);
     layout->addStretch();
 
@@ -121,6 +130,7 @@ OutputOptionsWidget::OutputOptionsWidget(QWidget *parent)
     for (QCheckBox *check : checks)
         connect(check, &QCheckBox::toggled, this, &OutputOptionsWidget::updateEnabled);
     connect(m_editOutputDir, &QLineEdit::textChanged, this, &OutputOptionsWidget::changed);
+    connect(m_names, &NameFields::changed, this, &OutputOptionsWidget::changed);
 
     setParameters(DsdPipeParameters());
 }
@@ -145,17 +155,6 @@ QFormLayout *OutputOptionsWidget::createMain()
     m_cboSampleRate->setItemData(0, tr("88.2 kHz for DSD64, twice that for DSD128, and so on"),
                                  Qt::ToolTipRole);
     form->addRow(tr("Sample rate"), withHint(m_cboSampleRate, tr("Automatic is 88.2 kHz for an SACD")));
-
-    m_cboTrackFormat = new QComboBox(this);
-    m_cboTrackFormat->addItem(tr("Number only"), 0);
-    m_cboTrackFormat->addItem(tr("Number - Title"), 1);
-    m_cboTrackFormat->addItem(tr("Number - Artist - Title"), 2);
-    form->addRow(tr("Track names"), withHint(m_cboTrackFormat, QString()));
-
-    m_cboAlbumFormat = new QComboBox(this);
-    m_cboAlbumFormat->addItem(tr("Title only"), 0);
-    m_cboAlbumFormat->addItem(tr("Artist - Title"), 1);
-    form->addRow(tr("Album folder"), withHint(m_cboAlbumFormat, QString()));
 
     m_editOutputDir = new QLineEdit(this);
     m_editOutputDir->setObjectName("outputFolder");
@@ -317,8 +316,7 @@ void OutputOptionsWidget::setParameters(const DsdPipeParameters &param)
     m_chkKeepPauses->setChecked(param.keepPauses);
     m_chkDsfNoPadding->setChecked(param.dsfNoPadding);
     m_chkDiscLog->setChecked(param.discLog);
-    select(m_cboTrackFormat, param.trackFormat);
-    select(m_cboAlbumFormat, param.albumFormat);
+    m_names->setMasks(param);
     m_editOutputDir->setText(QDir::toNativeSeparators(param.outputDir));
     updateEnabled();
 }
@@ -341,10 +339,14 @@ DsdPipeParameters OutputOptionsWidget::parameters() const
     param.keepPauses = m_chkKeepPauses->isChecked();
     param.dsfNoPadding = m_chkDsfNoPadding->isChecked();
     param.discLog = m_chkDiscLog->isChecked();
-    param.trackFormat = m_cboTrackFormat->currentData().toInt();
-    param.albumFormat = m_cboAlbumFormat->currentData().toInt();
+    m_names->getMasks(&param);
     param.outputDir = QDir::fromNativeSeparators(m_editOutputDir->text().trimmed());
     return param;
+}
+
+void OutputOptionsWidget::setExample(const DsdPipeParameters &task)
+{
+    m_names->setExample(task);
 }
 
 void OutputOptionsWidget::showPreferredArea(int area)
@@ -364,7 +366,7 @@ QString OutputOptionsWidget::problem() const
         return tr("Choose at least one output format.");
     if (m_editOutputDir->text().trimmed().isEmpty())
         return tr("Choose an output folder.");
-    return QString();
+    return m_names->problem();
 }
 
 void OutputOptionsWidget::updateEnabled()
@@ -382,6 +384,7 @@ void OutputOptionsWidget::updateEnabled()
     m_chkWriteId3->setEnabled(chosen & (DSD_FORMAT_DSF | DSD_FORMAT_DSDIFF
                                         | DSD_FORMAT_EDIT_MASTER));
     m_cboId3Version->setEnabled(m_chkWriteId3->isEnabled() && m_chkWriteId3->isChecked());
+    m_names->setFormats(chosen);
     emit changed();
 }
 

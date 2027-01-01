@@ -45,7 +45,7 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | `DiscsPage` | The selected albums: an `AlbumPage` or a `SelectionPage`, with the `ConvertStrip` and `CopyStrip` below. Carries out what can be done with them. |
 | `QueuePage` | The tasks, with `TaskDetails` of one of them |
 | `PlayerBar` | The player |
-| `OutputDialog` | `OutputOptionsWidget`, the only place that shows output options. `OutputSettings` stores them. |
+| `OutputDialog` | `OutputOptionsWidget`, the only place that shows output options, with the `NameFields` for the masks. `OutputSettings` stores them. |
 
 - **Icons:** `Icons::icon()` draws an SVG file in a colour of the palette at the moment it is painted, so that a change between
   light and dark needs no other icons. Add new files of Lucide to `resources.qrc`.
@@ -74,11 +74,12 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 
 | Type | Responsibility |
 |---|---|
-| `AlbumFolder` | The output folder that the tasks of an album share. Files of a completed task are never replaced. |
+| `AlbumFolder` | The output folder that the tasks of an album share, one for each area if its mask has `%area%`. The first task decides its name. Files of a completed task are never replaced. |
 | `DiscInfo` | What a source contains; read once and then passed along with the task |
 | `DiscSource` | Tells drives and servers from files, opens them, and remembers the last ones |
 | `AudioProblems` | Tracks of a finished task that are damaged or too loud |
 | `DsdPipeParameters` | All choices for one task, and what follows from them such as the output size |
+| `OutputSettings` | Saves the output part of these. `migrate()` upgrades the settings of older versions, called by `main()` before anything reads them. |
 | `ProgressStats` | Turns the counters of `dsdpipe_progress_t` into speeds, shares and remaining time |
 
 ### Playback

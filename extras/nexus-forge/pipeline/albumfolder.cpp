@@ -31,7 +31,7 @@ namespace {
 
 QString newFolder(const QString &parent, const QString &name)
 {
-    char *path = sa_unique_path(parent.toUtf8().constData(), name.toUtf8().constData(), nullptr);
+    char *path = sa_unique_folder(parent.toUtf8().constData(), name.toUtf8().constData());
     const QString folder = QDir::fromNativeSeparators(QString::fromUtf8(path));
     sa_free(path);
     return folder;
@@ -52,14 +52,14 @@ QString AlbumFolder::choose(const Request &request)
 {
     const QString subfolder = request.subfolder.isEmpty() ? QString()
                                                           : QLatin1Char('/') + request.subfolder;
-    QString &path = m_paths[{request.outputDir, request.albumFormat, request.disc}];
+    QString &path = m_paths[{request.outputDir, request.mask, request.disc, request.area}];
 
     m_files = filesIn(path + subfolder, request.names);
     const bool replacesFiles = std::any_of(m_files.cbegin(), m_files.cend(), [&](const QString &file) {
         return m_complete.contains(file);
     });
     if (path.isEmpty() || replacesFiles) {
-        path = newFolder(request.outputDir, request.albumName);
+        path = newFolder(request.outputDir, request.albumFolder);
         m_files = filesIn(path + subfolder, request.names);
     }
     return path.isEmpty() ? QString() : path + subfolder;

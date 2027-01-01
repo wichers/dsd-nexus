@@ -84,6 +84,8 @@ iso_image_t buildDisc(const Fixtures::Disc &disc)
     iso_default_disc(&iso, dstFrameSize ? FRAME_FORMAT_DST : FRAME_FORMAT_DSD_3_IN_14);
     iso.album_title = disc.title.constData();
     iso.album_artist = disc.artist.constData();
+    iso.disc_number = static_cast<uint16_t>(disc.number);
+    iso.disc_count = static_cast<uint16_t>(disc.count);
     iso.stereo.tracks = tracks.constData();
     iso.stereo.track_count = disc.stereoTracks;
     iso.stereo.get_frame = disc.loud ? loudFrame : levelFrame;

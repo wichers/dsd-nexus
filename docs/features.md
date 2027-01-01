@@ -113,7 +113,8 @@ It contains paths of files and addresses of servers, so look through it before y
 ## Names of folders and files
 
 A mask is text with variables. `%albumartist%/%album% (%year%)` makes a folder for the artist, and a folder such as
-`Title (2004)` in it.
+`Title (2004)` in it. In Nexus Forge the masks are in *Output Settings*, where each has an example, and buttons that add a
+variable at the cursor.
 
 | Mask | `dsdctl convert` | Standard |
 |---|---|---|
@@ -271,6 +272,9 @@ On a Mac, use Cmd instead of Ctrl.
 apply to everything that is converted from then on. Tasks in the queue keep the settings that they have; select them on the
 queue page to change those.
 
+- **Album folder**, **Track names** and **Edit Master** are [masks with variables](#names-of-folders-and-files). The example
+  below each of them is the selected disc, or the first of the selected tasks. An empty field is the standard mask. A mistake is
+  shown at the bottom, and has to be corrected before *OK*.
 - **Keep pauses between tracks** adds the pause after a track to its end.
 - **No padding between DSF tracks** is for players that click between tracks. The last milliseconds of
   a track move to the start of the next one. The last track, and one whose next track is not chosen,
@@ -285,12 +289,13 @@ queue page to change those.
 
 #### Album folder
 
-Each album gets a new folder in the output folder, which is named after its tags. If the name is taken, a number follows it, such
-as `Artist - Title (1)`. This is also the case for an album that is converted again.
+Each album gets a new folder in the output folder, with a [name that is made from its tags](#names-of-folders-and-files). If the
+name is taken, a number follows it, such as `Artist - Title (1)`. This is also the case for an album that is converted again.
 
 | Case | Folder of the files |
 |---|---|
-| Both areas | `Stereo` and `Multi-channel` in one album folder, each with its own CUE sheet, XML file and disc log |
+| Both areas | `Stereo` and `Multi-channel` in one album folder, each with its own CUE sheet, XML file and disc log. With `%area%` in the mask of the album folder, each area has its own album folder. |
+| Discs of a set | One album folder for each disc |
 | One area, or a disc that has only one | The album folder itself |
 | Loose files of an album | One album folder for all. Each has its own CUE sheet, XML file and disc log, with the name of the track |
 

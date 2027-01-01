@@ -33,6 +33,7 @@ class QPushButton;
 class QSpinBox;
 QT_END_NAMESPACE
 class Fold;
+class NameFields;
 
 /** @brief The output formats, their options, file naming and output folder */
 class OutputOptionsWidget : public QWidget
@@ -46,6 +47,9 @@ public:
 
     /** @brief The settings shown; everything about the source is empty */
     DsdPipeParameters parameters() const;
+
+    /** @brief Show what the masks for names give with this task, or with a made-up one if it has no disc */
+    void setExample(const DsdPipeParameters &task);
 
     /** @brief Also offer what a disc with both areas starts with, which is not a setting of a task */
     void showPreferredArea(int area);
@@ -70,9 +74,8 @@ private:
 
     QComboBox *m_cboBitDepth;
     QComboBox *m_cboSampleRate;
-    QComboBox *m_cboTrackFormat;
-    QComboBox *m_cboAlbumFormat;
     QLineEdit *m_editOutputDir;
+    NameFields *m_names;
 
     QFormLayout *m_more;
     QComboBox *m_cboPreferredArea;

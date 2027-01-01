@@ -86,9 +86,10 @@ struct DsdPipeParameters {
     bool writeId3;              ///< Write ID3v2 metadata tags
     int id3Version;             ///< 3 for ID3v2.3 or 4 for ID3v2.4
 
-    // Output naming
-    int trackFormat;            ///< DSDPIPE_TRACK_NUM_ONLY/NUM_TITLE/NUM_ARTIST_TITLE
-    int albumFormat;            ///< DSDPIPE_ALBUM_TITLE_ONLY/ARTIST_TITLE
+    // Masks for names, see dsdpipe_make_name()
+    QString albumMask;          ///< Of the folder of the album
+    QString trackMask;
+    QString editMasterMask;     ///< Also for the files about the album
 
     bool discLog;               ///< Write a file that names the damaged tracks
 

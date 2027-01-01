@@ -34,12 +34,13 @@ constexpr int WIDTH = 640;
 
 } // namespace
 
-OutputDialog::OutputDialog(QWidget *parent)
+OutputDialog::OutputDialog(const DsdPipeParameters &example, QWidget *parent)
     : QDialog(parent)
     , m_options(new OutputOptionsWidget(this))
 {
     setWindowTitle(tr("Output Settings"));
     m_options->setParameters(OutputSettings::load());
+    m_options->setExample(example);
     m_options->showPreferredArea(OutputSettings::preferredArea());
     setUp(tr("For the albums that you convert from now on. Tasks in the queue keep theirs."));
     connect(this, &QDialog::accepted, this, [this] {
@@ -48,12 +49,13 @@ OutputDialog::OutputDialog(QWidget *parent)
     });
 }
 
-OutputDialog::OutputDialog(const QString &name, const DsdPipeParameters &settings, QWidget *parent)
+OutputDialog::OutputDialog(const QString &name, const DsdPipeParameters &task, QWidget *parent)
     : QDialog(parent)
     , m_options(new OutputOptionsWidget(this))
 {
     setWindowTitle(tr("Output Settings of %1").arg(name));
-    m_options->setParameters(settings);
+    m_options->setParameters(task);
+    m_options->setExample(task);
     setUp(tr("Not for other tasks in the queue, or for albums that you convert from now on."));
 }
 

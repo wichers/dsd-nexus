@@ -137,6 +137,7 @@ bool readArea(sacd_t *reader, channel_t type, AreaInfo *area)
         track.title = trackText(reader, number, TRACK_TYPE_TITLE);
         track.performer = trackText(reader, number, TRACK_TYPE_PERFORMER);
         track.composer = trackText(reader, number, TRACK_TYPE_COMPOSER);
+        track.songwriter = trackText(reader, number, TRACK_TYPE_SONGWRITER);
         track.isrc = isrcText(reader, number);
         track.seconds = frames / FRAMES_PER_SECOND;
         track.playFrames = frames + pause;
@@ -175,6 +176,7 @@ void setTrackTexts(TrackInfo *track, const dsdpipe_metadata_t &meta)
     track->title = QString::fromUtf8(meta.track_title);
     track->performer = QString::fromUtf8(meta.track_performer);
     track->composer = QString::fromUtf8(meta.track_composer);
+    track->songwriter = QString::fromUtf8(meta.track_songwriter);
     track->isrc = QString::fromLatin1(meta.isrc);
 }
 

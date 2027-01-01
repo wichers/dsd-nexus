@@ -53,9 +53,15 @@ QByteArray taken(char *text)
     return copy;
 }
 
+/** Name without extension, or an empty one if the mask has a mistake */
+QByteArray nameOf(dsdpipe_name_type_t type, const QString &mask, const dsdpipe_metadata_t &metadata,
+                  const char *area)
+{
+    return taken(dsdpipe_make_name(type, mask.toUtf8().constData(), &metadata, area));
+}
+
 /** Names of the files for the selected tracks, without extension */
-QStringList trackFileNames(dsdpipe_t *pipe, const DsdPipeParameters &param,
-                           dsdpipe_track_format_t format)
+QStringList trackFileNames(dsdpipe_t *pipe, const DsdPipeParameters &param, const char *area)
 {
     QStringList names;
     uint8_t count = 0;
@@ -65,47 +71,46 @@ QStringList trackFileNames(dsdpipe_t *pipe, const DsdPipeParameters &param,
             continue;
         dsdpipe_metadata_t track;
         if (dsdpipe_get_track_metadata(pipe, static_cast<uint8_t>(number), &track) == DSDPIPE_OK)
-            names << QString::fromUtf8(taken(dsdpipe_get_track_filename(&track, format)));
+            names << QString::fromUtf8(nameOf(DSDPIPE_NAME_TRACK, param.trackMask, track, area));
         dsdpipe_metadata_free(&track);
     }
     return names;
 }
 
-int chooseDestination(dsdpipe_t *pipe, const DsdPipeParameters &param,
-                      dsdpipe_track_format_t trackFormat, AlbumFolder &albumFolder,
+int chooseDestination(dsdpipe_t *pipe, const DsdPipeParameters &param, AlbumFolder &albumFolder,
                       Destination *destination)
 {
+    dsdpipe_format_t format;
+    int rc = dsdpipe_get_source_format(pipe, &format);
+    if (rc != DSDPIPE_OK)
+        return rc;
+    const char *area = dsdpipe_get_area_name(&format);
+
     dsdpipe_metadata_t album;
-    const int rc = dsdpipe_get_album_metadata(pipe, &album);
+    rc = dsdpipe_get_album_metadata(pipe, &album);
     if (rc != DSDPIPE_OK) {
         dsdpipe_metadata_free(&album);
         return rc;
     }
-    const QByteArray albumName = taken(dsdpipe_get_album_dir(
-        &album, param.albumFormat == 1 ? DSDPIPE_ALBUM_ARTIST_TITLE : DSDPIPE_ALBUM_TITLE_ONLY));
-    destination->editMaster = taken(dsdpipe_get_album_dir(&album, DSDPIPE_ALBUM_ARTIST_TITLE));
-    const int disc = album.disc_total > 1 ? album.disc_number : 0;
-    dsdpipe_metadata_free(&album);
-
     AlbumFolder::Request request;
     request.outputDir = param.outputDir;
-    request.albumFormat = param.albumFormat;
-    request.disc = disc;
-    request.albumName = QString::fromUtf8(albumName);
+    request.mask = param.albumMask;
+    request.disc = album.disc_total > 1 ? album.disc_number : 0;
+    request.albumFolder = QString::fromUtf8(nameOf(DSDPIPE_NAME_ALBUM_FOLDER, param.albumMask, album,
+                                                   area));
+    destination->editMaster = nameOf(DSDPIPE_NAME_EDIT_MASTER, param.editMasterMask, album, area);
+    dsdpipe_metadata_free(&album);
+    if (request.albumFolder.isEmpty())
+        return DSDPIPE_ERROR_INVALID_ARG;
 
-    QStringList subfolders;
-    if (disc > 0)
-        subfolders << QStringLiteral("Disc %1").arg(disc);
-    /* The names of these folders are the same as in dsdctl and sacd-vfs */
-    if (albumFolder.hasAreas()) {
-        subfolders << (param.channelType == DSDPIPE_CHANNEL_MULTICHANNEL
-                           ? QStringLiteral("Multi-channel") : QStringLiteral("Stereo"));
-    }
-    request.subfolder = subfolders.join(QLatin1Char('/'));
+    if (dsdpipe_mask_has_variable(param.albumMask.toUtf8().constData(), "area"))
+        request.area = QString::fromUtf8(area);
+    else if (albumFolder.hasAreas())
+        request.subfolder = QString::fromUtf8(area);
 
-    request.names = trackFileNames(pipe, param, trackFormat);
+    request.names = trackFileNames(pipe, param, area);
     destination->textFile = albumFolder.hasTrackFiles() && !request.names.isEmpty()
-                                ? request.names.first().toUtf8() : albumName;
+                                ? request.names.first().toUtf8() : destination->editMaster;
     request.names << QString::fromUtf8(destination->textFile);
     if (param.outputFormats & DSD_FORMAT_EDIT_MASTER)
         request.names << QString::fromUtf8(destination->editMaster);
@@ -272,19 +277,15 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param, AlbumFolder &al
     if (rc != DSDPIPE_OK)
         return rc;
 
-    /* === Set track filename format, which a sink copies when it is added === */
-    dsdpipe_track_format_t tfmt;
-    switch (param.trackFormat) {
-    case 0:  tfmt = DSDPIPE_TRACK_NUM_ONLY;         break;
-    case 1:  tfmt = DSDPIPE_TRACK_NUM_TITLE;         break;
-    default: tfmt = DSDPIPE_TRACK_NUM_ARTIST_TITLE;  break;
-    }
-    rc = dsdpipe_set_track_filename_format(m_pipe, tfmt);
+    /* === Set the masks for names, which a sink copies when it is added === */
+    rc = dsdpipe_set_track_name_mask(m_pipe, param.trackMask.toUtf8().constData());
+    if (rc != DSDPIPE_OK) return rc;
+    rc = dsdpipe_set_edit_master_mask(m_pipe, param.editMasterMask.toUtf8().constData());
     if (rc != DSDPIPE_OK) return rc;
 
     /* === Choose the output folder === */
     Destination destination;
-    rc = chooseDestination(m_pipe, param, tfmt, albumFolder, &destination);
+    rc = chooseDestination(m_pipe, param, albumFolder, &destination);
     if (rc != DSDPIPE_OK) return rc;
     if (destination.folder.isEmpty()) {
         errorMessage = tr("The output folder has too many folders with the name of this album.");

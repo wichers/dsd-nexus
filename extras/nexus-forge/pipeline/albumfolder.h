@@ -49,9 +49,10 @@ public:
     /** @brief What a task is going to write */
     struct Request {
         QString outputDir;
-        int albumFormat = 0;
-        int disc = 0;
-        QString albumName;
+        QString mask;           ///< Of the folder of the album
+        int disc = 0;           ///< In a set, or 0
+        QString area;           ///< If each area gets its own folder of the album
+        QString albumFolder;    ///< What the mask gives; a folder in another one has "/" before it
         QString subfolder;      ///< In the folder of the album, or empty
         QStringList names;      ///< Of the files, without extension
     };
@@ -64,7 +65,8 @@ public:
 private:
     bool m_hasAreas = false;
     bool m_hasTrackFiles = false;
-    std::map<std::tuple<QString, int, int>, QString> m_paths;   /* By output folder, name format, disc */
+    /* By output folder, mask, disc and area. Files of an album can have tags that give other names. */
+    std::map<std::tuple<QString, QString, int, QString>, QString> m_paths;
     QStringList m_files;        /* Of the last task */
     QSet<QString> m_complete;
 };

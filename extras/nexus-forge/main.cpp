@@ -26,6 +26,7 @@
 
 #include <nexus-forge/version.h>
 
+#include "pipeline/outputsettings.h"
 #include "pipeline/session.h"
 #include "player/audiooutput.h"
 #include "services/applog.h"
@@ -64,6 +65,7 @@ int main(int argc, char *argv[])
 
     QSettings::setDefaultFormat(QSettings::IniFormat);
     AppLog::open();
+    OutputSettings::migrate();
     int status = EXIT_SUCCESS;
     {
         QSettings settings;

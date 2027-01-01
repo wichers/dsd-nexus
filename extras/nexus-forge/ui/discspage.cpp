@@ -322,7 +322,13 @@ void DiscsPage::tickAll(bool isChosen)
 
 void DiscsPage::editSettings()
 {
-    OutputDialog dialog(this);
+    DsdPipeParameters example;
+    const QList<const Album *> albums = shownAlbums();
+    for (const Album *album : albums) {
+        if (!example.area() && album->state == Album::Ready)
+            example = album->tasks(m_settings).value(0);
+    }
+    OutputDialog dialog(example, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
     m_settings = OutputSettings::load();
