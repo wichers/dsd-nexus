@@ -56,7 +56,8 @@ are not touched.
 | `ui/` | `main.qml` is the window; `PlayerController` is what it shows and can ask for |
 
 `main.qml` uses the Fusion style, because Nexus Forge looks like that, and takes its colours from the palette. The icons of the
-toolbar are drawn in it: those of Nexus Forge have another licence, and need the SVG plugin of Qt.
+toolbar are drawn in it: those in the toolbar of Nexus Forge come from the Antu icon theme, which has a licence of its own,
+and need the SVG plugin of Qt.
 
 Based on the QML example and the audio output of [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
 that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
