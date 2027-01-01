@@ -60,7 +60,8 @@ QColor toneColor(Tone tone, const QPalette &palette)
     switch (tone) {
     case Tone::Normal:  break;
     case Tone::Muted:   return palette.color(QPalette::PlaceholderText);
-    case Tone::Accent:  return readable(palette.color(QPalette::Highlight), base, isDark);
+    /* The inactive one can be grey, and tables use that while something else has the focus */
+    case Tone::Accent:  return readable(palette.color(QPalette::Active, QPalette::Highlight), base, isDark);
     case Tone::Good:    return isDark ? QColor(0x7f, 0xd0, 0x95) : QColor(0x1c, 0x6e, 0x39);
     case Tone::Warning: return isDark ? QColor(0xf0, 0xb3, 0x5c) : QColor(0x8a, 0x53, 0x00);
     case Tone::Bad:     return isDark ? QColor(0xff, 0x8a, 0x80) : QColor(0xb3, 0x26, 0x1e);

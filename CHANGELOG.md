@@ -6,6 +6,12 @@
 
 - **Nexus Forge** has the licence of the rest of DSD-Nexus, LGPL 2.1 or later. Up to 0.5.3 it was under the GPL 3.0.
 
+### Fixed
+
+- **Nexus Forge:** the progress of the queue and of a copy in the sidebar is shown while it goes on. Before, it stood still
+  until the mouse moved over it.
+- **Nexus Forge:** on Windows, the playing track and the progress in the queue have the colour of the system instead of grey.
+
 ## 0.5.3
 
 ### Added

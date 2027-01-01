@@ -326,6 +326,7 @@ void Sidebar::setQueue(const EntryLook &look)
     const bool hadBar = m_activityLooks.at(QueueRow).percent >= 0.0;
     m_activityLooks[QueueRow] = look;
     m_activityModel->setData(m_activityModel->index(QueueRow, 0), look.title);
+    m_activity->viewport()->update();       /* The model has only the title, which stays the same */
     if (hadBar != (look.percent >= 0.0))
         m_activity->fitHeight();
 }
@@ -341,6 +342,7 @@ void Sidebar::setCopy(const EntryLook *look)
         m_activityLooks[CopyRow] = *look;
         m_activityModel->setRowCount(CopyRow + 1);
         m_activityModel->setData(m_activityModel->index(CopyRow, 0), look->title);
+        m_activity->viewport()->update();
     }
     if (wasShown != (look != nullptr))
         m_activity->fitHeight();
