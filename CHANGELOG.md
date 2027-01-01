@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Nexus Forge** has the licence of the rest of DSD-Nexus, LGPL 2.1 or later. Up to 0.5.3 it was under the GPL 3.0.
+
 ## 0.5.3
 
 ### Added

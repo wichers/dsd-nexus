@@ -5,9 +5,7 @@ Source: https://github.com/wichers/dsd-nexus
 
 Files: *
 Copyright: 2026 Alexander Wichers
-           Maikel Llamaret Heredia
-Comment: Derived from MystiQ, https://github.com/swl-x/MystiQ
-License: GPL-3.0-or-later
+License: LGPL-2.1-or-later
 
 Files: extras/nexus-forge/player/*
 Copyright: 2026 Alexander Wichers
@@ -20,15 +18,6 @@ Copyright: 2026 Lucide Icons and Contributors
            2013-present Cole Bemis
 Comment: The icons of Lucide, https://lucide.dev, some of which are derived from Feather
 License: ISC and Expat
-
-License: GPL-3.0-or-later
- This program is free software: you can redistribute it and/or modify
- it under the terms of the GNU General Public License as published by
- the Free Software Foundation, either version 3 of the License, or
- (at your option) any later version.
- .
- On Debian systems, the full text of the GNU General Public License
- version 3 can be found in /usr/share/common-licenses/GPL-3.
 
 License: LGPL-2.1-or-later
  This library is free software; you can redistribute it and/or modify

@@ -189,7 +189,7 @@ if(UNIX AND NOT APPLE)
 
     linux_package(dsd_library libdsd libdsd LGPL-2.1-or-later
         "Library for DSD audio and SACD images")
-    linux_package(dsd_application nexus-forge nexus-forge GPL-3.0-or-later
+    linux_package(dsd_application nexus-forge nexus-forge LGPL-2.1-or-later
         "Play and convert DSD audio, and copy SACDs")
     linux_package(dsd_clitools dsd-nexus-tools dsd-nexus-tools LGPL-2.1-or-later
         "Command-line tools for DSD audio, SACD images and PS3 drives")
