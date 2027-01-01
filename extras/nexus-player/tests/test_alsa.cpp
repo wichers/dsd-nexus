@@ -71,6 +71,13 @@ public:
         return {DsdBackend::all().first(), QStringLiteral("pipe"), QStringLiteral("Pipe"), transport};
     }
 
+    /** The recording has a limit, which a device without a clock reaches quickly */
+    void restart()
+    {
+        QMutexLocker locker(&m_mutex);
+        m_received.clear();
+    }
+
     QByteArray received()
     {
         QMutexLocker locker(&m_mutex);
@@ -201,9 +208,9 @@ void TestAlsa::bytesOfTheFile()
     QSignalSpy failures(&player, &Player::failed);
     player.setDsdOutput(PipeDevice::output(transport));
     player.setItems({{Fixtures::writeDsf(dir, "1.dsf", 0.4), DSDPIPE_CHANNEL_STEREO, 1, 0.4, 30}}, 0, 0.0);
-    const qsizetype start = m_device->received().size();
+    m_device->restart();
     player.play();
-    QTRY_VERIFY2(m_device->received().indexOf(expected, start) >= 0,
+    QTRY_VERIFY2(m_device->received().contains(expected),
                  qPrintable(failures.isEmpty() ? QString() : failures.first().last().toString()));
     QTRY_COMPARE(player.state(), Player::State::Stopped);
     QCOMPARE(failures.size(), 0);
