@@ -110,6 +110,8 @@ void TestWindow::discIsPlayed()
     QVERIFY(!window.controller.isPlaying());
     QTest::keyClick(window.window(), Qt::Key_Right, Qt::ControlModifier);
     QCOMPARE(window.controller.currentTrack(), 1);
+    QCOMPARE(window.item("trackList")->property("currentIndex").toInt(), 1);
+    QVERIFY(window.controller.trackText().contains("Track 2"));
     QVERIFY(!window.controller.hasNext());
     window.controller.playTrack(0);
     QVERIFY(window.controller.isPlaying());
@@ -229,7 +231,14 @@ void TestWindow::dsdOutput()
     QCOMPARE(window.controller.dsdOutputs().size(), 1);
     QCOMPARE(window.controller.dsdOutputIndex(), 0);
 
-    window.controller.setDsdOutput(-1);
+    /* The tick stays when the item that is chosen already is clicked */
+    QQuickItem *toPcm = nullptr;
+    QVERIFY(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, toPcm), Q_ARG(int, 0)));
+    for (int i = 0; i < 2; ++i) {
+        QVERIFY(QMetaObject::invokeMethod(toPcm, "click"));
+        QCOMPARE(window.controller.dsdOutputIndex(), -1);
+        QVERIFY(toPcm->property("checked").toBool());
+    }
     QTRY_VERIFY(window.output.isPlaying);
     QVERIFY(!window.output.format.isDsd());
     QVERIFY(window.item("volumeSlider")->isEnabled());

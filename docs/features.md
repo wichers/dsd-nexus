@@ -124,6 +124,8 @@ are compressed with DST.
 
 ### Playing
 
+- The window is built like that of Nexus Forge: a toolbar, the list of tracks, the details of what plays, and a status bar
+  with the volume and the format that goes to the sound device. It follows the colours of the system, light or dark.
 - **Double-click** a track to play it. Tracks follow each other without a gap, with the pauses of the disc.
 - **Stereo** and **Multichannel** choose the area of a disc that has both. The same track goes on at the same place.
 - *Audio Device* chooses the sound device. *System Default* follows the setting of the system.

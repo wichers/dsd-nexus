@@ -59,6 +59,7 @@ class PlayerController : public QObject
 
     Q_PROPERTY(QAbstractItemModel *tracks READ tracks CONSTANT)
     Q_PROPERTY(int currentTrack READ currentTrack NOTIFY trackChanged)
+    Q_PROPERTY(QString trackText READ trackText NOTIFY trackChanged)
     Q_PROPERTY(bool hasNext READ hasNext NOTIFY trackChanged)
     Q_PROPERTY(int albumCount READ albumCount NOTIFY playlistChanged)
     Q_PROPERTY(QVariantMap album READ album NOTIFY albumChanged)
@@ -93,6 +94,8 @@ public:
     bool hasMedia() const { return !m_albums.isEmpty(); }
     QAbstractItemModel *tracks() { return &m_tracks; }
     int currentTrack() const { return m_player.index(); }
+    /** @brief Number and title of the current track */
+    QString trackText() const;
     bool hasNext() const { return m_player.index() + 1 < m_player.items().size(); }
     int albumCount() const { return static_cast<int>(m_albums.size()); }
     QVariantMap album() const { return m_album; }

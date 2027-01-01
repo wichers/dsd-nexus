@@ -55,6 +55,9 @@ are not touched.
 | `player/` | Reading albums, decoding and sound, without windows |
 | `ui/` | `main.qml` is the window; `PlayerController` is what it shows and can ask for |
 
+`main.qml` uses the Fusion style, because Nexus Forge looks like that, and takes its colours from the palette. The icons of the
+toolbar are drawn in it: those of Nexus Forge have another licence, and need the SVG plugin of Qt.
+
 Based on the QML example and the audio output of [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
 that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 

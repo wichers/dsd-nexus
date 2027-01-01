@@ -6,6 +6,11 @@
 
 - **Nexus Player** remembers the *DSD Output*.
 
+### Changed
+
+- **Nexus Player** looks like Nexus Forge, with a menu, a toolbar, a list with columns and a panel with details. It
+  follows the colours of the system.
+
 ### Fixed
 
 - **Nexus Player:** a multichannel file is converted to PCM if the DAC can play its DSD rate only in stereo. Before, it did

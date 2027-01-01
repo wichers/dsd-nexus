@@ -250,6 +250,16 @@ void PlayerController::updateAlbum()
     emit albumChanged();
 }
 
+QString PlayerController::trackText() const
+{
+    const int index = m_player.index();
+    if (index < 0 || index >= m_entries.size())
+        return QString();
+    const Entry &entry = m_entries.at(index);
+    const QList<Track> &tracks = areaOf(m_albums.at(entry.album)).tracks;
+    return tr("Track %1 of %2: %3").arg(entry.track + 1).arg(tracks.size()).arg(tracks.at(entry.track).title);
+}
+
 bool PlayerController::hasAreaChoice() const
 {
     return std::any_of(m_albums.begin(), m_albums.end(),
