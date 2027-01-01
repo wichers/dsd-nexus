@@ -143,6 +143,7 @@ if(WIN32)
                 --no-translations
                 --no-compiler-runtime
                 --no-system-d3d-compiler
+                --no-system-dxc-compiler
                 --no-opengl-sw
                 --exclude-plugins ffmpegmediaplugin
                 $<TARGET_FILE:nexus-player>

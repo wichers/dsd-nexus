@@ -221,6 +221,7 @@ if(WIN32)
                 --no-translations
                 --no-compiler-runtime
                 --no-system-d3d-compiler
+                --no-system-dxc-compiler
                 --no-opengl-sw
                 $<TARGET_FILE:nexus-forge>
             COMMENT "Running windeployqt to collect Qt6 runtime files..."

@@ -10,6 +10,7 @@
 
 - **Nexus Player** looks like Nexus Forge, with a menu, a toolbar, a list with columns and a panel with details. It
   follows the colours of the system.
+- The Windows installers no longer contain `dxcompiler.dll` and `dxil.dll`, which no program used.
 
 ### Fixed
 
