@@ -1,6 +1,5 @@
 <RCC>
     <qresource prefix="/">
-        <file alias="main.qml">ui/main.qml</file>
         <file>icons/nexus-player_128x128.png</file>
     </qresource>
 </RCC>

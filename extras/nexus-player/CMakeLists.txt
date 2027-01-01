@@ -26,16 +26,19 @@ add_library(nexus-player-objects OBJECT
     player/dsdfeed.cpp
     player/player.cpp
     player/source.cpp
-    ui/coverprovider.cpp
+    ui/formatting.cpp
+    ui/icons.cpp
     ui/playercontroller.cpp
+    ui/playerwindow.cpp
     ui/trackmodel.cpp
+    ui/widgets.cpp
 )
 target_include_directories(nexus-player-objects PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(nexus-player-objects PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Multimedia
-    Qt6::Quick
+    Qt6::Widgets
     libdsd
 )
 
@@ -51,7 +54,7 @@ else()
     target_link_libraries(nexus-player-objects PUBLIC ALSA::ALSA Qt6::DBus)
 endif()
 
-add_executable(nexus-player main.cpp qml.qrc)
+add_executable(nexus-player main.cpp resources.qrc)
 target_link_libraries(nexus-player PRIVATE nexus-player-objects)
 
 configure_version_header(
@@ -139,7 +142,6 @@ if(WIN32)
         add_custom_command(TARGET nexus-player POST_BUILD
             COMMAND "${WINDEPLOYQT_EXECUTABLE}"
                 --dir "${CMAKE_BINARY_DIR}/qt_deploy"
-                --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/ui"
                 --no-translations
                 --no-compiler-runtime
                 --no-system-d3d-compiler
@@ -157,7 +159,6 @@ elseif(APPLE)
         add_custom_command(TARGET nexus-player POST_BUILD
             COMMAND "${MACDEPLOYQT_EXECUTABLE}"
                 "$<TARGET_BUNDLE_DIR:nexus-player>"
-                "-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/ui"
                 -always-overwrite
             # It has no option to leave out the plugin for media files, which brings FFmpeg
             COMMAND /bin/sh -c "cd \"$1/Contents\" && rm -rf PlugIns/multimedia Frameworks/libav* Frameworks/libsw*"

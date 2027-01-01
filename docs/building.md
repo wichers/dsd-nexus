@@ -8,7 +8,7 @@ How to build DSD Nexus from source and make its packages. To install a ready-mad
 - CMake 3.20+
 - MSVC or GCC 11+
 - Qt6 (Core, Gui, Widgets) for Nexus Forge (optional -- skipped if not found)
-- Qt6 6.4 or later with Multimedia and Quick, of the same version, for Nexus Player (optional -- skipped if not found).
+- Qt6 6.4 or later with Widgets and Multimedia, of the same version, for Nexus Player (optional -- skipped if not found).
   On Linux it also needs Qt DBus and the ALSA library. Windows needs no ASIO SDK.
 - WinFSP (Windows), libfuse3 (Linux), or macFUSE (macOS) for sacd-vfs
 
@@ -35,29 +35,26 @@ When these packages are installed, CMake will automatically detect and use them 
 
 ### Qt6 for Nexus Forge and Nexus Player (Optional)
 
-Qt6 is required to build the desktop applications. If Qt6 is not found, CMake will skip them and only build the command-line tools and libraries. **Nexus Player** also needs the Multimedia and Quick modules. With the Qt installer, add *Qt Multimedia* and *Qt Shader Tools*.
+Qt6 is required to build the desktop applications. If Qt6 is not found, CMake will skip them and only build the command-line tools and libraries. **Nexus Player** also needs the Multimedia module. With the Qt installer, add *Qt Multimedia*.
 
 **Installation:**
 
 **Ubuntu/Debian:**
 ```bash
 sudo apt install qt6-base-dev qt6-tools-dev qt6-tools-dev-tools
-sudo apt install qt6-declarative-dev qt6-multimedia-dev \
-    qml6-module-qtquick-{controls,dialogs,layouts,shapes,templates,window} \
-    qml6-module-{qtqml-workerscript,qt-labs-folderlistmodel} \
-    libasound2-dev    # Nexus Player
+sudo apt install qt6-multimedia-dev libasound2-dev    # Nexus Player
 ```
 
 **Fedora/RHEL:**
 ```bash
 sudo dnf install qt6-qtbase-devel qt6-qttools-devel
-sudo dnf install qt6-qtdeclarative-devel qt6-qtmultimedia-devel alsa-lib-devel    # Nexus Player
+sudo dnf install qt6-qtmultimedia-devel alsa-lib-devel    # Nexus Player
 ```
 
 **Arch Linux:**
 ```bash
 sudo pacman -S qt6-base qt6-tools
-sudo pacman -S qt6-declarative qt6-multimedia alsa-lib    # Nexus Player
+sudo pacman -S qt6-multimedia alsa-lib    # Nexus Player
 ```
 
 After installing Qt6, reconfigure CMake to detect it:
@@ -208,8 +205,8 @@ Nexus Forge and Nexus Player are built as self-contained `.app` bundles with all
 ## Linux Packages
 
 Install the [dependencies](#optional-system-dependencies-linux), and also
-`qt6-base-dev libqt6svg6-dev qt6-declarative-dev qt6-multimedia-dev libasound2-dev dpkg-dev file` for `.deb` packages or
-`qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel qt6-qtmultimedia-devel alsa-lib-devel rpm-build` for `.rpm` packages.
+`qt6-base-dev libqt6svg6-dev qt6-multimedia-dev libasound2-dev dpkg-dev file` for `.deb` packages or
+`qt6-qtbase-devel qt6-qtsvg-devel qt6-qtmultimedia-devel alsa-lib-devel rpm-build` for `.rpm` packages.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr

@@ -36,7 +36,7 @@ endif()
 # Nexus Player: plays SACD images, DSF and DSDIFF files
 # Only built when these parts of Qt6 are available
 # =============================================================================
-find_package(Qt6 QUIET COMPONENTS Core Gui Multimedia Quick QuickControls2)
+find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Multimedia)
 set(_has_dsd_output ON)
 if(UNIX AND NOT APPLE)
     find_package(ALSA QUIET)
@@ -47,15 +47,13 @@ if(UNIX AND NOT APPLE)
 endif()
 if(NOT _has_dsd_output)
     message(STATUS "ALSA or Qt6 DBus not found -- skipping nexus-player")
-elseif(Qt6Multimedia_FOUND AND Qt6Quick_FOUND AND Qt6QuickControls2_FOUND)
+elseif(Qt6Widgets_FOUND AND Qt6Multimedia_FOUND)
     # The installers have one set of Qt libraries for both applications
-    foreach(_module Multimedia Quick QuickControls2)
-        if(NOT Qt6${_module}_VERSION VERSION_EQUAL Qt6Core_VERSION)
-            message(FATAL_ERROR "Qt6 ${_module} is version ${Qt6${_module}_VERSION}, but Nexus Forge uses "
-                "${Qt6Core_VERSION}. Install both from the same Qt, or set CMAKE_PREFIX_PATH to it.")
-        endif()
-    endforeach()
+    if(NOT Qt6Multimedia_VERSION VERSION_EQUAL Qt6Core_VERSION)
+        message(FATAL_ERROR "Qt6 Multimedia is version ${Qt6Multimedia_VERSION}, but Nexus Forge uses "
+            "${Qt6Core_VERSION}. Install both from the same Qt, or set CMAKE_PREFIX_PATH to it.")
+    endif()
     add_subdirectory(nexus-player)
 else()
-    message(STATUS "Qt6 Multimedia or Quick not found -- skipping nexus-player")
+    message(STATUS "Qt6 Widgets or Multimedia not found -- skipping nexus-player")
 endif()

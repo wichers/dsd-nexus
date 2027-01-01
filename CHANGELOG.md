@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- **Nexus Player** is built with the same parts of Qt as Nexus Forge. The installers are smaller, and the Linux packages
+  need no QML modules.
+
 ### Fixed
 
 - **Nexus Forge:** *Extract SACD* could say "Cancelled" for a complete ISO file, if *Cancel* was clicked at the moment

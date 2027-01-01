@@ -43,17 +43,14 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
               git ca-certificates dpkg-dev file libasound2-dev libfuse3-dev qt6-base-dev libqt6svg6-dev \
-              qt6-declarative-dev qt6-multimedia-dev qml6-module-qtqml-workerscript \
-              qml6-module-qtquick-controls qml6-module-qtquick-dialogs qml6-module-qtquick-layouts \
-              qml6-module-qtquick-shapes qml6-module-qtquick-templates qml6-module-qtquick-window \
-              qml6-module-qt-labs-folderlistmodel
+              qt6-multimedia-dev
       - name: Install dependencies (CentOS)
         if: matrix.distro.package == 'rpm'
         run: |
           dnf install -y dnf-plugins-core epel-release
           dnf config-manager --set-enabled crb
           dnf install -y gcc gcc-c++ cmake ninja-build pkgconf-pkg-config git rpm-build \
-              meson file qt6-qtbase-devel qt6-qtsvg-devel qt6-qtdeclarative-devel \
+              meson file qt6-qtbase-devel qt6-qtsvg-devel \
               qt6-qtmultimedia-devel alsa-lib-devel
       # Fedora has another version of the library than RHEL, and there is no static one to install
       - name: Build libfuse (CentOS)
@@ -236,7 +233,7 @@ jobs:
         run: |
           pip install aqtinstall==$env:AQT_VERSION
           python -m aqt install-qt ${{ matrix.qt_host }} desktop $env:QT_VERSION ${{ matrix.qt_arch }} -O C:\Qt `
-              -m qtmultimedia qtshadertools
+              -m qtmultimedia
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install WinFsp
         env:
@@ -302,7 +299,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/aqt"
           "$RUNNER_TEMP/aqt/bin/pip" install "aqtinstall==$AQT_VERSION"
           "$RUNNER_TEMP/aqt/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 -O "$HOME/Qt" \
-              -m qtmultimedia qtshadertools
+              -m qtmultimedia
           "$RUNNER_TEMP/aqt/bin/aqt" install-tool mac desktop tools_ifw -O "$HOME/Qt"
           echo "IFW_ROOT=$(echo "$HOME"/Qt/Tools/QtInstallerFramework/*)" >> "$GITHUB_ENV"
 

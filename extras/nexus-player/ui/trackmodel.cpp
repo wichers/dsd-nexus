@@ -17,12 +17,30 @@
  */
 
 #include "trackmodel.h"
+#include "formatting.h"
+#include "icons.h"
+
+#include <QFont>
 
 void TrackModel::setRows(const QList<Row> &rows)
 {
     beginResetModel();
     m_rows = rows;
+    m_activeRow = -1;
     endResetModel();
+}
+
+void TrackModel::setActive(int row, bool isPlaying)
+{
+    if (row == m_activeRow && isPlaying == m_isPlaying)
+        return;
+    const int oldRow = m_activeRow;
+    m_activeRow = row;
+    m_isPlaying = isPlaying;
+    for (const int changed : {oldRow, row}) {
+        if (changed >= 0 && changed < m_rows.size())
+            emit dataChanged(index(changed, 0), index(changed, ColumnCount - 1));
+    }
 }
 
 int TrackModel::rowCount(const QModelIndex &parent) const
@@ -30,23 +48,46 @@ int TrackModel::rowCount(const QModelIndex &parent) const
     return parent.isValid() ? 0 : static_cast<int>(m_rows.size());
 }
 
+int TrackModel::columnCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : ColumnCount;
+}
+
 QVariant TrackModel::data(const QModelIndex &index, int role) const
 {
     if (!checkIndex(index, CheckIndexOption::IndexIsValid))
         return QVariant();
     const Row &row = m_rows.at(index.row());
-    switch (role) {
-    case AlbumRole:     return row.album;
-    case NumberRole:    return row.number;
-    case TitleRole:     return row.title;
-    case PerformerRole: return row.performer;
-    case DurationRole:  return row.duration;
-    default:            return QVariant();
+    const bool isActive = index.row() == m_activeRow;
+    if (role == Qt::FontRole && isActive) {
+        QFont font;
+        font.setBold(true);
+        return font;
+    }
+    if (role == Qt::DecorationRole && isActive && index.column() == NumberColumn)
+        return Icons::text(m_isPlaying ? Icons::Shape::Play : Icons::Shape::Pause);
+    if (role != Qt::DisplayRole)
+        return QVariant();
+    switch (index.column()) {
+    case NumberColumn:    return isActive ? QVariant() : row.number;
+    case TitleColumn:     return row.title;
+    case PerformerColumn: return row.performer;
+    case AlbumColumn:     return row.album;
+    case DurationColumn:  return formatTime(row.duration);
+    default:              return QVariant();
     }
 }
 
-QHash<int, QByteArray> TrackModel::roleNames() const
+QVariant TrackModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
-    return {{AlbumRole, "album"}, {NumberRole, "number"}, {TitleRole, "title"},
-            {PerformerRole, "performer"}, {DurationRole, "duration"}};
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+        return QVariant();
+    switch (section) {
+    case NumberColumn:    return tr("Track");
+    case TitleColumn:     return tr("Title");
+    case PerformerColumn: return tr("Artist");
+    case AlbumColumn:     return tr("Album");
+    case DurationColumn:  return tr("Length");
+    default:              return QVariant();
+    }
 }

@@ -19,12 +19,11 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <QApplication>
 #include <QDir>
-#include <QGuiApplication>
 #include <QIcon>
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
 #include <QSettings>
+#include <QStyleFactory>
 #include <QUrl>
 
 #include <clocale>
@@ -32,8 +31,8 @@
 #include "nexus-player/version.h"
 #include "player/audiooutput.h"
 #include "player/player.h"
-#include "ui/coverprovider.h"
 #include "ui/playercontroller.h"
+#include "ui/playerwindow.h"
 
 int main(int argc, char *argv[])
 {
@@ -41,7 +40,8 @@ int main(int argc, char *argv[])
        plugin for media files, and with that FFmpeg. */
     qputenv("QT_MEDIA_BACKEND", "none");
 
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
+    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));    /* As Nexus Forge */
     app.setApplicationName(QStringLiteral("nexus-player"));
     app.setApplicationDisplayName(QStringLiteral("Nexus Player"));
     app.setApplicationVersion(QStringLiteral(NEXUS_PLAYER_VERSION_STRING));
@@ -54,16 +54,10 @@ int main(int argc, char *argv[])
 
     DeviceOutput output;
     Player player(output);
-    auto *covers = new CoverProvider;
     QSettings settings(QSettings::IniFormat, QSettings::UserScope, app.applicationName(), app.applicationName());
-    PlayerController controller(player, *covers, settings);
-
-    QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("cover"), covers);   /* takes ownership */
-    engine.rootContext()->setContextProperty(QStringLiteral("playerController"), &controller);
-    engine.load(QUrl(QStringLiteral("qrc:/main.qml")));
-    if (engine.rootObjects().isEmpty())
-        return EXIT_FAILURE;
+    PlayerController controller(player, settings);
+    PlayerWindow window(controller);
+    window.show();
 
     QList<QUrl> files;
     const QStringList arguments = app.arguments().mid(1);

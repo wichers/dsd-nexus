@@ -19,36 +19,42 @@
 #ifndef UI_TRACKMODEL_H
 #define UI_TRACKMODEL_H
 
-#include <QAbstractListModel>
+#include <QAbstractTableModel>
 #include <QList>
 #include <QString>
 
 /** @brief The tracks in the list of the window */
-class TrackModel : public QAbstractListModel
+class TrackModel : public QAbstractTableModel
 {
     Q_OBJECT
 
 public:
+    enum Column { NumberColumn, TitleColumn, PerformerColumn, AlbumColumn, DurationColumn, ColumnCount };
+
     struct Row {
-        QString album;              ///< Heading above the tracks of an album
+        QString album;
         int number = 0;
         QString title;
         QString performer;
         qint64 duration = 0;        ///< In milliseconds
     };
 
-    using QAbstractListModel::QAbstractListModel;
+    using QAbstractTableModel::QAbstractTableModel;
 
     void setRows(const QList<Row> &rows);
 
+    /** @param row The one that plays or is paused, or -1 */
+    void setActive(int row, bool isPlaying);
+
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    int columnCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
-    QHash<int, QByteArray> roleNames() const override;
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
 
 private:
-    enum Role { AlbumRole = Qt::UserRole, NumberRole, TitleRole, PerformerRole, DurationRole };
-
     QList<Row> m_rows;
+    int m_activeRow = -1;
+    bool m_isPlaying = false;
 };
 
 #endif // UI_TRACKMODEL_H

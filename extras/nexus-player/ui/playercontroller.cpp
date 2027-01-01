@@ -20,7 +20,6 @@
  */
 
 #include "playercontroller.h"
-#include "coverprovider.h"
 #include "player/source.h"
 
 #include <QCollator>
@@ -97,21 +96,24 @@ void saveDsdOutput(QSettings &settings, const DsdOutputInfo &output)
 
 } // namespace
 
-PlayerController::PlayerController(Player &player, CoverProvider &covers, QSettings &settings, QObject *parent)
+PlayerController::PlayerController(Player &player, QSettings &settings, QObject *parent)
     : QObject(parent)
     , m_player(player)
-    , m_covers(covers)
     , m_settings(settings)
     , m_usedDevice(QMediaDevices::defaultAudioOutput())
 {
     m_reader.setMaxThreadCount(1);
 
-    connect(&m_player, &Player::stateChanged, this, &PlayerController::playingChanged);
+    connect(&m_player, &Player::stateChanged, this, [this] {
+        updateActiveTrack();
+        emit playingChanged();
+    });
     connect(&m_player, &Player::positionChanged, this, &PlayerController::positionChanged);
     connect(&m_player, &Player::formatChanged, this, &PlayerController::outputChanged);
     connect(&m_player, &Player::stateChanged, this, &PlayerController::outputChanged);
     connect(&m_player, &Player::indexChanged, this, [this] {
         updateAlbum();
+        updateActiveTrack();
         emit trackChanged();
     });
     connect(&m_player, &Player::failed, this, [this](int index, const QString &message) {
@@ -213,6 +215,7 @@ void PlayerController::fillPlaylist(int index, double position)
     m_tracks.setRows(rows);
     m_player.setItems(items, qMin(index, static_cast<int>(items.size()) - 1), position);
     updateAlbum();
+    updateActiveTrack();
     emit trackChanged();
     emit playlistChanged();
 }
@@ -226,28 +229,20 @@ void PlayerController::updateAlbum()
         return;
     const Album &album = m_albums.at(m_entries.at(index).album);
 
-    /* The files of an album have the same cover */
-    if (album.cover != m_cover) {
-        m_cover = album.cover;
-        m_covers.setCover(m_cover);
-        ++m_coverNumber;
-    }
-
     QStringList published;
     if (!album.label.isEmpty())
         published << album.label;
     if (album.year > 0)
         published << QString::number(album.year);
 
-    m_album = {
-        {QStringLiteral("title"), album.title},
-        {QStringLiteral("artist"), album.artist},
-        {QStringLiteral("published"), published.join(QStringLiteral(", "))},
-        {QStringLiteral("format"), album.formatText(areaOf(album))},
-        {QStringLiteral("cover"), m_cover.isEmpty()
-             ? QString() : QStringLiteral("image://cover/%1").arg(m_coverNumber)},
-    };
+    m_album = {album.title, album.artist, published.join(QStringLiteral(", ")),
+               album.formatText(areaOf(album)), album.cover};
     emit albumChanged();
+}
+
+void PlayerController::updateActiveTrack()
+{
+    m_tracks.setActive(isActive() ? currentTrack() : -1, isPlaying());
 }
 
 QString PlayerController::trackText() const

@@ -53,13 +53,13 @@ are not touched.
 | Folder | Holds |
 |---|---|
 | `player/` | Reading albums, decoding and sound, without windows |
-| `ui/` | `main.qml` is the window; `PlayerController` is what it shows and can ask for |
+| `ui/` | `PlayerWindow` is the window; `PlayerController` is what it shows and can ask for |
 
-`main.qml` uses the Fusion style, because Nexus Forge looks like that, and takes its colours from the palette. The icons of the
-toolbar are drawn in it: those in the toolbar of Nexus Forge come from the Antu icon theme, which has a licence of its own,
-and need the SVG plugin of Qt.
+The window uses Qt Widgets and the Fusion style, as Nexus Forge does, and takes its colours from the palette. `Icons` draws the
+icons: those in the toolbar of Nexus Forge come from the Antu icon theme, which has a licence of its own, and need the SVG
+plugin of Qt.
 
-Based on the QML example and the audio output of [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
+Based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
 that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 
 ### From file to sound
@@ -115,7 +115,7 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 ### Tests
 
 `extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fixtures.h` takes the place of the sound device, and the
-test decides how much it plays. `test_window` loads the real `main.qml`, without a screen.
+test decides how much it plays. `test_window` uses the real window, without a screen.
 
 - `test_audiooutput` runs `DeviceOutput` with a backend of its own.
 - `test_alsa` (Linux) plays through the `file` plugin of ALSA into a pipe and compares the bytes that a DAC would get.

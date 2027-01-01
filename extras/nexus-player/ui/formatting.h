@@ -16,27 +16,12 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef UI_COVERPROVIDER_H
-#define UI_COVERPROVIDER_H
+#ifndef UI_FORMATTING_H
+#define UI_FORMATTING_H
 
-#include <QByteArray>
-#include <QMutex>
-#include <QQuickImageProvider>
+#include <QString>
 
-/** @brief Gives the window the cover of the current album, whatever the name of the image is */
-class CoverProvider : public QQuickImageProvider
-{
-public:
-    CoverProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+/** @brief A time in milliseconds as 1:23 or 1:02:03 */
+QString formatTime(qint64 ms);
 
-    /** @param cover Contents of an image file */
-    void setCover(const QByteArray &cover);
-
-    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
-
-private:
-    QMutex m_mutex;             /* Images are requested by a thread of the window */
-    QByteArray m_cover;
-};
-
-#endif // UI_COVERPROVIDER_H
+#endif // UI_FORMATTING_H

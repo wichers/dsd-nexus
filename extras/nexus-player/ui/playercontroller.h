@@ -28,13 +28,11 @@
 #include <QStringList>
 #include <QThreadPool>
 #include <QUrl>
-#include <QVariantMap>
 
 #include "player/album.h"
 #include "player/player.h"
 #include "trackmodel.h"
 
-class CoverProvider;
 class QSettings;
 
 /**
@@ -47,41 +45,18 @@ class PlayerController : public QObject
 {
     Q_OBJECT
 
-    Q_PROPERTY(bool playing READ isPlaying NOTIFY playingChanged)
-    Q_PROPERTY(bool active READ isActive NOTIFY playingChanged)
-    Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
-    Q_PROPERTY(qint64 duration READ duration NOTIFY trackChanged)
-    Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
-    /** Only audio that is converted to PCM has a volume here */
-    Q_PROPERTY(bool volumeFixed READ isVolumeFixed NOTIFY outputChanged)
-    Q_PROPERTY(bool loading READ isLoading NOTIFY loadingChanged)
-    Q_PROPERTY(bool hasMedia READ hasMedia NOTIFY playlistChanged)
-
-    Q_PROPERTY(QAbstractItemModel *tracks READ tracks CONSTANT)
-    Q_PROPERTY(int currentTrack READ currentTrack NOTIFY trackChanged)
-    Q_PROPERTY(QString trackText READ trackText NOTIFY trackChanged)
-    Q_PROPERTY(bool hasNext READ hasNext NOTIFY trackChanged)
-    Q_PROPERTY(int albumCount READ albumCount NOTIFY playlistChanged)
-    Q_PROPERTY(QVariantMap album READ album NOTIFY albumChanged)
-    Q_PROPERTY(QString output READ output NOTIFY outputChanged)
-
-    Q_PROPERTY(bool hasAreaChoice READ hasAreaChoice NOTIFY playlistChanged)
-    Q_PROPERTY(bool multichannel READ isMultichannel WRITE setMultichannel NOTIFY playlistChanged)
-
-    Q_PROPERTY(QStringList audioDevices READ audioDevices NOTIFY audioDevicesChanged)
-    Q_PROPERTY(int audioDeviceIndex READ audioDeviceIndex NOTIFY audioDevicesChanged)
-
-    Q_PROPERTY(QStringList dsdOutputs READ dsdOutputs NOTIFY dsdOutputsChanged)
-    Q_PROPERTY(int dsdOutputIndex READ dsdOutputIndex NOTIFY dsdOutputsChanged)
-
-    Q_PROPERTY(QStringList nameFilters READ nameFilters CONSTANT)
-
 public:
-    /**
-     * @param covers Has to live as long as the window, which owns it
-     * @param settings Keeps the DSD output for the next start of the program
-     */
-    PlayerController(Player &player, CoverProvider &covers, QSettings &settings, QObject *parent = nullptr);
+    /** @brief Texts about the current album; those that are not known are empty */
+    struct AlbumDetails {
+        QString title;
+        QString artist;
+        QString published;
+        QString format;
+        QByteArray cover;           ///< Contents of an image file
+    };
+
+    /** @param settings Keeps the DSD output for the next start of the program */
+    PlayerController(Player &player, QSettings &settings, QObject *parent = nullptr);
     ~PlayerController() override;
 
     bool isPlaying() const { return m_player.state() == Player::State::Playing; }
@@ -89,6 +64,7 @@ public:
     qint64 position() const;
     qint64 duration() const;
     qreal volume() const { return m_volume; }
+    /** @brief Only audio that is converted to PCM has a volume here */
     bool isVolumeFixed() const { return isActive() && m_player.format().isDsd(); }
     bool isLoading() const { return m_isLoading; }
     bool hasMedia() const { return !m_albums.isEmpty(); }
@@ -98,7 +74,7 @@ public:
     QString trackText() const;
     bool hasNext() const { return m_player.index() + 1 < m_player.items().size(); }
     int albumCount() const { return static_cast<int>(m_albums.size()); }
-    QVariantMap album() const { return m_album; }
+    const AlbumDetails &album() const { return m_album; }
     QString output() const;
     bool hasAreaChoice() const;
     bool isMultichannel() const { return m_area == DSDPIPE_CHANNEL_MULTICHANNEL; }
@@ -113,7 +89,6 @@ public:
     void setVolume(qreal volume);
     void setMultichannel(bool multichannel);
 
-public slots:
     /** @brief Play files instead of those in the list; of folders, all files in them */
     void openFiles(const QList<QUrl> &files);
     void play() { m_player.play(); }
@@ -154,10 +129,10 @@ private:
     void fillPlaylist(int index, double position);
     void updateAlbum();
     void updateDevices();
+    void updateActiveTrack();
     const Area &areaOf(const Album &album) const { return album.area(m_area); }
 
     Player &m_player;
-    CoverProvider &m_covers;
     QSettings &m_settings;
     QMediaDevices m_devices;
     QThreadPool m_reader;           ///< One thread, because files can be on a slow disk
@@ -168,9 +143,7 @@ private:
     QList<Entry> m_entries;
     TrackModel m_tracks;
     dsdpipe_channel_type_t m_area = DSDPIPE_CHANNEL_STEREO;
-    QVariantMap m_album;
-    QByteArray m_cover;
-    int m_coverNumber = 0;
+    AlbumDetails m_album;
 
     qreal m_volume = 1.0;
     QByteArray m_device;            ///< ID of the chosen one; empty for the default device
