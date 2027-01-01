@@ -18,6 +18,7 @@
 
 #include "widgets.h"
 
+#include <QApplication>
 #include <QBuffer>
 #include <QImageReader>
 #include <QPainter>
@@ -94,6 +95,9 @@ namespace {
 class JumpStyle : public QProxyStyle
 {
 public:
+    /* Without a name it takes the style of the system instead of that of the program */
+    JumpStyle() : QProxyStyle(QApplication::style()->name()) {}
+
     int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
                   QStyleHintReturn *data) const override
     {
