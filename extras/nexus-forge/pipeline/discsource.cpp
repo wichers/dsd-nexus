@@ -1,24 +1,33 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "discsource.h"
-#include "services/constants.h"
 
 #include <libsacd/sacd.h>
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QFileInfo>
+#include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QSet>
 #include <QSettings>
+#include <QWaitCondition>
 
 namespace {
 
@@ -28,9 +37,13 @@ struct Text {
 
 const QString RECENT_KEY = QStringLiteral("extract/recent_sources");
 
+/** For a player to notice that it has to close its source */
+constexpr int LISTENING_WAIT_MS = 5000;
+
 struct Claims {
     QMutex mutex;
-    QSet<QString> sources;
+    QWaitCondition released;
+    QHash<QString, DiscSource::Use> sources;
 };
 
 Claims &claims()
@@ -88,33 +101,46 @@ void DiscSource::remember(const QString &source)
     QStringList sources = recent();
     sources.removeAll(source);
     sources.prepend(source);
-    QSettings().setValue(RECENT_KEY, sources.mid(0, Constants::getInteger("NumRecentPaths")));
+    QSettings().setValue(RECENT_KEY, sources.mid(0, MAX_RECENT));
+}
+
+bool DiscSource::isAtWork(const QString &source)
+{
+    const QMutexLocker locker(&claims().mutex);
+    return claims().sources.value(source, Use::Listening) == Use::Work;
 }
 
 /* === Claim === */
 
-DiscSource::Claim::Claim(const QString &source)
+DiscSource::Claim::Claim(const QString &source, Use use)
     : m_refused(false)
 {
     if (!isDisc(source))
         return;
-    QMutexLocker locker(&claims().mutex);
-    m_refused = claims().sources.contains(source);
+    Claims &all = claims();
+    const QMutexLocker locker(&all.mutex);
+    QDeadlineTimer deadline(LISTENING_WAIT_MS);
+    while (use == Use::Work && all.sources.value(source, Use::Work) == Use::Listening) {
+        if (!all.released.wait(&all.mutex, deadline))
+            break;
+    }
+    m_refused = all.sources.contains(source);
     if (!m_refused) {
-        claims().sources.insert(source);
+        all.sources.insert(source, use);
         m_source = source;
     }
 }
 
 DiscSource::Claim::~Claim()
 {
-    QMutexLocker locker(&claims().mutex);
-    claims().sources.remove(m_source);
+    const QMutexLocker locker(&claims().mutex);
+    if (claims().sources.remove(m_source) > 0)
+        claims().released.wakeAll();
 }
 
 QString DiscSource::Claim::refusal() const
 {
-    return m_refused ? Text::tr("The disc is in use by a conversion, a copy or another window. "
+    return m_refused ? Text::tr("The disc is in use by a conversion or a copy. "
                                 "Try again when that has ended.")
                      : QString();
 }

@@ -1,17 +1,25 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 
 #include "fixtures.h"
+#include "pipeline/conversionqueue.h"
 #include "services/applog.h"
-#include "ui/convertlist.h"
 
 extern "C" {
 #include <libsautil/log.h>
@@ -107,12 +115,12 @@ void TestAppLog::hasFailedConversions()
     const DsdPipeParameters param = task(*m_dir, writeDisc(*m_dir, "gone.iso"), DSD_FORMAT_DSF);
     QVERIFY(QFile::remove(param.source));
     AppLog::open();
-    ConvertList list;
-    list.addTasks({param});
-    QSignalSpy stopped(&list, &ConvertList::stopped);
-    list.start();
+    ConversionQueue queue;
+    queue.add({param});
+    QSignalSpy stopped(&queue, &ConversionQueue::stopped);
+    queue.start();
     QVERIFY(stopped.count() == 1 || stopped.wait(60000));
-    QCOMPARE(list.countWithStatus(ConversionTask::Failed), 1);
+    QCOMPARE(queue.countOf(ConversionTask::Failed), 1);
     QVERIFY(contents(AppLog::path()).contains("gone.iso failed: "));
 }
 

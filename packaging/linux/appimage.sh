@@ -24,8 +24,19 @@ for component in dsd_library dsd_application; do
     DESTDIR="$work/AppDir" cmake --install "$build" --component "$component"
 done
 
+# linuxdeploy takes all plugins of a module that it finds through qmake. Nexus Forge needs none of Qt Multimedia,
+# and they bring FFmpeg and GStreamer.
+mkdir "$work/plugins"
+find "$(/usr/bin/qmake6 -query QT_INSTALL_PLUGINS)" -mindepth 1 -maxdepth 1 ! -name multimedia \
+    -exec ln -s -t "$work/plugins" {} +
+cat > "$work/qmake" << END
+#!/bin/sh
+/usr/bin/qmake6 "\$@" | sed 's|^QT_INSTALL_PLUGINS:.*|QT_INSTALL_PLUGINS:$work/plugins|'
+END
+chmod +x "$work/qmake"
+
 export APPIMAGE_EXTRACT_AND_RUN=1
-export QMAKE=/usr/bin/qmake6
+export QMAKE="$work/qmake"
 export LDAI_RUNTIME_FILE="$work/runtime-$arch"
 export LD_LIBRARY_PATH="$build/lib/Release"
 export LDAI_OUTPUT="$build/nexus-forge-$version-$arch.AppImage"

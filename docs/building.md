@@ -7,9 +7,8 @@ How to build DSD Nexus from source and make its packages. To install a ready-mad
 
 - CMake 3.20+
 - MSVC or GCC 11+
-- Qt6 (Core, Gui, Widgets) for Nexus Forge (optional -- skipped if not found)
-- Qt6 6.4 or later with Widgets and Multimedia, of the same version, for Nexus Player (optional -- skipped if not found).
-  On Linux it also needs Qt DBus and the ALSA library. Windows needs no ASIO SDK.
+- Qt6 6.4 or later with Widgets, Svg and Multimedia, all of the same version, for Nexus Forge (optional -- skipped if not
+  found). On Linux it also needs Qt DBus and the ALSA library. Windows needs no ASIO SDK.
 - WinFSP (Windows), libfuse3 (Linux), or macFUSE (macOS) for sacd-vfs
 
 ### Optional System Dependencies (Linux)
@@ -33,28 +32,25 @@ sudo pacman -S pkgconf flac mbedtls fuse3
 
 When these packages are installed, CMake will automatically detect and use them instead of fetching from GitHub. Note: `libfuse3-dev` is required for building the `sacd-vfs` FUSE filesystem tool.
 
-### Qt6 for Nexus Forge and Nexus Player (Optional)
+### Qt6 for Nexus Forge (Optional)
 
-Qt6 is required to build the desktop applications. If Qt6 is not found, CMake will skip them and only build the command-line tools and libraries. **Nexus Player** also needs the Multimedia module. With the Qt installer, add *Qt Multimedia*.
+Qt6 is required to build the desktop application. If a part of it is not found, CMake says which one, skips Nexus Forge and only builds the command-line tools and libraries. With the Qt installer, add *Qt Multimedia*.
 
 **Installation:**
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install qt6-base-dev qt6-tools-dev qt6-tools-dev-tools
-sudo apt install qt6-multimedia-dev libasound2-dev    # Nexus Player
+sudo apt install qt6-base-dev libqt6svg6-dev qt6-multimedia-dev libasound2-dev
 ```
 
 **Fedora/RHEL:**
 ```bash
-sudo dnf install qt6-qtbase-devel qt6-qttools-devel
-sudo dnf install qt6-qtmultimedia-devel alsa-lib-devel    # Nexus Player
+sudo dnf install qt6-qtbase-devel qt6-qtsvg-devel qt6-qtmultimedia-devel alsa-lib-devel
 ```
 
 **Arch Linux:**
 ```bash
-sudo pacman -S qt6-base qt6-tools
-sudo pacman -S qt6-multimedia alsa-lib    # Nexus Player
+sudo pacman -S qt6-base qt6-svg qt6-multimedia alsa-lib
 ```
 
 After installing Qt6, reconfigure CMake to detect it:
@@ -81,7 +77,7 @@ cmake --build build --config Release
 | Option | Default | Description |
 |--------|---------|-------------|
 | `BUILD_SHARED_LIBS` | `ON` | Build shared libraries (required for LGPL compliance) |
-| `BUILD_EXTRAS` | `ON` | Build applications (nexus-forge, nexus-player, dsdctl, etc.) |
+| `BUILD_EXTRAS` | `ON` | Build applications (nexus-forge, dsdctl, etc.) |
 | `BUILD_EXAMPLES` | `ON` | Build example programs |
 | `BUILD_TESTS` | `ON` | Build test suite |
 | `ENABLE_COVERAGE` | `OFF` | Enable code coverage (GCC only) |
@@ -134,13 +130,13 @@ The installer presents three selectable components:
 
 | Component | Contents | Default |
 |-----------|----------|---------|
-| **Nexus Forge and Nexus Player** | nexus-forge.exe, nexus-player.exe, dsd.dll, Qt6 and Visual C++ runtime DLLs, Qt6 plugins | Always installed |
+| **Nexus Forge** | nexus-forge.exe, dsd.dll, Qt6 and Visual C++ runtime DLLs, Qt6 plugins | Always installed |
 | **Command-Line Tools** | dsdctl.exe, ps3drive-tool.exe, sacd-vfs.exe | Selected |
 | **Development Files** | C headers, dsd.lib import library, pkg-config and CMake config files | Not selected |
 
 ### How It Works
 
-- **windeployqt** runs automatically as a post-build step of nexus-forge and nexus-player. It scans the executables for Qt module dependencies and stages all required Qt DLLs and plugins into `build/qt_deploy/`.
+- **windeployqt** runs automatically as a post-build step of nexus-forge. It scans the executable for Qt module dependencies and stages all required Qt DLLs and plugins into `build/qt_deploy/`. The plugin of Qt Multimedia with FFmpeg is left out, because Nexus Forge does not use it.
 - **CPack** collects all install targets (executables, libraries, headers) organized by component and feeds them to the Inno Setup compiler to produce the final installer.
 - The packaging configuration lives in [cmake/packaging.cmake](../cmake/packaging.cmake), and the code that Setup runs in [packaging/windows/setup.pas](../packaging/windows/setup.pas).
 
@@ -200,7 +196,7 @@ cpack -G IFW -C Release
 
 The installer is output as `build/dsd-nexus-<version>-macos-universal-setup.dmg`.
 
-Nexus Forge and Nexus Player are built as self-contained `.app` bundles with all Qt frameworks embedded via `macdeployqt`. The CLI tools (dsdctl, sacd-vfs) and libdsd.dylib are installed alongside.
+Nexus Forge is built as a self-contained `.app` bundle with all Qt frameworks embedded via `macdeployqt`. The CLI tools (dsdctl, sacd-vfs) and libdsd.dylib are installed alongside.
 
 ## Linux Packages
 
@@ -214,7 +210,7 @@ cmake --build build -j$(nproc)
 cd build && cpack -G DEB -C Release   # or -G RPM
 ```
 
-- `nexus-forge` and `nexus-player` are left out when their parts of Qt6 are not found, and `sacd-vfs` when libfuse3 is not found.
+- `nexus-forge` is left out when a part of Qt6 that it needs is not found, and `sacd-vfs` when libfuse3 is not found.
 - `-DSACD_VFS_ONLY=ON` with `--target sacd-vfs` builds and packages only `sacd-vfs`.
 - Packages depend on the shared libraries they were built with, and may not install on another release of
   the distribution. `-DFUSE_STATIC=ON` builds libfuse3 in. Libraries that CMake fetches because their
@@ -278,8 +274,7 @@ libs/               Library subprojects
   libsg3/           SCSI generic interface
   libps3drive/      PS3 drive communication
 extras/             Applications
-  nexus-forge/      Qt6 desktop GUI for DSD audio conversion and SACD extraction
-  nexus-player/     Qt6 player for SACD images, DSF and DSDIFF files
+  nexus-forge/      Qt6 desktop program to play, convert and copy DSD audio
   dsdctl/           Unified DSD command-line tool (convert, extract, info)
   ps3-drive/        PS3 BluRay drive utility
   sacd-vfs/         FUSE filesystem mount for SACD images

@@ -1,11 +1,19 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "formatting.h"
@@ -42,4 +50,14 @@ QString Formatting::transferRate(double bytesPerSecond)
 QString Formatting::timesRealTime(double speed)
 {
     return QStringLiteral("%1\u00d7").arg(QLocale().toString(speed, 'f', speed < 10.0 ? 1 : 0));
+}
+
+QString Formatting::dsdRate(quint32 sampleRate)
+{
+    /* DSD64 is 64 times the rate of a CD; the 48 kHz family has the same names */
+    for (const quint32 base : {44100u, 48000u}) {
+        if (sampleRate > 0 && sampleRate % (64 * base) == 0)
+            return QStringLiteral("DSD%1").arg(sampleRate / base);
+    }
+    return QStringLiteral("%1 Hz").arg(sampleRate);
 }

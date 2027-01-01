@@ -614,7 +614,8 @@ static int dsdiff_sink_track_start(void *ctx, uint8_t track_number,
             return DSDPIPE_ERROR_OUT_OF_MEMORY;
         }
 
-        result = create_dsdiff_file(dsdiff_ctx, filename, metadata, track_number);
+        result = create_dsdiff_file(dsdiff_ctx, filename, metadata,
+                                    dsdpipe_number_in_album(metadata, track_number));
         sa_free(filename);
 
         if (result != DSDPIPE_OK) {

@@ -268,9 +268,9 @@ static FLAC__StreamMetadata *build_vorbis_comments(
     }
 
     /* Track number */
-    if (track_number > 0 || metadata->track_number > 0) {
+    uint8_t tn = dsdpipe_number_in_album(metadata, track_number);
+    if (tn > 0) {
         char track_str[16];
-        uint8_t tn = (track_number > 0) ? track_number : metadata->track_number;
         if (metadata->track_total > 0) {
             snprintf(track_str, sizeof(track_str), "%u/%u", tn, metadata->track_total);
         } else {

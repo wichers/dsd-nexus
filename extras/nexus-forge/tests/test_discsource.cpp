@@ -1,18 +1,25 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fakeoutput.h"
 #include "fixtures.h"
 #include "pipeline/discsource.h"
-#include "ui/addtaskdialog.h"
-#include "ui/convertlist.h"
-#include "ui/outputoptionswidget.h"
+#include "pipeline/session.h"
 
 #ifdef HAVE_RIPPER_DAEMON
 extern "C" {
@@ -22,14 +29,15 @@ extern "C" {
 
 #include <libdsdpipe/dsdpipe.h>
 
-#include <QFile>
-#include <QListWidget>
-#include <QPointer>
-#include <QPushButton>
 #include <QScopeGuard>
+#include <QSemaphore>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
-#include <QTreeWidget>
+#include <QThread>
+
+#include <atomic>
+#include <memory>
 
 using namespace Fixtures;
 
@@ -38,7 +46,7 @@ namespace {
 const QString NO_SERVER = QStringLiteral("127.0.0.1:1");
 }
 
-/** Drives and servers as the source of a conversion */
+/** Drives and servers as the source of albums */
 class TestDiscSource : public QObject
 {
     Q_OBJECT
@@ -47,19 +55,16 @@ private slots:
     {
         m_dir.reset(new QTemporaryDir);
         useSettings(*m_dir);
-        DsdPipeParameters param;
-        param.outputFormats = DSD_FORMAT_DSF;
-        param.outputDir = m_dir->filePath("out");
-        OutputOptionsWidget::saveDefaults(param);
     }
     void namesSources();
     void grantsOneUseAtATime();
+    void letsWorkWaitForListening();
     void remembersNewestFirst();
     void explainsMissingServer();
     void refusesDiscInUse();
-    void deletesDialogAfterReading();
 #ifdef HAVE_RIPPER_DAEMON
     void convertsFromServer();
+    void copiesFromServer();
 #endif
 
 private:
@@ -96,28 +101,61 @@ void TestDiscSource::grantsOneUseAtATime()
     QVERIFY(DiscSource::Claim("disc.iso").refusal().isEmpty());
 }
 
+void TestDiscSource::letsWorkWaitForListening()
+{
+    const QString server = "player:2002";
+    auto listening = std::make_unique<DiscSource::Claim>(server, DiscSource::Use::Listening);
+    QVERIFY(listening->refusal().isEmpty());
+
+    /* The worker waits for the player, and the player then not for the worker */
+    std::atomic<bool> isGranted{false};
+    QSemaphore granted;
+    QSemaphore done;
+    const std::unique_ptr<QThread> worker(QThread::create([&] {
+        const DiscSource::Claim work(server);
+        isGranted = work.refusal().isEmpty();
+        granted.release();
+        done.acquire();
+    }));
+    worker->start();
+    QVERIFY(!granted.tryAcquire(1, 50));
+    listening.reset();
+    QVERIFY(granted.tryAcquire(1, 30000));
+    QVERIFY(isGranted);
+    QVERIFY(!DiscSource::Claim(server, DiscSource::Use::Listening).refusal().isEmpty());
+    done.release();
+    QVERIFY(worker->wait(30000));
+    QVERIFY(DiscSource::Claim(server, DiscSource::Use::Listening).refusal().isEmpty());
+}
+
 void TestDiscSource::remembersNewestFirst()
 {
     DiscSource::remember("a:1");
     DiscSource::remember("b:1");
     DiscSource::remember("a:1");
     QCOMPARE(DiscSource::recent(), (QStringList{"a:1", "b:1"}));
+    for (int i = 0; i < DiscSource::MAX_RECENT; ++i)
+        DiscSource::remember(QString("c%1:1").arg(i));
+    QCOMPARE(DiscSource::recent().size(), DiscSource::MAX_RECENT);
+    QVERIFY(!DiscSource::recent().contains("a:1"));
 }
 
 void TestDiscSource::explainsMissingServer()
 {
-    AddTaskDialog dialog;
-    dialog.addDisc(NO_SERVER);
-    auto *list = dialog.findChild<QListWidget *>();
-    QTRY_VERIFY_WITH_TIMEOUT(list->item(0)->toolTip().contains('\n'), 30000);
-    QVERIFY(!dialog.findChild<QPushButton *>("add")->isEnabled());
+    DiscLibrary library;
+    QSignalSpy needed(&library, &DiscLibrary::sourceNeeded);
+    library.openDisc(NO_SERVER);
+    QCOMPARE(library.count(), 1);
+    QCOMPARE(needed.count(), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(library.at(0).state, Album::Unreadable, 30000);
+    QVERIFY(!library.at(0).error.isEmpty());
     QVERIFY(DiscSource::recent().isEmpty());
 
     /* The server can have been started since */
-    dialog.addDisc(NO_SERVER);
-    QCOMPARE(list->count(), 1);
-    QVERIFY(!list->item(0)->toolTip().contains('\n'));
-    QTRY_VERIFY_WITH_TIMEOUT(list->item(0)->toolTip().contains('\n'), 30000);
+    library.openDisc(NO_SERVER);
+    QCOMPARE(library.count(), 1);
+    QCOMPARE(library.at(0).state, Album::Reading);
+    QTRY_COMPARE_WITH_TIMEOUT(library.at(0).state, Album::Unreadable, 30000);
 }
 
 void TestDiscSource::refusesDiscInUse()
@@ -129,26 +167,17 @@ void TestDiscSource::refusesDiscInUse()
 
     DsdPipeParameters param = task(*m_dir, writeDisc(*m_dir, "a.iso"), DSD_FORMAT_DSF);
     param.source = NO_SERVER;
-    ConvertList list;
-    QSignalSpy stopped(&list, &ConvertList::stopped);
-    list.addTasks({param});
-    list.start();
+    ConversionQueue queue;
+    QSignalSpy stopped(&queue, &ConversionQueue::stopped);
+    queue.add({param});
+    queue.start();
     QVERIFY(stopped.count() == 1 || stopped.wait(30000));
-    list.findChild<QTreeWidget *>()->topLevelItem(0)->setSelected(true);
-    QCOMPARE(list.currentTask()->status, ConversionTask::Failed);
-    QCOMPARE(list.currentTask()->error, error);
-}
-
-void TestDiscSource::deletesDialogAfterReading()
-{
-    QPointer<AddTaskDialog> dialog = new AddTaskDialog;
-    dialog->addDisc(NO_SERVER);
-    dialog->deleteWhenRead();
-    QTRY_VERIFY_WITH_TIMEOUT(dialog.isNull(), 30000);
+    QCOMPARE(queue.at(0).status, ConversionTask::Failed);
+    QCOMPARE(queue.at(0).error, error);
 }
 
 #ifdef HAVE_RIPPER_DAEMON
-/** One connection after the other: reading the disc, and two conversions */
+/** One connection after the other: reading the disc, listening to it, and two conversions */
 void TestDiscSource::convertsFromServer()
 {
     const QString image = writeDisc(*m_dir, "disc.iso");
@@ -157,38 +186,85 @@ void TestDiscSource::convertsFromServer()
     const auto stop = qScopeGuard([&]() { stop_ripper_daemon(&daemon); });
     const QString server = QString::fromLatin1(daemon.address);
 
-    QList<DsdPipeParameters> tasks;
+    FakeOutput output;
+    QSettings settings;
+    Session session(output, settings);
+    session.library.openDisc(server);
+    QTRY_COMPARE(session.library.at(0).state, Album::Ready);
+    QCOMPARE(DiscSource::recent(), QStringList{server});
     {
-        AddTaskDialog dialog;
-        dialog.addDisc(server);
-        QTRY_VERIFY(dialog.findChild<QPushButton *>("add")->isEnabled());
-        tasks = dialog.parameters();
+        /* A conversion would have the disc now, so it cannot be another one */
+        const DiscSource::Claim work(server);
+        QVERIFY(work.refusal().isEmpty());
+        session.library.openDisc(server);
+        QCOMPARE(session.library.at(0).state, Album::Ready);
     }
+
+    DsdPipeParameters format;
+    format.outputFormats = DSD_FORMAT_DSF;
+    format.outputDir = m_dir->filePath("out");
+    QList<DsdPipeParameters> tasks = session.library.at(0).tasks(format);
     QCOMPARE(tasks.size(), 1);
     QCOMPARE(tasks.first().source, server);
     QCOMPARE(tasks.first().disc.title, QString("Test album"));
     QVERIFY(tasks.first().disc.size > 0);
-    QCOMPARE(DiscSource::recent(), QStringList{server});
 
+    session.discPlayer.play(session.library.at(0).id, 1);
+    QTRY_VERIFY(output.isPlaying);
+
+    /* The conversion gets the disc, and nothing can be heard until it has ended */
     tasks << tasks.first() << task(*m_dir, image, DSD_FORMAT_DSF, "expected");
-    ConvertList list;
-    QSignalSpy stopped(&list, &ConvertList::stopped);
-    list.addTasks(tasks);
-    list.start();
+    QSignalSpy stopped(&session.queue, &ConversionQueue::stopped);
+    session.queue.add(tasks);
+    session.queue.start();
+    QCOMPARE(session.player.state(), Player::State::Stopped);
     QVERIFY(stopped.count() == 1 || stopped.wait(60000));
-    QCOMPARE(list.countWithStatus(ConversionTask::Finished), 3);
-    QCOMPARE(list.damagedCount(), 0);
+    QCOMPARE(session.queue.countOf(ConversionTask::Finished), 3);
 
     const QStringList files = filesIn(m_dir->filePath("out"), "dsf");
     const QStringList expected = filesIn(m_dir->filePath("expected"), "dsf");
     QCOMPARE(files.size(), 4);
     QCOMPARE(expected.size(), 2);
     for (int i = 0; i < files.size(); ++i) {
-        QFile file(files.at(i));
-        QFile same(expected.at(i % 2));
-        QVERIFY(file.open(QIODevice::ReadOnly) && same.open(QIODevice::ReadOnly));
-        QVERIFY(file.readAll() == same.readAll());
+        QVERIFY(!contentsOf(files.at(i)).isEmpty());
+        QVERIFY(contentsOf(files.at(i)) == contentsOf(expected.at(i % 2)));
     }
+
+    session.discPlayer.play(session.library.at(0).id, 0);
+    QTRY_VERIFY(output.isPlaying);
+}
+
+/** The album is a file after that, and the server is free */
+void TestDiscSource::copiesFromServer()
+{
+    const QString image = writeDisc(*m_dir, "disc.iso");
+    const QString isoPath = m_dir->filePath("copy.iso");
+    ripper_daemon_t daemon;
+    start_ripper_daemon(&daemon, image.toUtf8().constData());
+    const auto stop = qScopeGuard([&]() { stop_ripper_daemon(&daemon); });
+    const QString server = QString::fromLatin1(daemon.address);
+
+    FakeOutput output;
+    QSettings settings;
+    Session session(output, settings);
+    session.library.openDisc(server);
+    QTRY_COMPARE(session.library.at(0).state, Album::Ready);
+    const int id = session.library.at(0).id;
+    session.discPlayer.play(id, 0);
+    QTRY_VERIFY(output.isPlaying);
+
+    session.copyAlbum(id, isoPath);
+    QCOMPARE(session.player.state(), Player::State::Stopped);
+    QVERIFY(session.isCopied(session.library.at(0)));
+    QTRY_VERIFY_WITH_TIMEOUT(!session.copier.isCopying(), 60000);
+    QVERIFY(contentsOf(isoPath) == contentsOf(image));
+    QCOMPARE(session.library.at(0).path(), isoPath);
+    QVERIFY(!session.library.at(0).isDisc());
+    QVERIFY(!session.isCopied(session.library.at(0)));
+    QVERIFY(DiscSource::Claim(server, DiscSource::Use::Listening).refusal().isEmpty());
+
+    session.discPlayer.play(id, 1);
+    QTRY_VERIFY(output.isPlaying);
 }
 #endif
 

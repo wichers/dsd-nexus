@@ -803,9 +803,12 @@ static int dsdiff_source_get_track_metadata(void *ctx, uint8_t track_number,
         copied = DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    /* The numbers in the tags can be equal, and file names are made from them */
-    metadata->track_number = track_number;
-    metadata->track_total = dsdiff_ctx->track_count;
+    /* The tags of the tracks in one file can have equal numbers, and file names are made from
+     * them. A file with one track can be any track of an album. */
+    if (dsdiff_ctx->track_count > 1 || metadata->track_number == 0) {
+        metadata->track_number = track_number;
+        metadata->track_total = dsdiff_ctx->track_count;
+    }
 
     uint64_t end_sample = get_track_end(dsdiff_ctx, track_number);
     uint64_t sample_count = end_sample - track->start_sample;

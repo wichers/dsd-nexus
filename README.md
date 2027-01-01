@@ -12,8 +12,7 @@ music, to DSF, DSDIFF, WAV and FLAC. For Windows, macOS and Linux.
 | Application | Use it to |
 |---|---|
 | [sacd-vfs](#sacd-vfs) | Play SACD images in Roon or any other player that reads DSF, without converting them |
-| [Nexus Player](docs/features.md#nexus-player) | Play SACD images, DSF and DSDIFF files on your computer |
-| [Nexus Forge](#nexus-forge) | Convert albums and copy discs in a window |
+| [Nexus Forge](#nexus-forge) | Play, convert and copy discs in a window |
 | [dsdctl](#dsdctl) | Convert, copy and inspect on the command line |
 | [ps3drive-tool](#ps3drive-tool) | Prepare a PS3 Blu-ray drive for reading SACDs |
 
@@ -52,26 +51,24 @@ It needs WinFsp on Windows and macFUSE on macOS. It is tested on Linux and Windo
 
 ## Nexus Forge
 
-The desktop application. Drop your files on it, choose the formats, and let the queue do the rest.
+The desktop application. Open your discs, listen to them, and convert the tracks you want.
 
-![Nexus Forge converts a queue of albums](docs/images/nexus-forge.png)
+![An album in Nexus Forge, with its tracks and the player](docs/images/nexus-forge.png)
 
-- Converts SACD images, DSF and DSDIFF to **DSF, DSDIFF, WAV and FLAC**, to several of them at once.
-- Reads the stereo and the multichannel area, also when they are compressed with DST.
-- Shows what is on a disc: titles, performers, label, catalogue number, ISRC and playing times.
-- Shows how fast each step goes, and how long the queue still takes.
+- **Plays** SACD images, DSF and DSDIFF without a gap, in stereo and multichannel. A DAC that supports it gets the DSD
+  [without conversion](docs/features.md#dsd-without-conversion).
+- **Converts** them to **DSF, DSDIFF, WAV and FLAC**, to several of them at once, also when they are compressed with DST.
+- **Shows what is on a disc:** cover, titles, performers, label, catalogue number, ISRC and playing times.
+- **Copies a disc** from a PS3 Blu-ray drive or a network player to an ISO file. You can listen to it and convert it while it
+  is copied.
 
-### Add albums
+### The queue
 
-One window for all files, with the tracks and the output of each.
+Convert one disc or a whole folder. The queue shows how fast each step goes, and how long it still takes.
 
-![Choosing tracks and output formats](docs/images/add-files.png)
+![The queue of Nexus Forge, with the progress of the running conversion](docs/images/nexus-forge-queue.png)
 
-### Copy a disc
-
-From a PS3 Blu-ray drive or a network player to an ISO file.
-
-![Copying an SACD to an ISO file](docs/images/extract-sacd.png)
+The [guide](docs/features.md#nexus-forge) describes everything it can do.
 
 ## dsdctl
 
@@ -111,12 +108,10 @@ include the headers of the library you need, such as `<libsacd/sacd.h>`.
 
 ## License
 
-All components are licensed under LGPL-2.1, except for Nexus Forge -- see [LICENSE](LICENSE) for details.
+All components are licensed under LGPL-2.1 or later -- see [LICENSE](LICENSE) for details.
 
-Nexus Forge is licensed under the GPL and was originally derived from [MystiQ](https://github.com/swl-x/MystiQ).
-
-Nexus Player is based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer), which has the
-[MIT license](extras/nexus-player/LICENSE.QtAVPlayer).
+The [Lucide](https://lucide.dev) icons of Nexus Forge have the
+[ISC license](extras/nexus-forge/icons/lucide/LICENSE).
 
 ## Support my work
 Thank you for thinking about supporting my work.

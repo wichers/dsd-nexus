@@ -1,11 +1,19 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "discinfo.h"
@@ -22,6 +30,7 @@ extern "C" {
 #include <QFileInfo>
 #include <QLocale>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -51,6 +60,12 @@ QString dateText(int year, int month, int day)
 double dsdBytes(const AreaInfo &area)
 {
     return area.seconds() * area.sampleRate / 8.0 * area.channels;
+}
+
+/** @param name From the libraries, which have this word for a disc that does not tell */
+QString speakersOf(const char *name, int channels)
+{
+    return qstrcmp(name, "Unknown") == 0 ? Text::tr("%1 channels").arg(channels) : QString::fromUtf8(name);
 }
 
 /* === SACD === */
@@ -103,15 +118,17 @@ bool readArea(sacd_t *reader, channel_t type, AreaInfo *area)
     area->channelType = (type == MULTI_CHANNEL) ? DSDPIPE_CHANNEL_MULTICHANNEL
                                                 : DSDPIPE_CHANNEL_STEREO;
     area->channels = channels;
-    area->speakers = QString::fromUtf8(sacd_get_speaker_config_string(reader));
+    area->speakers = speakersOf(sacd_get_speaker_config_string(reader), channels);
     area->sampleRate = rate;
     area->dst = (format == FRAME_FORMAT_DST);
 
     quint64 sectors = 0;
     for (int i = 1; i <= trackCount; ++i) {
         const uint8_t number = static_cast<uint8_t>(i);
-        uint32_t frames = 0, start = 0, length = 0;
+        uint32_t frames = 0, pause = 0, start = 0, length = 0;
         sacd_get_track_frame_length(reader, number, &frames);
+        if (i < trackCount)
+            sacd_get_track_pause(reader, static_cast<uint8_t>(i + 1), &pause);
         sacd_get_track_sectors(reader, number, &start, &length);
         sectors += length;
 
@@ -122,6 +139,8 @@ bool readArea(sacd_t *reader, channel_t type, AreaInfo *area)
         track.composer = trackText(reader, number, TRACK_TYPE_COMPOSER);
         track.isrc = isrcText(reader, number);
         track.seconds = frames / FRAMES_PER_SECOND;
+        track.playFrames = frames + pause;
+        track.playSeconds = track.playFrames / FRAMES_PER_SECOND;
         area->tracks.append(track);
     }
     if (area->dst && sectors > 0)
@@ -145,6 +164,12 @@ void setAlbumTexts(DiscInfo *info, const dsdpipe_metadata_t &meta)
     info->discTotal = meta.disc_total;
 }
 
+QByteArray coverOf(const dsdpipe_metadata_t &meta)
+{
+    return QByteArray(reinterpret_cast<const char *>(meta.picture.data),
+                      static_cast<qsizetype>(meta.picture.size));
+}
+
 void setTrackTexts(TrackInfo *track, const dsdpipe_metadata_t &meta)
 {
     track->title = QString::fromUtf8(meta.track_title);
@@ -153,10 +178,14 @@ void setTrackTexts(TrackInfo *track, const dsdpipe_metadata_t &meta)
     track->isrc = QString::fromLatin1(meta.isrc);
 }
 
-/** Show an image with the edited tags that a conversion would use */
-void applyEditedTags(const QString &path, DiscInfo *info)
+/** Show an image with the cover and the edited tags that a conversion would use */
+void applyTags(const QString &path, DiscInfo *info)
 {
+    const bool isEdited = QFileInfo::exists(path + QStringLiteral(".xml"));
     for (AreaInfo &area : info->areas) {
+        const bool isFirst = (&area == &info->areas.first());
+        if (!isFirst && !isEdited)
+            break;
         Pipe pipe(dsdpipe_create(), &dsdpipe_destroy);
         if (!pipe || dsdpipe_set_source_sacd(pipe.get(), path.toUtf8().constData(),
                 static_cast<dsdpipe_channel_type_t>(area.channelType)) != DSDPIPE_OK) {
@@ -164,12 +193,17 @@ void applyEditedTags(const QString &path, DiscInfo *info)
         }
 
         dsdpipe_metadata_t meta;
-        if (&area == &info->areas.first()) {
-            if (dsdpipe_get_album_metadata(pipe.get(), &meta) == DSDPIPE_OK)
-                setAlbumTexts(info, meta);
+        if (isFirst) {
+            if (dsdpipe_get_album_metadata(pipe.get(), &meta) == DSDPIPE_OK) {
+                info->cover = coverOf(meta);
+                if (isEdited)
+                    setAlbumTexts(info, meta);
+            }
             dsdpipe_metadata_free(&meta);
         }
         for (TrackInfo &track : area.tracks) {
+            if (!isEdited)
+                break;
             if (dsdpipe_get_track_metadata(pipe.get(), static_cast<uint8_t>(track.number),
                                            &meta) == DSDPIPE_OK) {
                 setTrackTexts(&track, meta);
@@ -187,8 +221,8 @@ DiscInfo readSacdImage(const QString &path, QString *error)
         info = DiscInfo::read(reader.get());
     if (!info.isValid())
         *error = Text::tr("This is not a readable SACD image.");
-    else if (QFileInfo::exists(path + QStringLiteral(".xml")))
-        applyEditedTags(path, &info);
+    else
+        applyTags(path, &info);
     return info;
 }
 
@@ -248,12 +282,13 @@ DiscInfo readAudioFile(const QString &path, dsdpipe_source_type_t type, QString 
     info.sourceType = type;
     setAlbumTexts(&info, meta);
     info.catalogNumber = QString::fromUtf8(meta.catalog_number);
+    info.cover = coverOf(meta);
     dsdpipe_metadata_free(&meta);
 
     area.channelType = (format.channel_count > 2) ? DSDPIPE_CHANNEL_MULTICHANNEL
                                                   : DSDPIPE_CHANNEL_STEREO;
     area.channels = format.channel_count;
-    area.speakers = QString::fromUtf8(dsdpipe_get_speaker_config_string(&format));
+    area.speakers = speakersOf(dsdpipe_get_speaker_config_string(&format), area.channels);
     area.sampleRate = format.sample_rate;
     area.dst = (format.type == DSDPIPE_FORMAT_DST);
 
@@ -266,6 +301,15 @@ DiscInfo readAudioFile(const QString &path, dsdpipe_source_type_t type, QString 
         }
         dsdpipe_metadata_free(&meta);
         area.tracks.append(track);
+    }
+    dsdpipe_set_keep_pauses(pipe.get(), true);
+    for (TrackInfo &track : area.tracks) {
+        if (dsdpipe_get_track_metadata(pipe.get(), static_cast<uint8_t>(track.number),
+                                       &meta) == DSDPIPE_OK) {
+            track.playSeconds = meta.duration_seconds;
+            track.playFrames = meta.duration_frames;
+        }
+        dsdpipe_metadata_free(&meta);
     }
 
     const qint64 fileSize = QFileInfo(path).size();
@@ -287,7 +331,7 @@ double AreaInfo::seconds() const
     return total;
 }
 
-QString AreaInfo::name() const
+QString AreaInfo::nameOf(int channelType)
 {
     return channelType == DSDPIPE_CHANNEL_MULTICHANNEL ? Text::tr("Multichannel")
                                                        : Text::tr("Stereo");
@@ -295,12 +339,7 @@ QString AreaInfo::name() const
 
 QString AreaInfo::rateName() const
 {
-    /* DSD64 is 64 times the rate of a CD; the 48 kHz family has the same names */
-    for (const quint32 base : {44100u, 48000u}) {
-        if (sampleRate > 0 && sampleRate % (64 * base) == 0)
-            return QStringLiteral("DSD%1").arg(sampleRate / base);
-    }
-    return QStringLiteral("%1 Hz").arg(sampleRate);
+    return Formatting::dsdRate(sampleRate);
 }
 
 QString AreaInfo::summary() const
@@ -336,6 +375,21 @@ const AreaInfo *DiscInfo::area(int channelType) const
             return &area;
     }
     return nullptr;
+}
+
+bool DiscInfo::isSameDisc(const DiscInfo &other) const
+{
+    const auto areEqualTracks = [](const TrackInfo &a, const TrackInfo &b) {
+        return a.seconds == b.seconds && a.title == b.title;
+    };
+    const auto areEqualAreas = [&](const AreaInfo &a, const AreaInfo &b) {
+        return a.channelType == b.channelType
+            && std::equal(a.tracks.cbegin(), a.tracks.cend(), b.tracks.cbegin(), b.tracks.cend(),
+                          areEqualTracks);
+    };
+    return size == other.size && title == other.title && catalogNumber == other.catalogNumber
+        && std::equal(areas.cbegin(), areas.cend(), other.areas.cbegin(), other.areas.cend(),
+                      areEqualAreas);
 }
 
 DiscInfo DiscInfo::read(const QString &path, QString *error)

@@ -34,7 +34,7 @@ bool sacd_sector_window_init(sacd_sector_window_t *window, sacd_input_t *input, 
     window->sector_count = 0;
     window->last_lsn = last_lsn;
     window->encrypted = encrypted;
-    window->lost = false;
+    window->error = SACD_INPUT_OK;
     if (total_sectors > 0 && last_lsn >= total_sectors) {
         window->last_lsn = total_sectors - 1;
     }
@@ -50,18 +50,28 @@ void sacd_sector_window_free(sacd_sector_window_t *window)
     window->sector_count = 0;
 }
 
+/* Trying again would only cost time */
+static bool is_gone(const sacd_sector_window_t *window)
+{
+    return window->error == SACD_INPUT_ERR_LOST || window->error == SACD_INPUT_ERR_NETWORK;
+}
+
+bool sacd_sector_window_is_lost(const sacd_sector_window_t *window)
+{
+    return is_gone(window) || window->error == SACD_INPUT_ERR_INTERRUPTED;
+}
+
 static bool window_load(sacd_sector_window_t *window, uint32_t lsn, uint32_t count)
 {
     uint32_t sectors_read = 0;
-    int ret;
 
-    if (window->lost) {
+    if (is_gone(window)) {
         return false;
     }
 
     /* A failed read can still have delivered the first sectors */
-    ret = sacd_input_read_sectors(window->input, lsn, count, window->buffer, &sectors_read);
-    window->lost = ret == SACD_INPUT_ERR_LOST || ret == SACD_INPUT_ERR_NETWORK;
+    window->error = sacd_input_read_sectors(window->input, lsn, count, window->buffer,
+                                            &sectors_read);
     if (sectors_read > 0 && window->encrypted &&
         sacd_input_decrypt(window->input, window->buffer, sectors_read) != SACD_INPUT_OK) {
         sectors_read = 0;

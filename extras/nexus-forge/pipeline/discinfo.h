@@ -1,16 +1,25 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 #ifndef DISCINFO_H
 #define DISCINFO_H
 
+#include <QByteArray>
 #include <QMetaType>
 #include <QString>
 #include <QVector>
@@ -19,26 +28,30 @@ struct sacd_s;
 
 /** @brief One track of an area */
 struct TrackInfo {
-    int number = 0;
+    int number = 0;             ///< In the area, from 1
     QString title;
     QString performer;
     QString composer;
     QString isrc;
     double seconds = 0.0;
+    double playSeconds = 0.0;   ///< With the pause behind it, which is heard when it is played
+    quint32 playFrames = 0;     ///< The same in whole frames of 1/75 second
 };
 
 /** @brief The stereo or multichannel version of an album */
 struct AreaInfo {
     int channelType = 0;        ///< dsdpipe_channel_type_t
     int channels = 0;
-    QString speakers;           ///< Such as "Stereo" or "5.1"
+    QString speakers;           ///< Such as "Stereo", "5.1" or "5 channels"
     quint32 sampleRate = 0;
     bool dst = false;           ///< Compressed with DST
     double compression = 0.0;   ///< Uncompressed size divided by stored size, 0 if unknown
     QVector<TrackInfo> tracks;
 
     double seconds() const;
-    QString name() const;       ///< "Stereo" or "Multichannel"
+    /** @brief "Stereo" or "Multichannel" @param channelType dsdpipe_channel_type_t */
+    static QString nameOf(int channelType);
+    QString name() const { return nameOf(channelType); }
     QString rateName() const;   ///< "DSD64"
     QString summary() const;    ///< "2 ch, DSD64, DST 2.1:1, 5 tracks, 45:44"
 };
@@ -63,6 +76,7 @@ struct DiscInfo {
     int discTotal = 0;
     bool hybrid = false;        ///< Also has a CD layer
     QString fileName;           ///< Suggested name for a copy, without extension
+    QByteArray cover;           ///< Contents of an image file, or empty
     QVector<AreaInfo> areas;    ///< Stereo first
 
     bool isValid() const { return !areas.isEmpty(); }
@@ -70,6 +84,9 @@ struct DiscInfo {
 
     /** @brief The area of a channel type, or nullptr */
     const AreaInfo *area(int channelType) const;
+
+    /** @brief Whether both were read from the same disc, which can be another one in the same drive */
+    bool isSameDisc(const DiscInfo &other) const;
 
     /**
      * @brief Read a DSF or DSDIFF file, or the SACD in an image, drive or server

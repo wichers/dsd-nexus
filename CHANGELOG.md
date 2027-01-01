@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Nexus Forge** has the licence of the rest of DSD-Nexus, LGPL 2.1 or later. Up to 0.5.3 it was under the GPL 3.0.
+
+### Fixed
+
+- **Nexus Forge:** the progress of the queue and of a copy in the sidebar is shown while it goes on. Before, it stood still
+  until the mouse moved over it.
+- **Nexus Forge:** on Windows, the playing track and the progress in the queue have the colour of the system instead of grey.
+- **Nexus Forge:** with the dark colours of Windows, check boxes and radio buttons show whether they are chosen. Before, all of
+  them were filled.
+
+## 0.5.3
+
+### Added
+
+- **Nexus Forge** plays discs and files, with everything that Nexus Player could do, such as DSD without conversion. It also
+  plays a disc that is in a PS3 drive or on a network player, and one that is still being copied.
+- **Nexus Forge** shows the cover of an album.
+- The tracks of a task that waits in the queue can still be changed.
+
+### Changed
+
+- **Nexus Forge** has a new window. The discs that you open stay in a list next to the page of the selected one, where its
+  tracks can be heard, ticked and converted. There is no window for adding files any more: drop files anywhere, and choose
+  **Convert** or **Add to Queue**. The queue has a page of its own.
+- **Extract SACD** is now *File > Open Disc*, and then **Copy to ISO** on the page of the disc.
+- *Output Settings* has all options of the conversion, and keeps them for the next discs.
+- Loose DSF and DSDIFF files of an album are shown as one album, and converted into one folder. Before, each file got its own.
+- The program asks before it adds a disc that is already in the queue.
+- Nexus Forge follows the light or dark colours of the system, also while it runs, and has new icons. On macOS it has the
+  controls of the system.
+- The Linux package `nexus-forge` needs the library of Qt Multimedia. The AppImage contains it.
+
+### Removed
+
+- **Nexus Player** is no longer a program of its own. An update removes it.
+
+### Fixed
+
+- A DSF file, or a DSDIFF file with one track, keeps the track number of its tag in file names and tags of the output. Before,
+  it became track 1. This applies to `dsdctl` and libdsdpipe too.
+- **Nexus Forge:** the CUE sheet of an Edit Master has the right file name if albums are named after their title only.
+- libsacd: a source of `sacd_copy_open_input()` can be read on after the function of `sacd_input_set_interrupt()` ended a
+  wait. Before, every later read failed. With libdsdpipe, the source of a pipe works again after `dsdpipe_cancel()` and
+  `dsdpipe_reset()`.
+
 ## 0.5.2
 
 ### Added

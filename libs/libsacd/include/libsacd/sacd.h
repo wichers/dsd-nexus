@@ -404,7 +404,8 @@ SACD_API void sacd_input_close(sacd_input_t* input);
  * @brief Sets a function that ends a read that waits for its data.
  *
  * Only inputs of sacd_copy_open_input() wait. The function is called now and then on the thread
- * that reads. Once it returns true, the read fails with SACD_SOURCE_LOST.
+ * that reads. Once it returns true, the read fails with SACD_SOURCE_LOST. Reading can go on as soon
+ * as it returns false again.
  */
 SACD_API void sacd_input_set_interrupt(sacd_input_t* input, bool (*interrupted)(void* arg),
                                        void* arg);
@@ -1218,7 +1219,8 @@ SACD_API char *sacd_get_track_filename(sacd_t *ctx,
  *         - SACD_UNINITIALIZED: Reader not initialized
  *         - SACD_INVALID_ARGUMENT: Invalid parameters or frame range
  *         - SACD_IO_ERROR: The frame cannot be read, others may be fine
- *         - SACD_SOURCE_LOST: No frame can be read any more
+ *         - SACD_SOURCE_LOST: No frame can be read any more, or sacd_input_set_interrupt() ended
+ *           the wait
  *
  * @note For DST audio (frame_format=0), frame_size must not be NULL.
  */

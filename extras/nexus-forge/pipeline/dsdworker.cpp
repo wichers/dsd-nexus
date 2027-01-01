@@ -1,14 +1,23 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "dsdworker.h"
+#include "albumfolder.h"
 #include "disccopy.h"
 #include "discsource.h"
 #include "services/applog.h"
@@ -30,15 +39,79 @@ extern "C" {
 namespace {
 constexpr qint64 REPORT_INTERVAL_MS = 250;
 
-/** A folder that does not exist yet, or the parent if every numbered name is taken */
-QString uniqueFolder(const QString &parent, const char *name)
+struct Destination {
+    QString folder;             ///< Empty if there is no free name for it
+    QByteArray editMaster;      ///< Base name that the Edit Master gets
+    QByteArray textFile;        ///< Base name for the XML, CUE and log files
+};
+
+/** Copies and frees a text of the library */
+QByteArray taken(char *text)
 {
-    char *path = sa_unique_path(parent.toUtf8().constData(), name, nullptr);
-    if (!path)
-        return parent;
-    const QString folder = QDir::fromNativeSeparators(QString::fromUtf8(path));
-    sa_free(path);
-    return folder;
+    const QByteArray copy(text);
+    sa_free(text);
+    return copy;
+}
+
+/** Names of the files for the selected tracks, without extension */
+QStringList trackFileNames(dsdpipe_t *pipe, const DsdPipeParameters &param,
+                           dsdpipe_track_format_t format)
+{
+    QStringList names;
+    uint8_t count = 0;
+    dsdpipe_get_track_count(pipe, &count);
+    for (int number = 1; number <= count; ++number) {
+        if (!param.isTrackSelected(number))
+            continue;
+        dsdpipe_metadata_t track;
+        if (dsdpipe_get_track_metadata(pipe, static_cast<uint8_t>(number), &track) == DSDPIPE_OK)
+            names << QString::fromUtf8(taken(dsdpipe_get_track_filename(&track, format)));
+        dsdpipe_metadata_free(&track);
+    }
+    return names;
+}
+
+int chooseDestination(dsdpipe_t *pipe, const DsdPipeParameters &param,
+                      dsdpipe_track_format_t trackFormat, AlbumFolder &albumFolder,
+                      Destination *destination)
+{
+    dsdpipe_metadata_t album;
+    const int rc = dsdpipe_get_album_metadata(pipe, &album);
+    if (rc != DSDPIPE_OK) {
+        dsdpipe_metadata_free(&album);
+        return rc;
+    }
+    const QByteArray albumName = taken(dsdpipe_get_album_dir(
+        &album, param.albumFormat == 1 ? DSDPIPE_ALBUM_ARTIST_TITLE : DSDPIPE_ALBUM_TITLE_ONLY));
+    destination->editMaster = taken(dsdpipe_get_album_dir(&album, DSDPIPE_ALBUM_ARTIST_TITLE));
+    const int disc = album.disc_total > 1 ? album.disc_number : 0;
+    dsdpipe_metadata_free(&album);
+
+    AlbumFolder::Request request;
+    request.outputDir = param.outputDir;
+    request.albumFormat = param.albumFormat;
+    request.disc = disc;
+    request.albumName = QString::fromUtf8(albumName);
+
+    QStringList subfolders;
+    if (disc > 0)
+        subfolders << QStringLiteral("Disc %1").arg(disc);
+    /* The names of these folders are the same as in dsdctl and sacd-vfs */
+    if (albumFolder.hasAreas()) {
+        subfolders << (param.channelType == DSDPIPE_CHANNEL_MULTICHANNEL
+                           ? QStringLiteral("Multi-channel") : QStringLiteral("Stereo"));
+    }
+    request.subfolder = subfolders.join(QLatin1Char('/'));
+
+    request.names = trackFileNames(pipe, param, trackFormat);
+    destination->textFile = albumFolder.hasTrackFiles() && !request.names.isEmpty()
+                                ? request.names.first().toUtf8() : albumName;
+    request.names << QString::fromUtf8(destination->textFile);
+    if (param.outputFormats & DSD_FORMAT_EDIT_MASTER)
+        request.names << QString::fromUtf8(destination->editMaster);
+
+    destination->folder = albumFolder.choose(request);
+    return DSDPIPE_OK;
 }
 }
 
@@ -124,16 +197,20 @@ AudioProblems DsdWorker::audioProblems(const DsdPipeParameters &param) const
 
 int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)
 {
-    int rc = configurePipeline(param);
+    AlbumFolder ownFolder;
+    AlbumFolder &albumFolder = param.albumFolder ? *param.albumFolder : ownFolder;
+    int rc = configurePipeline(param, albumFolder, errorMessage);
     m_runTime.start();
     m_lastReportMs = -REPORT_INTERVAL_MS;
     if (rc == DSDPIPE_OK)
         rc = m_cancelled ? DSDPIPE_ERROR_CANCELLED : dsdpipe_run(m_pipe);
+    if (rc == DSDPIPE_OK)
+        albumFolder.setComplete();
 
     if (!m_pipe) {
         errorMessage = tr("Failed to create pipeline");
     } else if (rc != DSDPIPE_OK && rc != DSDPIPE_ERROR_CANCELLED) {
-        if (param.copy)
+        if (errorMessage.isEmpty() && param.copy)
             errorMessage = param.copy->failure();
         if (errorMessage.isEmpty())
             errorMessage = QString::fromUtf8(dsdpipe_get_error_message(m_pipe));
@@ -144,7 +221,8 @@ int DsdWorker::convert(const DsdPipeParameters &param, QString &errorMessage)
     return rc;
 }
 
-int DsdWorker::configurePipeline(const DsdPipeParameters &param)
+int DsdWorker::configurePipeline(const DsdPipeParameters &param, AlbumFolder &albumFolder,
+                                 QString &errorMessage)
 {
     {
         QMutexLocker locker(&m_pipeMutex);
@@ -194,51 +272,6 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     if (rc != DSDPIPE_OK)
         return rc;
 
-    /* === Generate album output directory from metadata === */
-    QString finalOutputDir = param.outputDir;
-    QByteArray albumName = "album"; /* base name of the XML, CUE and log files */
-    {
-        dsdpipe_metadata_t album_meta;
-        dsdpipe_metadata_init(&album_meta);
-
-        if (dsdpipe_get_album_metadata(m_pipe, &album_meta) == DSDPIPE_OK) {
-            dsdpipe_album_format_t dir_format =
-                (param.albumFormat == 1)
-                    ? DSDPIPE_ALBUM_ARTIST_TITLE
-                    : DSDPIPE_ALBUM_TITLE_ONLY;
-
-            char *album_dir = dsdpipe_get_album_dir(&album_meta, dir_format);
-            if (album_dir) {
-                albumName = album_dir;
-                AlbumFolder *shared = param.albumFolder.get();
-                if (shared && !shared->path.isEmpty() && shared->outputDir == param.outputDir
-                    && shared->albumFormat == param.albumFormat) {
-                    finalOutputDir = shared->path;
-                } else {
-                    finalOutputDir = uniqueFolder(param.outputDir, album_dir);
-                    /* Handle multi-disc sets */
-                    if (album_meta.disc_total > 1 && album_meta.disc_number > 0)
-                        finalOutputDir += QStringLiteral("/Disc %1").arg(album_meta.disc_number);
-                    if (shared)
-                        *shared = {finalOutputDir, param.outputDir, param.albumFormat};
-                }
-                sa_free(album_dir);
-            }
-            dsdpipe_metadata_free(&album_meta);
-        }
-        /* The names of these folders are the same as in dsdctl and sacd-vfs */
-        if (param.albumFolder) {
-            finalOutputDir = uniqueFolder(finalOutputDir,
-                                          param.channelType == DSDPIPE_CHANNEL_MULTICHANNEL
-                                              ? "Multi-channel" : "Stereo");
-        }
-    }
-
-    /* === Ensure output directory exists === */
-    QByteArray outDir = finalOutputDir.toUtf8();
-    QDir().mkpath(finalOutputDir);
-    emit outputDirChosen(finalOutputDir);
-
     /* === Set track filename format, which a sink copies when it is added === */
     dsdpipe_track_format_t tfmt;
     switch (param.trackFormat) {
@@ -248,6 +281,18 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
     }
     rc = dsdpipe_set_track_filename_format(m_pipe, tfmt);
     if (rc != DSDPIPE_OK) return rc;
+
+    /* === Choose the output folder === */
+    Destination destination;
+    rc = chooseDestination(m_pipe, param, tfmt, albumFolder, &destination);
+    if (rc != DSDPIPE_OK) return rc;
+    if (destination.folder.isEmpty()) {
+        errorMessage = tr("The output folder has too many folders with the name of this album.");
+        return DSDPIPE_ERROR_FILE_CREATE;
+    }
+    const QByteArray outDir = destination.folder.toUtf8();
+    QDir().mkpath(destination.folder);
+    emit outputDirChosen(destination.folder);
 
     /* === Add sinks === */
     dsdpipe_set_id3_version(m_pipe, param.id3Version);
@@ -283,7 +328,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
 
     if (param.outputFormats & DSD_FORMAT_XML) {
         char *xmlPath = sa_make_path(outDir.constData(), nullptr,
-                                     albumName.constData(), "xml");
+                                     destination.textFile.constData(), "xml");
         if (!xmlPath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
         rc = dsdpipe_add_sink_xml(m_pipe, xmlPath);
         sa_free(xmlPath);
@@ -304,18 +349,18 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param)
         }
 
         char *cuePath = sa_make_path(outDir.constData(), nullptr,
-                                     albumName.constData(), "cue");
+                                     destination.textFile.constData(), "cue");
         if (!cuePath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
         rc = trackExtension
                  ? dsdpipe_add_sink_cue_tracks(m_pipe, cuePath, trackExtension)
-                 : dsdpipe_add_sink_cue(m_pipe, cuePath, (albumName + ".dff").constData());
+                 : dsdpipe_add_sink_cue(m_pipe, cuePath, (destination.editMaster + ".dff").constData());
         sa_free(cuePath);
         if (rc != DSDPIPE_OK) return rc;
     }
 
     if (param.discLog) {
         char *logPath = sa_make_path(outDir.constData(), nullptr,
-                                     albumName.constData(), "log");
+                                     destination.textFile.constData(), "log");
         if (!logPath) return DSDPIPE_ERROR_OUT_OF_MEMORY;
         rc = dsdpipe_set_disc_log(m_pipe, logPath, "Nexus Forge " DSD_NEXUS_VERSION_STRING);
         sa_free(logPath);

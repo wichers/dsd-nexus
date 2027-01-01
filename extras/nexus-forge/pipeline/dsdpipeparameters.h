@@ -1,11 +1,19 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 #ifndef DSDPIPEPARAMETERS_H
@@ -19,6 +27,7 @@
 
 #include "discinfo.h"
 
+class AlbumFolder;
 class DiscCopy;
 
 /**
@@ -36,18 +45,6 @@ enum DsdOutputFormat : uint32_t {
 };
 
 /**
- * @brief Album folder that the tasks for both areas of a disc share
- *
- * Only the conversion thread uses it. The first task to run chooses the folder. A task whose
- * settings were changed since then chooses another one.
- */
-struct AlbumFolder {
-    QString path;               ///< Empty until it is chosen
-    QString outputDir;          ///< Settings that it was chosen with
-    int albumFormat = 0;
-};
-
-/**
  * @brief Parameters for a single DSD conversion task
  *
  * Each task in the queue has one DsdPipeParameters object describing
@@ -61,11 +58,11 @@ struct DsdPipeParameters {
 
     // Output
     QString outputDir;          ///< Base output directory
+    std::shared_ptr<AlbumFolder> albumFolder; ///< Shared with the other tasks of the album, if any
     uint32_t outputFormats;     ///< Bitmask of DsdOutputFormat flags
 
     // SACD-specific
     int channelType;            ///< DSDPIPE_CHANNEL_STEREO (0) or MULTICHANNEL (1)
-    std::shared_ptr<AlbumFolder> albumFolder; ///< Set if the other area is converted as well
 
     // Track selection
     QString trackSpec;          ///< "all", "1-5", "1,3,5"

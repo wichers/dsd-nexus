@@ -8,61 +8,79 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | Folder | Holds |
 |---|---|
 | `pipeline/` | Everything that works on discs and audio, without windows |
+| `player/` | Playing discs and files, without windows |
 | `ui/` | Windows and widgets |
-| `services/` | Constants, notifications, the log file, paths, and numbers as text |
+| `services/` | Notifications, the log file, and numbers as text |
+| `icons/lucide/` | The icons of [Lucide](https://lucide.dev) that the window uses, unchanged |
+
+### Session
+
+`Session` owns the parts below and connects them. They do not know each other, and work without a window.
+
+| Part | Responsibility |
+|---|---|
+| `DiscLibrary` | Model of the open discs: finds and reads them, and keeps the chosen areas and tracks. Loose files of one album become one `Album`. |
+| `DiscPlayer` | Makes the playlist of `Player` from one area of an album |
+| `SoundDevices` | The choice of audio device and DSD output |
+| `DiscCopier` | The copy of a disc; one at a time |
+| `ConversionQueue` | Model of the tasks, which it converts one after another |
+
+- An `Album` is identified by its ID, and a `ConversionTask` too. Rows change when others are closed or moved.
+- A drive can have another disc since a task was added. `ConversionTask::converts()` compares the source and its contents.
+- A file that joins an album can change the rows of its tracks. `DiscPlayer::track()` finds the one that plays by its path.
+- **A disc is needed for something else:** before `DiscLibrary` or `ConversionQueue` uses a drive or server, it emits
+  `sourceNeeded()`, and `DiscPlayer::stopUsing()` closes it. `Session::copyAlbum()` does the same.
+- **A copy takes the place of its disc:** when `DiscCopier::started()` hands over the `DiscCopy`, `DiscLibrary::useCopy()`
+  changes the path of the album, and with it that of new tasks and of the playlist. `DiscLibrary::endCopy()` goes back to the
+  disc if the copy failed.
+
+### Window
+
+`MainWindow` connects the session with the parts of the window. Pages own their actions and add them to its menus.
+
+| Class | Shows |
+|---|---|
+| `Sidebar` | The library, and the queue and copy. `EntryLooks` decides what an entry says. |
+| `DiscsPage` | The selected albums: an `AlbumPage` or a `SelectionPage`, with the `ConvertStrip` and `CopyStrip` below. Carries out what can be done with them. |
+| `QueuePage` | The tasks, with `TaskDetails` of one of them |
+| `PlayerBar` | The player |
+| `OutputDialog` | `OutputOptionsWidget`, the only place that shows output options. `OutputSettings` stores them. |
+
+- **Icons:** `Icons::icon()` draws an SVG file in a colour of the palette at the moment it is painted, so that a change between
+  light and dark needs no other icons. Add new files of Lucide to `resources.qrc`.
+- **Colours** come from the palette, or from `toneColor()` for states such as failed. There are no style sheets.
+- **Style:** the one of the system. On Windows, and where Fusion is the system's choice, it is `FusionStyle`, whose check boxes
+  can also be seen in dark colours.
+- Without PS3 drive support (`SACD_NO_PS3DRIVE`), *Open Disc* is not there.
 
 ### Threads
 
-- The window never opens a source. `DsdConverter` runs a `DsdWorker`, `ExtractDialog` an
-  `ExtractWorker` or `Ps3DriveWorker`, and `AddTaskDialog` reads with a thread pool of one thread.
+- The window never opens a source. `DsdConverter` runs a `DsdWorker`, `DiscCopier` an `ExtractWorker`, `OpenDiscDialog`
+  a `Ps3DriveWorker`, and `DiscLibrary` reads with two thread pools of one thread: one for files and one for discs, so
+  that a server that does not answer does not hold up files.
 - Workers send values, not pointers: `DiscInfo`, `ConversionProgress`, `DsdPipeParameters`.
 - `cancel()` of a worker only sets a flag. The end always arrives as a `finished()` signal, so
   stopping does not block the window. Destructors do wait for the thread.
 - Each call of `ExtractWorker` opens and closes its own connection. The PS3 server cannot handle two.
 - `DiscSource::Claim` lets one thread at a time use a drive or server. `DiscInfo::read()`, `DsdWorker`,
-  `ExtractWorker` and `Ps3DriveWorker` hold one as long as they have the source open.
-- `AddTaskDialog::deleteWhenRead()` deletes the closed dialog when its thread is done, because connecting to a
-  server that does not answer takes long.
+  `ExtractWorker` and `Ps3DriveWorker` hold one as long as they have the source open, and the decoder one with
+  `Use::Listening`. A claim for work waits a moment until the player has let go; one for listening never waits.
 - `DiscCopy` holds a [copy that can be converted](#libsacd-converting-a-disc-while-it-is-copied). The
-  `ExtractWorker`, the `ExtractDialog` and every task that was added during the copy share it, so it lives
+  `ExtractWorker`, the `Album`, the playlist and every task that was added during the copy share it, so it lives
   until the last of them is gone. Tasks keep it after the copy has ended, to know whether that failed.
 
 ### Data
 
 | Type | Responsibility |
 |---|---|
+| `AlbumFolder` | The output folder that the tasks of an album share. Files of a completed task are never replaced. |
 | `DiscInfo` | What a source contains; read once and then passed along with the task |
 | `DiscSource` | Tells drives and servers from files, opens them, and remembers the last ones |
 | `AudioProblems` | Tracks of a finished task that are damaged or too loud |
 | `DsdPipeParameters` | All choices for one task, and what follows from them such as the output size |
 | `ProgressStats` | Turns the counters of `dsdpipe_progress_t` into speeds, shares and remaining time |
-| `ConversionTask` | A task in the queue with its state; owned by `ConvertList` |
 
-`OutputOptionsWidget` is the only place that shows output options and stores their defaults.
-`MainWindow` connects the parts: any change in the queue ends in `MainWindow::refresh()`.
-
-### Tests
-
-`extras/nexus-forge/tests/` uses Qt Test and is built if Qt has that component. The tests link the
-object library of the program, use discs from `tests/iso_builder.c`, and run without a screen
-(`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
-are not touched.
-
-## Nexus Player
-
-| Folder | Holds |
-|---|---|
-| `player/` | Reading albums, decoding and sound, without windows |
-| `ui/` | `PlayerWindow` is the window; `PlayerController` is what it shows and can ask for |
-
-The window uses Qt Widgets and not Qt Quick, which would double the size of the installers. Its colours are in
-`ui/theme.h`. `TrackDelegate` draws the rows of the list, and `Icons` draws the icons of the buttons. The icon of the program
-is that of Nexus Forge, from `extras/nexus-forge/icons`.
-
-Based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
-that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
-
-### From file to sound
+### Playback
 
 `Decoder` reads PCM or DSD through the [playback functions of libdsdpipe](LIBDSDPIPE.md#playback) into the `AudioQueue`.
 `DeviceOutput` lets a `QAudioSink` take PCM from there, and a `DsdDevice` DSD.
@@ -72,11 +90,14 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 | Window | `Player` holds the playlist and the state. It never opens a file. |
 | Decoder | Keeps the queue filled, and goes to the next item without a gap |
 | Sound | Reads the queue. It never waits: without samples it gets silence, and the position stands still. |
-| Reader | `PlayerController` reads the files that are opened |
 | DSD device | Belongs to the backend or the driver. Reads the queue in the same way. |
 
 - **Streams:** every seek, change of track and change of device starts a stream with a new number. Signals and samples
   with an older number are ignored, so nobody has to wait for the decoder to stop.
+- **Waiting reads:** a read of a disc that is still being copied can wait for long. `Player` therefore calls
+  `Decoder::interrupt()` for every new stream and at a stop. The decoder then uses the same open source again.
+- **Other sources:** a `PlaylistItem` with a `Source::Opener` is not opened by its path. The opener also hands over an
+  owner, for example of the copy. It is released after the pipe that reads from it.
 - **Position:** `AudioQueue` remembers which item was at which byte. What is audible is what the device has read, less
   `AudioQueue::setLatency()`. The end of the list is found in the same way.
 - **Format:** one stream has one `StreamFormat`. `Decoder` takes DSD if `OutputCapabilities` has the rate and the
@@ -104,19 +125,26 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
   open between streams of the same format, until `AudioOutput::close()`.
 - **Channels:** `Channels::route()` connects the channels of the source with the speakers that the device reports.
 - `asiodriver.h` declares the binary interface of ASIO itself. The SDK of Steinberg is under GPLv3 or a licence of its
-  own, and Nexus Player is under the LGPL.
+  own.
 - What a device can play is asked once for each choice in the menu, because the device has to be free for that.
   `DsdSupport` has the rates for stereo and for more channels apart, because some devices have fewer for the latter.
 - **Reset:** a `DsdDevice` that cannot go on with its driver calls `onReset`. `DeviceOutput` then makes a new one for the
   same stream, later and on its own thread, because the call can come from inside the driver. A device that asks for it
   again and again right after it was opened counts as broken.
-- **Settings:** `PlayerController` keeps the chosen `DsdOutputInfo` in an INI file (`QSettings`), with `DsdBackend::name`.
+- **Settings:** `SoundDevices` has the choice of device and DSD output for both menus. It keeps the chosen `DsdOutputInfo` in
+  the `QSettings` of the program, with `DsdBackend::name`.
 
 ### Tests
 
-`extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fixtures.h` takes the place of the sound device, and the
-test decides how much it plays. `test_window` uses the real window, without a screen.
+`extras/nexus-forge/tests/` uses Qt Test and is built if Qt has that component. The tests link the
+object library of the program, use discs from `tests/iso_builder.c`, and run without a screen
+(`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
+are not touched. `FakeOutput` in `fakeoutput.h` takes the place of the sound device, and the test decides how much it plays.
+`Fixtures::HeldCopy` is a copy of a disc that waits until the test lets it go on.
 
+- `test_mainwindow` uses the program as a user does, from dropping files on the window to the converted files.
+- `test_discsource` reads, plays, copies and converts a disc from the original server, if that can be
+  [built](#libsacd-discs-on-a-network-server).
 - `test_audiooutput` runs `DeviceOutput` with a backend of its own.
 - `test_alsa` (Linux) plays through the `file` plugin of ALSA into a pipe and compares the bytes that a DAC would get.
 - `test_asio` (Windows) registers a driver of its own, which plays when the test says so.
@@ -148,9 +176,10 @@ not from messages.
 - **Order:** the disc is copied from the first sector to the last, but the tables of contents of both areas
   are read ahead and kept in memory. Without them a conversion could only start after the stereo area.
 - **Waiting:** a read of sectors that are not copied yet waits for them. It ends with
-  `SACD_INPUT_ERR_LOST` if the copy ends without them, or if the callback of `sacd_input_set_interrupt()`
-  says so. libdsdpipe uses that for `dsdpipe_cancel()`, which may run in a signal handler and so cannot
-  wake a thread.
+  `SACD_INPUT_ERR_LOST` if the copy ends without them, and the input cannot be used any more. It ends with
+  `SACD_INPUT_ERR_INTERRUPTED` if the callback of `sacd_input_set_interrupt()` says so; later reads work
+  again. libdsdpipe uses the callback for `dsdpipe_cancel()`, which may run in a signal handler and so
+  cannot wake a thread. After `dsdpipe_reset()` the same source can be read on.
 - **End:** the disc is closed, and the image renamed or removed, before `sacd_copy_wait()` reports the end.
 - **Afterwards:** the image is open only while an input is, so that it can be moved. Close all inputs before
   `sacd_copy_destroy()`.
@@ -280,8 +309,7 @@ To add an architecture: write a header with the operations listed in
 | `passed` | Succeeds when all of these did. A pull request to `main` requires it. |
 | `release` | Tags only: creates a draft release with all packages |
 
-- `QT_VERSION` is the Qt of both applications on Windows and macOS. They share its libraries in the Windows
-  installation, so `extras/CMakeLists.txt` refuses parts of Qt with another version.
+- `QT_VERSION` is the Qt of Nexus Forge on Windows and macOS.
 - The Linux jobs do not install the development packages of libraries that CMake can fetch, and set
   `FUSE_STATIC`. This builds the libraries in. Their versions differ between distributions and releases, so
   packages that depend on them install on one release only.

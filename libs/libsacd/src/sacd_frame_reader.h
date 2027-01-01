@@ -80,8 +80,8 @@ static inline int sacd_frame_reader_read_frame(sacd_frame_reader_t *reader, uint
 {
     const int ret = reader->ops->read_frame(reader, frame, data_type, data, length);
 
-    return ret != SACD_FRAME_READER_OK && reader->window.lost ? SACD_FRAME_READER_ERR_SOURCE_LOST
-                                                              : ret;
+    return ret != SACD_FRAME_READER_OK && sacd_sector_window_is_lost(&reader->window)
+               ? SACD_FRAME_READER_ERR_SOURCE_LOST : ret;
 }
 
 #endif /* LIBSACD_SACD_FRAME_READER_H */

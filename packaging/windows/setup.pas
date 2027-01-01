@@ -169,3 +169,15 @@ begin
   if FileExists(ExpandConstant('{app}') + QtTool) then
     Result := RemoveQtInstallation(ExpandConstant('{app}'));
 end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  { Files of earlier versions: Nexus Player up to 0.5.2, and the licence of QtAVPlayer up to 0.5.3 }
+  if CurStep = ssInstall then
+  begin
+    DeleteFile(ExpandConstant('{autoprograms}\Nexus Player.lnk'));
+    DeleteFile(ExpandConstant('{app}\bin\nexus-player.exe'));
+    DelTree(ExpandConstant('{app}\share\doc\nexus-player'), True, True, True);
+    DeleteFile(ExpandConstant('{app}\share\doc\nexus-forge\LICENSE.QtAVPlayer'));
+  end;
+end;

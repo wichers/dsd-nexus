@@ -23,7 +23,7 @@ For other systems, [build it from source](building.md).
 
 | Part | Contents |
 |---|---|
-| Nexus Forge and Nexus Player | Always installed |
+| Nexus Forge | Always installed |
 | Command-Line Tools | `dsdctl`, `ps3drive-tool` and `sacd-vfs`, in the `bin` folder of the installation |
 | Development Files | Headers and import library, for programmers |
 
@@ -55,7 +55,7 @@ update needs neither. See the [other options](https://jrsoftware.org/ishelp/topi
 
 1. Open the `.dmg` file and run the installer in it. It is not signed. If macOS refuses to open it, go to
    *System Settings > Privacy & Security* and choose **Open Anyway**.
-2. Nexus Forge and Nexus Player appear in *Applications*. The command-line tools are in `/Applications/DSD Nexus/bin`.
+2. Nexus Forge appears in *Applications*. The command-line tools are in `/Applications/DSD Nexus/bin`.
    Finder hides that folder; *Go > Go to Folder* opens it.
 
 - `sacd-vfs` also needs [macFUSE](https://macfuse.github.io/).
@@ -67,8 +67,7 @@ update needs neither. See the [other options](https://jrsoftware.org/ishelp/topi
 
 | `.deb` | `.rpm` | Contents |
 |---|---|---|
-| `nexus-forge` | `nexus-forge` | Desktop application for converting and copying |
-| `nexus-player` | `nexus-player` | Desktop application for playing |
+| `nexus-forge` | `nexus-forge` | Desktop application for playing, converting and copying |
 | `dsd-nexus-tools` | `dsd-nexus-tools` | `dsdctl` and `ps3drive-tool` |
 | `libdsd` | `libdsd` | Shared library, needed by the other packages except `sacd-vfs` |
 | `libdsd-dev` | `libdsd-devel` | C headers, for programmers |
@@ -98,7 +97,7 @@ sudo dnf install ./*.rpm
 
 ### AppImage
 
-One file with Nexus Forge, without Nexus Player, for Arch Linux, openSUSE and other distributions without a package. There is
+One file with Nexus Forge, for Arch Linux, openSUSE and other distributions without a package. There is
 nothing to install; to update, replace the file.
 
 ```bash

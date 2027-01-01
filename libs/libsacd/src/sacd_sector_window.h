@@ -33,7 +33,7 @@ typedef struct {
     uint32_t sector_count;
     uint32_t last_lsn;
     bool encrypted;
-    bool lost;          /* The source is gone; not a damaged spot */
+    int error;          /* Of the last read from the input */
 } sacd_sector_window_t;
 
 /**
@@ -52,5 +52,8 @@ void sacd_sector_window_free(sacd_sector_window_t *window);
  * @return Valid until the next call, or NULL if the sector cannot be read
  */
 const uint8_t *sacd_sector_window_get(sacd_sector_window_t *window, uint32_t lsn);
+
+/** @brief Whether the last read failed because of the source, and not because of a damaged spot */
+bool sacd_sector_window_is_lost(const sacd_sector_window_t *window);
 
 #endif /* LIBSACD_SACD_SECTOR_WINDOW_H */

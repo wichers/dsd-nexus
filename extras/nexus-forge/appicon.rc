@@ -1,1 +1,2 @@
-IDI_ICON1 ICON DISCARDABLE "icons/appicon.ico"
+/* Qt looks for the icon of the windows under this name */
+IDI_ICON1 ICON "icons/appicon.ico"

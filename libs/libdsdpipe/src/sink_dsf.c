@@ -351,8 +351,8 @@ static int write_id3_tag(dsdpipe_sink_dsf_ctx_t *dsf_ctx)
     uint8_t *data = NULL;
     size_t size = 0;
     int result = dsdpipe_id3_render_version(metadata,
-                                            metadata->track_number > 0 ? metadata->track_number
-                                                                       : dsf_ctx->current_track,
+                                            dsdpipe_number_in_album(metadata,
+                                                                    dsf_ctx->current_track),
                                             dsf_ctx->id3_version, &data, &size);
 
     if (result != DSDPIPE_OK) {

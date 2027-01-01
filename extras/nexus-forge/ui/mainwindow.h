@@ -1,95 +1,87 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * Based on MystiQ by Maikel Llamaret Heredia (GPLv3)
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
+ * DSD-Nexus is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
  *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef MAINWINDOW_H
-#define MAINWINDOW_H
+#ifndef UI_MAINWINDOW_H
+#define UI_MAINWINDOW_H
 
 #include <QMainWindow>
 
-class AddTaskDialog;
-class ConvertList;
-class DetailsPanel;
-class ExtractDialog;
-
-namespace Ui {
-    class MainWindow;
-}
-
-QT_BEGIN_NAMESPACE
-class QLabel;
-class QProgressBar;
+class DiscsPage;
+class EmptyPage;
+class PlayerBar;
 class QSplitter;
-class QTimer;
-QT_END_NAMESPACE
+class QStackedWidget;
+class QueuePage;
+class Session;
+class Sidebar;
 
+/** @brief Shows the selected albums, or the queue, next to a list of all of them */
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
 public:
-    /*! Construct the main window
-     *  @param parent the parent of the QObject
-     *  @param fileList the input files from argv
-     */
-    explicit MainWindow(QWidget *parent = nullptr, const QStringList& fileList = QStringList());
-    ~MainWindow();
+    explicit MainWindow(Session &session, QWidget *parent = nullptr);
+    /** @brief The parts of the window go before the session */
+    ~MainWindow() override;
 
-private slots:
-    void conversion_started();
-    void conversion_stopped(bool by_user);
+    void openPaths(const QStringList &paths);
 
-    // Menu Events
-    void slotExtractSacd();
-    void slotStartConversion();
-    void slotOpenSettingFolder();
-    void slotListContextMenu();
-
-    void refresh();
-    void refresh_action_states();
+signals:
+    /** @brief Something that takes long has ended */
+    void notified(const QString &message, bool isWarning);
 
 protected:
-    void closeEvent(QCloseEvent *) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
 private:
-    Ui::MainWindow *ui;
-    ConvertList *m_list;
-    DetailsPanel *m_details;
-    QSplitter *m_splitter;
-    QLabel *m_queueLabel;
-    QProgressBar *m_queueProgress;
-    QTimer *m_timer;                    //!< Keeps the elapsed time going
-    ExtractDialog *m_extractDialog;     //!< Created when first used
+    void createActions();
+    void createMenus();
+    void connectSession();
+    void restoreLayout();
+    void saveLayout();
 
-    void add_files(const QStringList& files);
-    void add_disc();
-    void add_tasks_of(AddTaskDialog* dialog);
-    void setup_widgets();
-    void setup_menus();
-    void setup_toolbar(const QStringList& entries);
-    void setup_statusbar();
-    void setup_appicon();
-    void load_settings();
-    void save_settings();
-    QString queue_summary() const;
-    void refresh_statusbar();
-    void refresh_titlebar();
+    void openFiles();
+    void openFolder();
+    void openDisc();
+    void showPage();
+    void showQueue();
+    void showCopy();
+    void endConversion(bool byUser);
+    void endCopy(bool hasFailed, bool isCancelled, const QString &error);
+    void showError(const QString &message);
+
+    Session &m_session;
+    QAction *m_openFiles;
+    QAction *m_openFolder;
+    QAction *m_openDisc;
+    QAction *m_selectAll;
+    QAction *m_showQueue;
+
+    QSplitter *m_splitter;
+    Sidebar *m_sidebar;
+    QStackedWidget *m_pages;
+    EmptyPage *m_emptyPage;
+    DiscsPage *m_discsPage;
+    QueuePage *m_queuePage;
+    PlayerBar *m_playerBar;
 };
 
-#endif // MAINWINDOW_H
+#endif // UI_MAINWINDOW_H
