@@ -11,6 +11,8 @@
 - **Nexus Forge:** the progress of the queue and of a copy in the sidebar is shown while it goes on. Before, it stood still
   until the mouse moved over it.
 - **Nexus Forge:** on Windows, the playing track and the progress in the queue have the colour of the system instead of grey.
+- **Nexus Forge:** with the dark colours of Windows, check boxes and radio buttons show whether they are chosen. Before, all of
+  them were filled.
 
 ## 0.5.3
 

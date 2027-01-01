@@ -18,6 +18,7 @@
 
 #include "fusionstyle.h"
 
+#include <QGuiApplication>
 #include <QStyleOption>
 
 FusionStyle::FusionStyle()
@@ -30,7 +31,8 @@ void FusionStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
 {
     const bool isBox = element == PE_IndicatorCheckBox || element == PE_IndicatorItemViewItemCheck
         || element == PE_IndicatorRadioButton;
-    if (!isBox || option->palette.color(QPalette::Base).lightness() >= 128) {
+    const QColor base = QGuiApplication::palette().color(option->palette.currentColorGroup(), QPalette::Base);
+    if (!isBox || base.lightness() >= 128) {
         QProxyStyle::drawPrimitive(element, option, painter, widget);
         return;
     }
@@ -39,6 +41,8 @@ void FusionStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
     QStyleOptionButton lighter = button ? *button : QStyleOptionButton();
     lighter.QStyleOption::operator=(*option);
     lighter.palette.setColor(QPalette::Window, option->palette.color(QPalette::PlaceholderText));
+    /* On Windows, the palette of a button has the accent colour here, chosen or not */
+    lighter.palette.setColor(QPalette::Base, base);
     QProxyStyle::drawPrimitive(element == PE_IndicatorItemViewItemCheck ? PE_IndicatorCheckBox : element,
                                &lighter, painter, widget);
 }
