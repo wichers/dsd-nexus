@@ -27,9 +27,14 @@ extern "C" {
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTest>
+#include <QThread>
 #include <QTreeWidget>
+
+#include <atomic>
+#include <memory>
 
 using namespace Fixtures;
 
@@ -54,6 +59,7 @@ private slots:
     }
     void namesSources();
     void grantsOneUseAtATime();
+    void letsWorkWaitForListening();
     void remembersNewestFirst();
     void explainsMissingServer();
     void refusesDiscInUse();
@@ -96,12 +102,43 @@ void TestDiscSource::grantsOneUseAtATime()
     QVERIFY(DiscSource::Claim("disc.iso").refusal().isEmpty());
 }
 
+void TestDiscSource::letsWorkWaitForListening()
+{
+    const QString server = "player:2002";
+    auto listening = std::make_unique<DiscSource::Claim>(server, DiscSource::Use::Listening);
+    QVERIFY(listening->refusal().isEmpty());
+
+    /* The worker waits for the player, and the player then not for the worker */
+    std::atomic<bool> isGranted{false};
+    QSemaphore granted;
+    QSemaphore done;
+    const std::unique_ptr<QThread> worker(QThread::create([&] {
+        const DiscSource::Claim work(server);
+        isGranted = work.refusal().isEmpty();
+        granted.release();
+        done.acquire();
+    }));
+    worker->start();
+    QVERIFY(!granted.tryAcquire(1, 50));
+    listening.reset();
+    QVERIFY(granted.tryAcquire(1, 30000));
+    QVERIFY(isGranted);
+    QVERIFY(!DiscSource::Claim(server, DiscSource::Use::Listening).refusal().isEmpty());
+    done.release();
+    QVERIFY(worker->wait(30000));
+    QVERIFY(DiscSource::Claim(server, DiscSource::Use::Listening).refusal().isEmpty());
+}
+
 void TestDiscSource::remembersNewestFirst()
 {
     DiscSource::remember("a:1");
     DiscSource::remember("b:1");
     DiscSource::remember("a:1");
     QCOMPARE(DiscSource::recent(), (QStringList{"a:1", "b:1"}));
+    for (int i = 0; i < DiscSource::MAX_RECENT; ++i)
+        DiscSource::remember(QString("c%1:1").arg(i));
+    QCOMPARE(DiscSource::recent().size(), DiscSource::MAX_RECENT);
+    QVERIFY(!DiscSource::recent().contains("a:1"));
 }
 
 void TestDiscSource::explainsMissingServer()

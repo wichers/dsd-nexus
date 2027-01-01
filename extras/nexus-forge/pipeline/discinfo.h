@@ -11,6 +11,7 @@
 #ifndef DISCINFO_H
 #define DISCINFO_H
 
+#include <QByteArray>
 #include <QMetaType>
 #include <QString>
 #include <QVector>
@@ -19,12 +20,14 @@ struct sacd_s;
 
 /** @brief One track of an area */
 struct TrackInfo {
-    int number = 0;
+    int number = 0;             ///< In the area, from 1
     QString title;
     QString performer;
     QString composer;
     QString isrc;
     double seconds = 0.0;
+    double playSeconds = 0.0;   ///< With the pause behind it, which is heard when it is played
+    quint32 playFrames = 0;     ///< The same in whole frames of 1/75 second
 };
 
 /** @brief The stereo or multichannel version of an album */
@@ -63,6 +66,7 @@ struct DiscInfo {
     int discTotal = 0;
     bool hybrid = false;        ///< Also has a CD layer
     QString fileName;           ///< Suggested name for a copy, without extension
+    QByteArray cover;           ///< Contents of an image file, or empty
     QVector<AreaInfo> areas;    ///< Stereo first
 
     bool isValid() const { return !areas.isEmpty(); }

@@ -10,6 +10,7 @@
 
 #include "optionsdialog.h"
 #include "outputoptionswidget.h"
+#include "pipeline/outputsettings.h"
 #include "services/constants.h"
 
 #include <libdsdpipe/dsdpipe.h>
@@ -60,13 +61,12 @@ OptionsDialog::OptionsDialog(QWidget *parent)
 void OptionsDialog::accept()
 {
     QSettings().setValue("options/auto_start_conversion", m_chkAutoStart->isChecked());
-    QSettings().setValue("options/default_channel_type", m_cboArea->currentData());
+    OutputSettings::setPreferredArea(m_cboArea->currentData().toInt());
     OutputOptionsWidget::saveDefaults(m_options->parameters());
     QDialog::accept();
 }
 
 int OptionsDialog::preferredChannelType()
 {
-    return QSettings().value("options/default_channel_type",
-                             int(DSDPIPE_CHANNEL_STEREO)).toInt();
+    return OutputSettings::preferredArea();
 }

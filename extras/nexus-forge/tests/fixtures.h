@@ -12,6 +12,7 @@
 #define FIXTURES_H
 
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 
 #include "gated_input.h"
@@ -52,6 +53,12 @@ QString writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &dis
 QString writeDsf(const QTemporaryDir &dir, const QString &name, double seconds,
                  quint32 sampleRate = 2822400, quint32 channels = 2);
 
+/** @brief Write the stereo tracks of a disc as DSF files with tags, which are returned in their order */
+QStringList writeTracks(const QTemporaryDir &dir, const QString &folder, const Disc &disc = Disc());
+
+/** @brief Write a picture that is the cover of the files in the same folder; returns its contents */
+QByteArray writeCover(const QTemporaryDir &dir, const QString &folder = QString());
+
 /** @brief A file with the name of a disc image that is not one */
 QString writeGarbage(const QTemporaryDir &dir, const QString &name);
 
@@ -89,6 +96,9 @@ DsdOutputInfo dsdOutput(const QString &name, DsdTransport transport);
 
 /** @brief Files below a folder with this extension */
 QStringList filesIn(const QString &folder, const QString &extension);
+
+/** @brief Contents of a file; empty if it cannot be read */
+QByteArray contentsOf(const QString &path);
 
 } // namespace Fixtures
 

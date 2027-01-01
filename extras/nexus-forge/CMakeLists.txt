@@ -15,14 +15,19 @@ endif()
 
 # Sources organized by category
 set(NEXUS_PIPELINE_SOURCES
-    pipeline/dsdpipeparameters.cpp
-    pipeline/dsdconverter.cpp
-    pipeline/dsdworker.cpp
+    pipeline/album.cpp
+    pipeline/disccopier.cpp
     pipeline/disccopy.cpp
     pipeline/discinfo.cpp
+    pipeline/disclibrary.cpp
+    pipeline/discplayer.cpp
     pipeline/discsource.cpp
-    pipeline/progressstats.cpp
+    pipeline/dsdconverter.cpp
+    pipeline/dsdpipeparameters.cpp
+    pipeline/dsdworker.cpp
     pipeline/extractworker.cpp
+    pipeline/outputsettings.cpp
+    pipeline/progressstats.cpp
 )
 if(BUILD_PS3DRIVE)
     list(APPEND NEXUS_PIPELINE_SOURCES pipeline/ps3driveworker.cpp)

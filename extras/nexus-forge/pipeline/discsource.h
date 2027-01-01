@@ -39,9 +39,15 @@ QString exampleDrive();
 /** @brief Open a drive, server or image; returns an error message, empty on success */
 QString open(const QString &source, Reader &reader);
 
+/** @brief Length of the list that recent() returns */
+constexpr int MAX_RECENT = 5;
+
 /** @brief The last sources that worked, newest first */
 QStringList recent();
 void remember(const QString &source);
+
+/** @brief What a drive or server is used for */
+enum class Use { Work, Listening };
 
 /**
  * @brief The right to use a drive or server until the end of the scope
@@ -49,11 +55,14 @@ void remember(const QString &source);
  * They cannot handle two readers: the second one unlocks the drive again while
  * the first one reads. Declare the claim before the reader, so that the reader
  * is closed first. Files are always granted.
+ *
+ * Work goes before listening. It waits a moment for a player to close the source, so it belongs on
+ * a worker thread; the player has to be told before. Listening never waits.
  */
 class Claim
 {
 public:
-    explicit Claim(const QString &source);
+    explicit Claim(const QString &source, Use use = Use::Work);
     ~Claim();
 
     /** @brief Why the source cannot be used now, or empty */

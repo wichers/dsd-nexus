@@ -60,7 +60,7 @@ public:
 
     /** @brief Start a stream. Does nothing if the queue has already gone on to another one. */
     void start(const Request &request);
-    /** @brief Close the file */
+    /** @brief Close the file, and forget the playlist */
     void close();
     /**
      * @brief End a read that waits for its data, such as that of a disc that is being copied
@@ -82,6 +82,7 @@ signals:
 private:
     bool openItem(int index, QString *error);
     void setPipe(Source::Pipe pipe);
+    void closePipe();
     /** @brief Find a format that both the file and the device have */
     bool startPipe(QString *error);
     int startPcm(dsdpipe_format_t *format);

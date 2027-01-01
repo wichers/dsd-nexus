@@ -9,6 +9,7 @@
  */
 
 #include "outputoptionswidget.h"
+#include "pipeline/outputsettings.h"
 
 #include <libdsdpipe/dsdpipe.h>
 
@@ -21,23 +22,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QSettings>
 #include <QSpinBox>
-#include <QStandardPaths>
 
 namespace {
-
-/** Setting that says whether a format is on for new tasks */
-struct FormatSetting { uint32_t format; const char *key; };
-const FormatSetting FORMAT_SETTINGS[] = {
-    {DSD_FORMAT_DSF, "options/default_fmt_dsf"},
-    {DSD_FORMAT_DSDIFF, "options/default_fmt_dsdiff"},
-    {DSD_FORMAT_EDIT_MASTER, "options/default_fmt_editmaster"},
-    {DSD_FORMAT_WAV, "options/default_fmt_wav"},
-    {DSD_FORMAT_FLAC, "options/default_fmt_flac"},
-    {DSD_FORMAT_XML, "options/default_fmt_xml"},
-    {DSD_FORMAT_CUE, "options/default_fmt_cue"},
-};
 
 void select(QComboBox *box, int value)
 {
@@ -343,59 +330,10 @@ void OutputOptionsWidget::browseFilter()
 
 DsdPipeParameters OutputOptionsWidget::defaults()
 {
-    QSettings settings;
-    DsdPipeParameters param;
-
-    for (const FormatSetting &entry : FORMAT_SETTINGS) {
-        if (settings.value(entry.key, entry.format == DSD_FORMAT_DSF).toBool())
-            param.outputFormats |= entry.format;
-    }
-    param.pcmBitDepth = settings.value("options/default_pcm_bitdepth", param.pcmBitDepth).toInt();
-    param.pcmQuality = settings.value("options/default_pcm_quality", param.pcmQuality).toInt();
-    param.pcmSampleRate = settings.value("options/default_pcm_samplerate",
-                                         param.pcmSampleRate).toInt();
-    param.pcmVolume = settings.value("options/default_pcm_volume", param.pcmVolume).toDouble();
-    param.pcmLfeVolume = settings.value("options/default_pcm_lfe_volume",
-                                        param.pcmLfeVolume).toDouble();
-    param.pcmFilter = settings.value("options/default_pcm_filter", param.pcmFilter).toString();
-    param.replayGain = settings.value("options/default_replaygain", param.replayGain).toBool();
-    param.flacCompression = settings.value("options/default_flac_compression",
-                                           param.flacCompression).toInt();
-    param.writeId3 = settings.value("options/default_write_id3", param.writeId3).toBool();
-    param.id3Version = settings.value("options/default_id3_version", param.id3Version).toInt();
-    param.writeDst = settings.value("options/default_write_dst", param.writeDst).toBool();
-    param.keepPauses = settings.value("options/default_keep_pauses", param.keepPauses).toBool();
-    param.dsfNoPadding = settings.value("options/default_dsf_no_padding",
-                                        param.dsfNoPadding).toBool();
-    param.discLog = settings.value("options/default_disc_log", param.discLog).toBool();
-    param.trackFormat = settings.value("options/default_track_format", param.trackFormat).toInt();
-    param.albumFormat = settings.value("options/default_album_format", param.albumFormat).toInt();
-    param.outputDir = settings.value("options/default_output_dir",
-                                     QStandardPaths::writableLocation(
-                                         QStandardPaths::MusicLocation)).toString();
-    return param;
+    return OutputSettings::load();
 }
 
 void OutputOptionsWidget::saveDefaults(const DsdPipeParameters &param)
 {
-    QSettings settings;
-    for (const FormatSetting &entry : FORMAT_SETTINGS)
-        settings.setValue(entry.key, (param.outputFormats & entry.format) != 0);
-    settings.setValue("options/default_pcm_bitdepth", param.pcmBitDepth);
-    settings.setValue("options/default_pcm_quality", param.pcmQuality);
-    settings.setValue("options/default_pcm_samplerate", param.pcmSampleRate);
-    settings.setValue("options/default_pcm_volume", param.pcmVolume);
-    settings.setValue("options/default_pcm_lfe_volume", param.pcmLfeVolume);
-    settings.setValue("options/default_pcm_filter", param.pcmFilter);
-    settings.setValue("options/default_replaygain", param.replayGain);
-    settings.setValue("options/default_flac_compression", param.flacCompression);
-    settings.setValue("options/default_write_id3", param.writeId3);
-    settings.setValue("options/default_id3_version", param.id3Version);
-    settings.setValue("options/default_write_dst", param.writeDst);
-    settings.setValue("options/default_keep_pauses", param.keepPauses);
-    settings.setValue("options/default_dsf_no_padding", param.dsfNoPadding);
-    settings.setValue("options/default_disc_log", param.discLog);
-    settings.setValue("options/default_track_format", param.trackFormat);
-    settings.setValue("options/default_album_format", param.albumFormat);
-    settings.setValue("options/default_output_dir", param.outputDir);
+    OutputSettings::save(param);
 }

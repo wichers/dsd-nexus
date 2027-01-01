@@ -60,7 +60,8 @@ void Decoder::start(const Request &request)
 void Decoder::close()
 {
     m_timer.stop();
-    setPipe({nullptr, &dsdpipe_destroy});
+    closePipe();
+    m_request = Request();      /* The openers of its items can hold sources */
 }
 
 void Decoder::interrupt()
@@ -81,6 +82,11 @@ void Decoder::setPipe(Source::Pipe pipe)
     m_owner.reset();
 }
 
+void Decoder::closePipe()
+{
+    setPipe({nullptr, &dsdpipe_destroy});
+}
+
 bool Decoder::openItem(int index, QString *error)
 {
     const PlaylistItem &item = m_request.items.at(index);
@@ -97,7 +103,7 @@ bool Decoder::openItem(int index, QString *error)
         dsdpipe_play_stop(m_pipe.get());
         dsdpipe_reset(m_pipe.get());
     } else {
-        close();
+        closePipe();
         m_path = item.path;
         m_area = item.area;
         setPipe(Source::create(error));
@@ -113,7 +119,7 @@ bool Decoder::openItem(int index, QString *error)
                            : Source::setFile(m_pipe.get(), item.path, item.area);
     }
     if (!error->isEmpty() || !startPipe(error)) {
-        close();
+        closePipe();
         return false;
     }
     return true;

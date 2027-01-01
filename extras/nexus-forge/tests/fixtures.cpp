@@ -9,12 +9,14 @@
  */
 
 #include "fixtures.h"
+#include "pipeline/dsdworker.h"
 #include "services/constants.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QImage>
 #include <QLocale>
 #include <QSettings>
 #include <QVector>
@@ -146,6 +148,42 @@ QString Fixtures::writeDsf(const QTemporaryDir &dir, const QString &name, double
         qFatal("The test file cannot be written");
     dsf_free(dsf);
     return path;
+}
+
+QStringList Fixtures::writeTracks(const QTemporaryDir &dir, const QString &folder, const Disc &disc)
+{
+    const QTemporaryDir converted;
+    DsdPipeParameters param = task(converted, writeDisc(converted, "disc.iso", disc), DSD_FORMAT_DSF);
+    DsdWorker().run(param);
+
+    QDir().mkpath(dir.filePath(folder));
+    QStringList result;
+    const QStringList files = filesIn(param.outputDir, "dsf");
+    for (const QString &file : files) {
+        result << dir.filePath(folder + '/' + QFileInfo(file).fileName());
+        if (!QFile::copy(file, result.last()))
+            qFatal("The test file cannot be written");
+    }
+    if (result.size() != disc.stereoTracks)
+        qFatal("The test files are missing");
+    return result;
+}
+
+QByteArray Fixtures::writeCover(const QTemporaryDir &dir, const QString &folder)
+{
+    const QString path = QDir(dir.filePath(folder)).filePath("cover.png");
+    QImage image(40, 40, QImage::Format_RGB32);
+    image.fill(Qt::darkCyan);
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    if (!image.save(path))
+        qFatal("The test picture cannot be written");
+    return contentsOf(path);
+}
+
+QByteArray Fixtures::contentsOf(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 QString Fixtures::writeGarbage(const QTemporaryDir &dir, const QString &name)

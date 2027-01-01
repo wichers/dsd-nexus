@@ -26,6 +26,7 @@ private slots:
     void initTestCase() { useSettings(m_dir); }
     void readsBothAreas();
     void readsOnlyArea();
+    void readsCoverAndPauses();
     void readsEditedTexts();
     void computesCompression();
     void readsConvertedFiles_data();
@@ -83,6 +84,33 @@ void TestDiscInfo::readsBothAreas()
     QCOMPARE(track.performer, QString("Test artist"));
     QCOMPARE(track.isrc, QString("NLTST2600002"));
     QCOMPARE(track.seconds, 2.0);
+}
+
+/** What is played has the pauses of the disc, as libdsdpipe reads them */
+void TestDiscInfo::readsCoverAndPauses()
+{
+    Disc disc;
+    disc.pauseFrames = 30;
+    const QByteArray cover = writeCover(m_dir, "pauses");
+    const QString path = writeDisc(m_dir, "pauses/a.iso", disc);
+    QString error;
+    const DiscInfo info = DiscInfo::read(path, &error);
+    QCOMPARE(info.cover, cover);
+    const QVector<TrackInfo> &tracks = info.areas.first().tracks;
+    QCOMPARE(tracks.at(0).seconds, 1.0);
+    QCOMPARE(tracks.at(0).playFrames, 105u);
+    QCOMPARE(tracks.at(0).playSeconds, 1.4);
+    QCOMPARE(tracks.at(1).playFrames, 75u);
+
+    DsdPipeParameters param = task(m_dir, path, DSD_FORMAT_DSDIFF | DSD_FORMAT_EDIT_MASTER, "master");
+    convert(param);
+    const QStringList files = filesIn(param.outputDir, "dff");
+    QCOMPARE(files.size(), 3);
+    for (const QString &file : files) {
+        const DiscInfo copy = DiscInfo::read(file, &error);
+        QCOMPARE(copy.cover, cover);
+        QCOMPARE(copy.areas.first().tracks.first().playFrames, 75u);
+    }
 }
 
 void TestDiscInfo::readsOnlyArea()

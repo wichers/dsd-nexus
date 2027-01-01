@@ -9,16 +9,17 @@
  */
 
 #include "discsource.h"
-#include "services/constants.h"
 
 #include <libsacd/sacd.h>
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QFileInfo>
+#include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QSet>
 #include <QSettings>
+#include <QWaitCondition>
 
 namespace {
 
@@ -28,9 +29,13 @@ struct Text {
 
 const QString RECENT_KEY = QStringLiteral("extract/recent_sources");
 
+/** For a player to notice that it has to close its source */
+constexpr int LISTENING_WAIT_MS = 5000;
+
 struct Claims {
     QMutex mutex;
-    QSet<QString> sources;
+    QWaitCondition released;
+    QHash<QString, DiscSource::Use> sources;
 };
 
 Claims &claims()
@@ -88,33 +93,40 @@ void DiscSource::remember(const QString &source)
     QStringList sources = recent();
     sources.removeAll(source);
     sources.prepend(source);
-    QSettings().setValue(RECENT_KEY, sources.mid(0, Constants::getInteger("NumRecentPaths")));
+    QSettings().setValue(RECENT_KEY, sources.mid(0, MAX_RECENT));
 }
 
 /* === Claim === */
 
-DiscSource::Claim::Claim(const QString &source)
+DiscSource::Claim::Claim(const QString &source, Use use)
     : m_refused(false)
 {
     if (!isDisc(source))
         return;
-    QMutexLocker locker(&claims().mutex);
-    m_refused = claims().sources.contains(source);
+    Claims &all = claims();
+    const QMutexLocker locker(&all.mutex);
+    QDeadlineTimer deadline(LISTENING_WAIT_MS);
+    while (use == Use::Work && all.sources.value(source, Use::Work) == Use::Listening) {
+        if (!all.released.wait(&all.mutex, deadline))
+            break;
+    }
+    m_refused = all.sources.contains(source);
     if (!m_refused) {
-        claims().sources.insert(source);
+        all.sources.insert(source, use);
         m_source = source;
     }
 }
 
 DiscSource::Claim::~Claim()
 {
-    QMutexLocker locker(&claims().mutex);
-    claims().sources.remove(m_source);
+    const QMutexLocker locker(&claims().mutex);
+    if (claims().sources.remove(m_source) > 0)
+        claims().released.wakeAll();
 }
 
 QString DiscSource::Claim::refusal() const
 {
-    return m_refused ? Text::tr("The disc is in use by a conversion, a copy or another window. "
+    return m_refused ? Text::tr("The disc is in use by a conversion or a copy. "
                                 "Try again when that has ended.")
                      : QString();
 }
