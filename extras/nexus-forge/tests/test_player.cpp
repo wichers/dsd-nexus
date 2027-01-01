@@ -78,6 +78,9 @@ private slots:
 #define WAIT_FOR_QUEUE(output, seconds) \
     QTRY_VERIFY((output).isPlaying && (output).queue().queuedSeconds() > (seconds) - 0.001)
 
+/** As a sound device, which reads on until the decoder has told that there is no more */
+#define PLAY_TO_END(output) QTRY_VERIFY(((output).play(0.1), (output).queue().audible().ended))
+
 void TestPlayer::tracksWithoutGap()
 {
     QTemporaryDir dir;
@@ -106,7 +109,8 @@ void TestPlayer::endOfList()
     player.play();
     WAIT_FOR_QUEUE(output, 1.0);
 
-    output.play(1.1);
+    output.play(1.0);
+    PLAY_TO_END(output);
     QTRY_COMPARE(player.state(), Player::State::Stopped);
     QCOMPARE(player.index(), 0);
     QCOMPARE(player.position(), 0.0);
@@ -191,7 +195,7 @@ void TestPlayer::otherFormatInTheList()
         WAIT_FOR_QUEUE(output, 1.0);
         QCOMPARE(output.format.channels, channels);
         output.play(1.0);
-        output.play(0.1);
+        PLAY_TO_END(output);
         if (channels == 6)
             QTRY_COMPARE(player.index(), 2);
     }
@@ -319,7 +323,7 @@ void TestPlayer::unreadableFile()
 
     /* The good file is played to its end first */
     output.play(1.0);
-    output.play(0.1);
+    PLAY_TO_END(output);
     QTRY_COMPARE(failures.size(), 1);
     QCOMPARE(failures.first().first().toInt(), 1);
     QCOMPARE(player.state(), Player::State::Stopped);
@@ -417,6 +421,7 @@ void TestPlayer::dsdWithoutConversion()
         QTRY_COMPARE(player.index(), 1);
         QTRY_VERIFY(qAbs(player.position() - 0.6) < 1e-6);
         QCOMPARE(output.play(0.1), QByteArray(static_cast<qsizetype>(channels) * 35280, 0x69));
+        PLAY_TO_END(output);
         QTRY_COMPARE(player.state(), Player::State::Stopped);
     }
 }
@@ -442,7 +447,7 @@ void TestPlayer::dsdThatTheDeviceCannotPlay()
         QTRY_VERIFY(output.isPlaying && output.format.isDsd() == isDsd);
         WAIT_FOR_QUEUE(output, 1.0);
         output.play(1.0);
-        output.play(0.1);
+        PLAY_TO_END(output);
     }
     QTRY_COMPARE(player.state(), Player::State::Stopped);
     QCOMPARE(output.starts, 4);
