@@ -58,7 +58,6 @@ private:
     void openFolder();
     void togglePlaying();
     void fillDeviceMenu();
-    void fillDsdMenu();
 
     void refresh();
     void showTrack();

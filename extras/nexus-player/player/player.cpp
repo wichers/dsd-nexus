@@ -212,6 +212,7 @@ void Player::endStream()
     ++m_stream;
     m_output.stop();
     m_output.queue().restart(m_stream);
+    m_decoder->interrupt();
     m_isReady = false;
     m_isOutputStarted = false;
     m_next.reset();

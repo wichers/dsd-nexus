@@ -11,7 +11,9 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 add_library(nexus-player-fixtures OBJECT
+    fakeoutput.cpp
     fixtures.cpp
+    ${CMAKE_SOURCE_DIR}/tests/gated_input.c
     ${CMAKE_SOURCE_DIR}/tests/iso_builder.c
 )
 target_include_directories(nexus-player-fixtures

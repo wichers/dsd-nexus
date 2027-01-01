@@ -52,35 +52,43 @@ bool Source::isSupported(const QString &path)
     return typeOf(path) != DSDPIPE_SOURCE_NONE;
 }
 
-Source::Pipe Source::open(const QString &path, dsdpipe_channel_type_t area, QString *error)
+Source::Pipe Source::create(QString *error)
 {
     Pipe pipe(dsdpipe_create(), &dsdpipe_destroy);
-    if (!pipe) {
+    if (!pipe)
         *error = Text::tr("Not enough memory.");
-        return pipe;
-    }
+    return pipe;
+}
 
+QString Source::setFile(dsdpipe_t *pipe, const QString &path, dsdpipe_channel_type_t area)
+{
     const QByteArray name = path.toUtf8();
     int result = DSDPIPE_ERROR_UNSUPPORTED;
     switch (typeOf(path)) {
     case DSDPIPE_SOURCE_SACD:
-        result = dsdpipe_set_source_sacd(pipe.get(), name.constData(), area);
+        result = dsdpipe_set_source_sacd(pipe, name.constData(), area);
         break;
     case DSDPIPE_SOURCE_DSF:
-        result = dsdpipe_set_source_dsf(pipe.get(), name.constData());
+        result = dsdpipe_set_source_dsf(pipe, name.constData());
         break;
     case DSDPIPE_SOURCE_DSDIFF:
-        result = dsdpipe_set_source_dsdiff(pipe.get(), name.constData());
+        result = dsdpipe_set_source_dsdiff(pipe, name.constData());
         break;
     default:
-        *error = Text::tr("This is not an SACD image, DSF or DSDIFF file.");
-        return Pipe(nullptr, &dsdpipe_destroy);
+        return Text::tr("This is not an SACD image, DSF or DSDIFF file.");
     }
     if (result == DSDPIPE_OK)
-        result = dsdpipe_set_keep_pauses(pipe.get(), true);
-    if (result != DSDPIPE_OK) {
-        *error = errorText(pipe.get(), result);
-        pipe.reset();
+        result = dsdpipe_set_keep_pauses(pipe, true);
+    return result == DSDPIPE_OK ? QString() : errorText(pipe, result);
+}
+
+Source::Pipe Source::open(const QString &path, dsdpipe_channel_type_t area, QString *error)
+{
+    Pipe pipe = create(error);
+    if (pipe) {
+        *error = setFile(pipe.get(), path, area);
+        if (!error->isEmpty())
+            pipe.reset();
     }
     return pipe;
 }

@@ -15,8 +15,8 @@ if(_qt_type STREQUAL "STATIC_LIBRARY")
     message(FATAL_ERROR "Static Qt6 detected. nexus-player requires shared Qt6 for LGPL compliance.")
 endif()
 
-# Everything except main() and the resources, for the program and its tests
-add_library(nexus-player-objects OBJECT
+# Playing audio and the widgets for it. Nexus Forge uses this too.
+add_library(nexus-playback STATIC
     player/album.cpp
     player/audiooutput.cpp
     player/audioqueue.cpp
@@ -25,17 +25,14 @@ add_library(nexus-player-objects OBJECT
     player/dsddevice.cpp
     player/dsdfeed.cpp
     player/player.cpp
+    player/sounddevices.cpp
     player/source.cpp
-    ui/formatting.cpp
-    ui/icons.cpp
-    ui/playercontroller.cpp
-    ui/playerwindow.cpp
-    ui/trackdelegate.cpp
-    ui/trackmodel.cpp
-    ui/widgets.cpp
+    widgets/coverview.cpp
+    widgets/jumpslider.cpp
+    widgets/soundmenus.cpp
 )
-target_include_directories(nexus-player-objects PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(nexus-player-objects PUBLIC
+target_include_directories(nexus-playback PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(nexus-playback PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Multimedia
@@ -45,15 +42,27 @@ target_link_libraries(nexus-player-objects PUBLIC
 
 # Interface of the system to sound devices that take DSD without conversion
 if(WIN32)
-    target_sources(nexus-player-objects PRIVATE player/asiodevice.cpp player/wasapidevice.cpp)
-    target_link_libraries(nexus-player-objects PUBLIC avrt ole32)
+    target_sources(nexus-playback PRIVATE player/asiodevice.cpp player/wasapidevice.cpp)
+    target_link_libraries(nexus-playback PUBLIC avrt ole32)
 elseif(APPLE)
-    target_sources(nexus-player-objects PRIVATE player/coreaudiodevice.cpp)
-    target_link_libraries(nexus-player-objects PUBLIC "-framework CoreAudio" "-framework CoreFoundation")
+    target_sources(nexus-playback PRIVATE player/coreaudiodevice.cpp)
+    target_link_libraries(nexus-playback PUBLIC "-framework CoreAudio" "-framework CoreFoundation")
 else()
-    target_sources(nexus-player-objects PRIVATE player/alsadevice.cpp player/devicereservation.cpp)
-    target_link_libraries(nexus-player-objects PUBLIC ALSA::ALSA Qt6::DBus)
+    target_sources(nexus-playback PRIVATE player/alsadevice.cpp player/devicereservation.cpp)
+    target_link_libraries(nexus-playback PUBLIC ALSA::ALSA Qt6::DBus)
 endif()
+
+# Everything else except main() and the resources, for the program and its tests
+add_library(nexus-player-objects OBJECT
+    ui/formatting.cpp
+    ui/icons.cpp
+    ui/playercontroller.cpp
+    ui/playerwindow.cpp
+    ui/trackdelegate.cpp
+    ui/trackmodel.cpp
+    ui/widgets.cpp
+)
+target_link_libraries(nexus-player-objects PUBLIC nexus-playback)
 
 add_executable(nexus-player main.cpp resources.qrc)
 target_link_libraries(nexus-player PRIVATE nexus-player-objects)

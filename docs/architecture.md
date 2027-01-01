@@ -53,7 +53,12 @@ are not touched.
 | Folder | Holds |
 |---|---|
 | `player/` | Reading albums, decoding and sound, without windows |
+| `widgets/` | `CoverView`, `JumpSlider`, and the menus with sound devices |
 | `ui/` | `PlayerWindow` is the window; `PlayerController` is what it shows and can ask for |
+
+`player/` and `widgets/` are the static library `nexus-playback`, which another program can use too. So its widgets take
+their colours from the palette, and it uses nothing of `ui/`. It is under the LGPL: code of Nexus Forge, which is under the
+GPL, cannot move into it.
 
 The window uses Qt Widgets and not Qt Quick, which would double the size of the installers. Its colours are in
 `ui/theme.h`. `TrackDelegate` draws the rows of the list, and `Icons` draws the icons of the buttons. The icon of the program
@@ -77,6 +82,10 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 
 - **Streams:** every seek, change of track and change of device starts a stream with a new number. Signals and samples
   with an older number are ignored, so nobody has to wait for the decoder to stop.
+- **Waiting reads:** a read of a disc that is still being copied can wait for long. `Player` therefore calls
+  `Decoder::interrupt()` for every new stream and at a stop. The decoder then uses the same open source again.
+- **Other sources:** a `PlaylistItem` with a `Source::Opener` is not opened by its path. The opener also hands over an
+  owner, for example of the copy. It is released after the pipe that reads from it.
 - **Position:** `AudioQueue` remembers which item was at which byte. What is audible is what the device has read, less
   `AudioQueue::setLatency()`. The end of the list is found in the same way.
 - **Format:** one stream has one `StreamFormat`. `Decoder` takes DSD if `OutputCapabilities` has the rate and the
@@ -110,12 +119,13 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 - **Reset:** a `DsdDevice` that cannot go on with its driver calls `onReset`. `DeviceOutput` then makes a new one for the
   same stream, later and on its own thread, because the call can come from inside the driver. A device that asks for it
   again and again right after it was opened counts as broken.
-- **Settings:** `PlayerController` keeps the chosen `DsdOutputInfo` in an INI file (`QSettings`), with `DsdBackend::name`.
+- **Settings:** `SoundDevices` has the choice of device and DSD output for both menus. It keeps the chosen `DsdOutputInfo` in
+  the `QSettings` of the program, with `DsdBackend::name`.
 
 ### Tests
 
-`extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fixtures.h` takes the place of the sound device, and the
-test decides how much it plays. `test_window` uses the real window, without a screen.
+`extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fakeoutput.h` takes the place of the sound device,
+and the test decides how much it plays. `Fixtures::HeldCopy` is a copy of a disc that waits until the test ends. `test_window` uses the real window, without a screen.
 
 - `test_audiooutput` runs `DeviceOutput` with a backend of its own.
 - `test_alsa` (Linux) plays through the `file` plugin of ALSA into a pipe and compares the bytes that a DAC would get.
@@ -148,9 +158,10 @@ not from messages.
 - **Order:** the disc is copied from the first sector to the last, but the tables of contents of both areas
   are read ahead and kept in memory. Without them a conversion could only start after the stereo area.
 - **Waiting:** a read of sectors that are not copied yet waits for them. It ends with
-  `SACD_INPUT_ERR_LOST` if the copy ends without them, or if the callback of `sacd_input_set_interrupt()`
-  says so. libdsdpipe uses that for `dsdpipe_cancel()`, which may run in a signal handler and so cannot
-  wake a thread.
+  `SACD_INPUT_ERR_LOST` if the copy ends without them, and the input cannot be used any more. It ends with
+  `SACD_INPUT_ERR_INTERRUPTED` if the callback of `sacd_input_set_interrupt()` says so; later reads work
+  again. libdsdpipe uses the callback for `dsdpipe_cancel()`, which may run in a signal handler and so
+  cannot wake a thread. After `dsdpipe_reset()` the same source can be read on.
 - **End:** the disc is closed, and the image renamed or removed, before `sacd_copy_wait()` reports the end.
 - **Afterwards:** the image is open only while an input is, so that it can be moved. Close all inputs before
   `sacd_copy_destroy()`.

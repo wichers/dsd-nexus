@@ -23,7 +23,9 @@
 #include <QString>
 #include <QTemporaryDir>
 
-#include "player/audiooutput.h"
+#include "gated_input.h"
+#include "player/dsddevice.h"
+#include "player/source.h"
 
 /** @brief Test files */
 namespace Fixtures {
@@ -54,42 +56,28 @@ QString writeDsf(const QTemporaryDir &dir, const QString &name, double seconds,
 /** @brief A file with the name of a disc image that is not one */
 QString writeGarbage(const QTemporaryDir &dir, const QString &name);
 
+/** @brief A copy of a disc whose drive waits at the end of the stereo audio, until the copy is destroyed */
+class HeldCopy
+{
+public:
+    HeldCopy(const QTemporaryDir &dir, const QString &name, const Disc &contents = Disc());
+    /** @brief No pipe may use the copy any more */
+    ~HeldCopy();
+    /** @brief Set the copy as source of a pipe; returns the reason of a failure */
+    QString connect(dsdpipe_t *pipe, dsdpipe_channel_type_t area) const;
+
+private:
+    Q_DISABLE_COPY(HeldCopy)
+
+    QByteArray m_path;
+    iso_image_t m_image;
+    gate_t *m_gate;
+    sacd_copy_t *m_copy;
+};
+
 /** @brief Output for DSD that only FakeOutput knows */
 DsdOutputInfo dsdOutput(const QString &name, DsdTransport transport);
 
 } // namespace Fixtures
-
-/** @brief Output without a sound device: the test decides how much is played */
-class FakeOutput : public AudioOutput
-{
-    Q_OBJECT
-
-public:
-    void setDevice(const QAudioDevice &) override {}
-    QList<DsdOutputInfo> dsdOutputs() const override { return dsdDevices; }
-    void setDsdOutput(const DsdOutputInfo &output) override { dsdOutput = output; }
-    OutputCapabilities capabilities() override;
-    void start(quint64 stream, const StreamFormat &format) override;
-    void stop() override { isPlaying = false; }
-    void close() override;
-    void suspend() override { isPlaying = false; }
-    void resume() override { isPlaying = true; }
-    void setVolume(double value) override { volume = value; }
-
-    /** @brief Take samples from the queue as a sound device does; returns them */
-    QByteArray play(double seconds);
-    /** @brief Fail like a device that is unplugged */
-    void unplug() { emit failed(stream, QStringLiteral("unplugged")); }
-
-    OutputCapabilities device{{48000}, 2, {}};     ///< The part for DSD is that of dsdOutput
-    QList<DsdOutputInfo> dsdDevices;
-    DsdOutputInfo dsdOutput;
-    StreamFormat format;
-    quint64 stream = 0;
-    int starts = 0;
-    bool isPlaying = false;
-    bool isOpen = false;
-    double volume = -1.0;
-};
 
 #endif // FIXTURES_H

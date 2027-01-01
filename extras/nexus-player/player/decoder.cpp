@@ -19,6 +19,8 @@
 #include "decoder.h"
 #include "channels.h"
 
+#include <QMutexLocker>
+
 namespace {
 
 constexpr double QUEUE_SECONDS = 2.0;       /* Bridges a slow disk or a busy processor */
@@ -58,26 +60,63 @@ void Decoder::start(const Request &request)
 void Decoder::close()
 {
     m_timer.stop();
-    m_pipe.reset();
+    setPipe({nullptr, &dsdpipe_destroy});
+}
+
+void Decoder::interrupt()
+{
+    const QMutexLocker locker(&m_pipeMutex);
+    if (m_pipe)
+        dsdpipe_cancel(m_pipe.get());
+}
+
+/** The old one is destroyed outside of the lock, because that can wait for a network */
+void Decoder::setPipe(Source::Pipe pipe)
+{
+    {
+        const QMutexLocker locker(&m_pipeMutex);
+        m_pipe.swap(pipe);
+    }
+    pipe.reset();
+    m_owner.reset();
 }
 
 bool Decoder::openItem(int index, QString *error)
 {
     const PlaylistItem &item = m_request.items.at(index);
-    const bool isOpen = m_pipe && m_path == item.path && m_area == item.area
+    const bool isOpen = m_pipe && m_path == item.path && m_area == item.area;
+    const bool isStarted = isOpen && !dsdpipe_is_cancelled(m_pipe.get())
         && m_output.sampleRates == m_request.output.sampleRates
         && m_output.channels == m_request.output.channels
         && m_output.dsd == m_request.output.dsd;
-    if (isOpen)
+    if (isStarted)
         return true;
 
-    m_path = item.path;
-    m_area = item.area;
     m_output = m_request.output;
-    m_pipe = Source::open(item.path, item.area, error);
-    if (m_pipe && !startPipe(error))
-        m_pipe.reset();
-    return m_pipe != nullptr;
+    if (isOpen) {
+        dsdpipe_play_stop(m_pipe.get());
+        dsdpipe_reset(m_pipe.get());
+    } else {
+        close();
+        m_path = item.path;
+        m_area = item.area;
+        setPipe(Source::create(error));
+        if (!m_pipe)
+            return false;
+    }
+    /* An interrupt() from before this point was lost; those that follow are noticed */
+    if (m_request.stream != m_queue.stream())
+        return false;
+
+    if (!isOpen) {
+        *error = item.open ? item.open(m_pipe.get(), m_owner)
+                           : Source::setFile(m_pipe.get(), item.path, item.area);
+    }
+    if (!error->isEmpty() || !startPipe(error)) {
+        close();
+        return false;
+    }
+    return true;
 }
 
 bool Decoder::startPipe(QString *error)

@@ -20,6 +20,7 @@
 #define PLAYER_DECODER_H
 
 #include <QList>
+#include <QMutex>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -33,6 +34,7 @@ struct PlaylistItem {
     int track = 0;                  ///< Position in the file, from 1
     double seconds = 0.0;
     quint32 frames = 0;             ///< Whole frames of 1/75 second
+    Source::Opener open;            ///< For a source that is not a file; path is then only its name
 };
 
 /**
@@ -60,6 +62,12 @@ public:
     void start(const Request &request);
     /** @brief Close the file */
     void close();
+    /**
+     * @brief End a read that waits for its data, such as that of a disc that is being copied
+     *
+     * Can be called on any thread. Move the queue on to another stream first.
+     */
+    void interrupt();
 
 signals:
     /** @brief The queue holds enough to start the output */
@@ -73,6 +81,7 @@ signals:
 
 private:
     bool openItem(int index, QString *error);
+    void setPipe(Source::Pipe pipe);
     /** @brief Find a format that both the file and the device have */
     bool startPipe(QString *error);
     int startPcm(dsdpipe_format_t *format);
@@ -86,6 +95,8 @@ private:
     Request m_request;
     int m_index = 0;
 
+    QMutex m_pipeMutex;                 ///< Guards m_pipe against interrupt()
+    std::shared_ptr<void> m_owner;      ///< Of the source in m_pipe, see Source::Opener
     Source::Pipe m_pipe;
     QString m_path;
     dsdpipe_channel_type_t m_area = DSDPIPE_CHANNEL_STEREO;

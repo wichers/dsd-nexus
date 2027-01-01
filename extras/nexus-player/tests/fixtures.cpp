@@ -42,9 +42,8 @@ size_t dstFrame(void *opaque, uint32_t frame, uint8_t *data)
     return 1 + dsdFrame(opaque, frame, data + 1);
 }
 
-} // namespace
-
-QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &disc)
+/** Release the result with iso_free() */
+iso_image_t buildDisc(const Fixtures::Disc &disc)
 {
     const int count = qMax(disc.stereoTracks, disc.multichannelTracks);
     QVector<QByteArray> titles;
@@ -60,7 +59,7 @@ QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const
     }
 
     int stereoCount = 2;
-    int multichannelCount = MULTICHANNEL_COUNT;
+    int multichannelCount = Fixtures::MULTICHANNEL_COUNT;
     iso_disc_t iso;
     iso_default_disc(&iso, FRAME_FORMAT_DSD_3_IN_14);
     iso.album_title = disc.title.constData();
@@ -72,7 +71,7 @@ QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const
     if (disc.multichannelTracks > 0) {
         iso.multichannel = iso.stereo;
         iso.multichannel.format = FRAME_FORMAT_DST;
-        iso.multichannel.channels = MULTICHANNEL_COUNT;
+        iso.multichannel.channels = Fixtures::MULTICHANNEL_COUNT;
         iso.multichannel.track_count = disc.multichannelTracks;
         iso.multichannel.get_frame = dstFrame;
         iso.multichannel.opaque = &multichannelCount;
@@ -82,6 +81,14 @@ QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const
 
     iso_image_t image = {};
     iso_build(&iso, &image);
+    return image;
+}
+
+} // namespace
+
+QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &disc)
+{
+    iso_image_t image = buildDisc(disc);
     const QString path = dir.filePath(name);
     if (!iso_write(&image, path.toUtf8().constData(), 0, 0))
         qFatal("The test disc cannot be written");
@@ -118,39 +125,34 @@ QString Fixtures::writeGarbage(const QTemporaryDir &dir, const QString &name)
     return file.fileName();
 }
 
+Fixtures::HeldCopy::HeldCopy(const QTemporaryDir &dir, const QString &name, const Disc &contents)
+    : m_path(dir.filePath(name).toUtf8())
+    , m_image(buildDisc(contents))
+    , m_gate(gate_create(&m_image, m_image.stereo.audio_end, m_image.stereo.audio_end))
+    , m_copy(sacd_copy_start(gate_open_disc(m_gate), m_path.constData()))
+{
+    if (!m_copy)
+        qFatal("The copy cannot be started");
+}
+
+Fixtures::HeldCopy::~HeldCopy()
+{
+    sacd_copy_cancel(m_copy);
+    gate_open(m_gate);      /* The end of the copy waits for its drive */
+    sacd_copy_destroy(m_copy);
+    gate_destroy(m_gate);
+    iso_free(&m_image);
+}
+
+QString Fixtures::HeldCopy::connect(dsdpipe_t *pipe, dsdpipe_channel_type_t area) const
+{
+    const int result = dsdpipe_set_source_sacd_input(pipe, sacd_copy_open_input(m_copy),
+                                                     m_path.constData(), area);
+    return result == DSDPIPE_OK ? QString() : Source::errorText(pipe, result);
+}
+
 DsdOutputInfo Fixtures::dsdOutput(const QString &name, DsdTransport transport)
 {
     static const DsdBackend backend{"fixture", nullptr, nullptr, nullptr};
     return {&backend, name, name, transport};
-}
-
-OutputCapabilities FakeOutput::capabilities()
-{
-    OutputCapabilities capabilities = device;
-    if (dsdOutput.isNull())
-        capabilities.dsd = {};
-    return capabilities;
-}
-
-void FakeOutput::close()
-{
-    isPlaying = false;
-    isOpen = false;
-}
-
-void FakeOutput::start(quint64 number, const StreamFormat &audioFormat)
-{
-    ++starts;
-    stream = number;
-    format = audioFormat;
-    isPlaying = true;
-    isOpen = true;
-    m_queue.play(number, audioFormat.silence());
-}
-
-QByteArray FakeOutput::play(double seconds)
-{
-    if (!isPlaying)
-        return QByteArray();
-    return m_queue.read(qRound64(seconds * format.frameRate()) * format.frameBytes());
 }

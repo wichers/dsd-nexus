@@ -18,6 +18,9 @@
 
 #include <QtTest>
 
+#include <atomic>
+
+#include "fakeoutput.h"
 #include "fixtures.h"
 #include "player/channels.h"
 #include "player/player.h"
@@ -62,6 +65,8 @@ private slots:
     void mixToStereo();
     void sampleRateOfTheDevice();
     void unreadableFile();
+    void discThatIsBeingCopied_data();
+    void discThatIsBeingCopied();
     void problemsWithTheDevice();
     void dsdWithoutConversion();
     void dsdThatTheDeviceCannotPlay();
@@ -318,6 +323,53 @@ void TestPlayer::unreadableFile()
     QTRY_COMPARE(failures.size(), 1);
     QCOMPARE(failures.first().first().toInt(), 1);
     QCOMPARE(player.state(), Player::State::Stopped);
+}
+
+void TestPlayer::discThatIsBeingCopied_data()
+{
+    QTest::addColumn<int>("area");
+    QTest::newRow("waits for audio") << int(DSDPIPE_CHANNEL_STEREO);
+    QTest::newRow("waits for the contents of the area") << int(DSDPIPE_CHANNEL_MULTICHANNEL);
+}
+
+/** A seek and a stop do not wait for what is not copied yet */
+void TestPlayer::discThatIsBeingCopied()
+{
+    QFETCH(int, area);
+    QTemporaryDir dir;
+    Fixtures::Disc disc;
+    disc.multichannelTracks = 2;
+    const Fixtures::HeldCopy copy(dir, "disc.iso", disc);
+    std::atomic<int> owners{0};
+    FakeOutput output;
+    Player player(output);
+    QSignalSpy failures(&player, &Player::failed);
+
+    QList<PlaylistItem> items = trackItems("disc.iso", 2, 1.0);
+    for (PlaylistItem &item : items) {
+        item.area = static_cast<dsdpipe_channel_type_t>(area);
+        item.open = [&copy, &owners, type = item.area](dsdpipe_t *pipe, std::shared_ptr<void> &owner) {
+            ++owners;
+            owner = std::shared_ptr<void>(nullptr, [&owners](void *) { --owners; });
+            return copy.connect(pipe, type);
+        };
+    }
+    player.setItems(items, 0, 0.0);
+    player.play();
+    QTRY_COMPARE(owners.load(), 1);
+    if (area == DSDPIPE_CHANNEL_STEREO) {
+        QTRY_VERIFY(output.queue().queuedSeconds() > 1.5);
+        player.seek(0.5);
+        QTRY_VERIFY(output.queue().queuedSeconds() > 1.0);
+        QCOMPARE(owners.load(), 1);
+        player.previous();
+        QTRY_VERIFY(output.queue().queuedSeconds() > 1.5);
+    }
+
+    /* Everything is closed, in the right order, while the copy still waits */
+    player.stop();
+    QTRY_COMPARE(owners.load(), 0);
+    QCOMPARE(failures.size(), 0);
 }
 
 void TestPlayer::problemsWithTheDevice()

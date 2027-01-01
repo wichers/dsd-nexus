@@ -24,6 +24,7 @@
 #include <QSlider>
 #include <QtTest>
 
+#include "fakeoutput.h"
 #include "fixtures.h"
 #include "ui/playercontroller.h"
 #include "ui/playerwindow.h"
@@ -217,7 +218,7 @@ void TestWindow::cover()
     QBuffer buffer(&file);
     QVERIFY(buffer.open(QIODevice::WriteOnly) && image.save(&buffer, "PNG"));
 
-    CoverView view;
+    SpeakerCover view;
     view.resize(200, 200);
     view.setCover(file);
     const QImage picture = view.grab().toImage();
@@ -278,7 +279,7 @@ void TestWindow::dsdOutput()
     };
     click(0);
     QCOMPARE(menu->actions().size(), 4);        /* With a separator */
-    QCOMPARE(window.controller.dsdOutputIndex(), -1);
+    QCOMPARE(window.controller.soundDevices().dsdOutputIndex(), -1);
     click(3);
     QCOMPARE(window.output.dsdOutput, dop);
 
@@ -289,15 +290,15 @@ void TestWindow::dsdOutput()
 
     /* The choice stays while the device is away */
     window.output.dsdDevices.clear();
-    window.controller.updateDsdOutputs();
-    QCOMPARE(window.controller.dsdOutputs().size(), 1);
-    QCOMPARE(window.controller.dsdOutputIndex(), 0);
+    window.controller.soundDevices().updateDsdOutputs();
+    QCOMPARE(window.controller.soundDevices().dsdOutputs().size(), 1);
+    QCOMPARE(window.controller.soundDevices().dsdOutputIndex(), 0);
 
     /* The tick stays when the item that is chosen already is clicked */
     for (int i = 0; i < 2; ++i) {
         click(0);
         QVERIFY(!menu->isVisible());
-        QCOMPARE(window.controller.dsdOutputIndex(), -1);
+        QCOMPARE(window.controller.soundDevices().dsdOutputIndex(), -1);
         QVERIFY(menu->actions().first()->isChecked());
     }
     QTRY_VERIFY(window.output.isPlaying);
@@ -316,19 +317,19 @@ void TestWindow::dsdOutputIsKept()
     {
         Window window(file);
         window.output.dsdDevices = {dac};
-        window.controller.updateDsdOutputs();
-        window.controller.setDsdOutput(0);
+        window.controller.soundDevices().updateDsdOutputs();
+        window.controller.soundDevices().setDsdOutput(0);
     }
     {
         Window window(file);
         QCOMPARE(window.output.dsdOutput, dac);
-        QCOMPARE(window.controller.dsdOutputIndex(), 0);
-        QVERIFY(window.controller.dsdOutputs().first().contains("My DAC"));
-        window.controller.setDsdOutput(-1);
+        QCOMPARE(window.controller.soundDevices().dsdOutputIndex(), 0);
+        QVERIFY(window.controller.soundDevices().dsdOutputs().first().contains("My DAC"));
+        window.controller.soundDevices().setDsdOutput(-1);
     }
     Window window(file);
     QVERIFY(window.output.dsdOutput.isNull());
-    QCOMPARE(window.controller.dsdOutputIndex(), -1);
+    QCOMPARE(window.controller.soundDevices().dsdOutputIndex(), -1);
 }
 
 QTEST_MAIN(TestWindow)

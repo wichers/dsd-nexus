@@ -22,6 +22,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 
 #include <libdsdpipe/dsdpipe.h>
@@ -36,13 +37,26 @@ QStringList extensions();
 
 bool isSupported(const QString &path);
 
+/** @brief A pipe without a source, or nothing and the reason */
+Pipe create(QString *error);
+
 /**
- * @brief Open a file, with the pauses between its tracks
+ * @brief Connect a new pipe to a file, with the pauses between its tracks
  * @param area Used for SACD images only
- * @param error Receives the reason of a failure
- * @return A pipe without outputs, or nothing on failure
+ * @return The reason of a failure, or an empty text
  */
+QString setFile(dsdpipe_t *pipe, const QString &path, dsdpipe_channel_type_t area);
+
+/** @brief Both of these; nothing and the reason on failure */
 Pipe open(const QString &path, dsdpipe_channel_type_t area, QString *error);
+
+/**
+ * @brief Takes the place of setFile() for other sources, such as a disc in a drive
+ *
+ * Called on the thread of the decoder. The pauses have to be kept here too.
+ * @param owner Receives what has to stay until the pipe is destroyed, if there is anything
+ */
+using Opener = std::function<QString(dsdpipe_t *pipe, std::shared_ptr<void> &owner)>;
 
 /** @brief Description of a failed call */
 QString errorText(dsdpipe_t *pipe, int result);

@@ -21,9 +21,9 @@
 
 #include <QAbstractButton>
 #include <QColor>
-#include <QImage>
 #include <QLabel>
-#include <QSlider>
+
+#include "widgets/coverview.h"
 
 /** @brief Plain text of a few lines at most, which ends in "..." if it does not fit */
 class ElidedLabel : public QLabel
@@ -62,43 +62,15 @@ protected:
 };
 
 /** @brief The cover of an album, or a speaker if there is none */
-class CoverView : public QWidget
+class SpeakerCover : public CoverView
 {
     Q_OBJECT
 
 public:
-    using QWidget::QWidget;
-
-    /** @param file Contents of an image file */
-    void setCover(const QByteArray &file);
+    using CoverView::CoverView;
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
-
-private:
-    QByteArray m_file;
-    QImage m_image;
-};
-
-/** @brief A horizontal slider that goes to the place of a click */
-class JumpSlider : public QSlider
-{
-    Q_OBJECT
-
-public:
-    enum class Handle { Always, UnderMouse };
-
-    explicit JumpSlider(Handle handle, QWidget *parent = nullptr);
-
-signals:
-    /** @brief The user moved it; setValue() does not send this */
-    void moved(int value);
-
-protected:
-    void paintEvent(QPaintEvent *event) override;
-
-private:
-    Handle m_handle;
+    void paintMissing(QPainter &painter, const QRect &area) override;
 };
 
 #endif // UI_WIDGETS_H

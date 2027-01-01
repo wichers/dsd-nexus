@@ -23,6 +23,8 @@
 #include "theme.h"
 #include "trackdelegate.h"
 #include "widgets.h"
+#include "widgets/jumpslider.h"
+#include "widgets/soundmenus.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -36,8 +38,6 @@
 #include <QShortcut>
 #include <QToolButton>
 #include <QVBoxLayout>
-
-#include <functional>
 
 using Icons::Shape;
 
@@ -82,6 +82,18 @@ QString createStyleSheet()
              Theme::PANEL.name(), Theme::ERROR_BACKGROUND.name());
 }
 
+JumpSlider *createSlider(JumpSlider::Handle handle, const QString &name)
+{
+    auto *slider = new JumpSlider(handle);
+    slider->setObjectName(name);
+    slider->setFocusPolicy(Qt::NoFocus);    /* The keys are for the player */
+    QPalette colors = slider->palette();
+    colors.setColor(QPalette::Mid, Theme::LINE);
+    colors.setColor(QPalette::Highlight, Theme::ACCENT);
+    slider->setPalette(colors);
+    return slider;
+}
+
 /** A strip over the whole width of the window */
 QWidget *createPanel(int height, int margin, int spacing)
 {
@@ -101,30 +113,6 @@ QToolButton *createButton(QAction *action)
     button->setAutoRaise(true);             /* For the colour of the icon under the mouse */
     button->setFocusPolicy(Qt::NoFocus);    /* The keys are for the player */
     return button;
-}
-
-/**
- * Offer one choice out of a list
- * @param chosen Index in names, or -1 for the first item
- */
-void fillMenu(QMenu *menu, const QString &firstText, const QStringList &names, int chosen,
-              const std::function<void(int)> &choose)
-{
-    menu->clear();
-    delete menu->findChild<QActionGroup *>(QString(), Qt::FindDirectChildrenOnly);
-    auto *group = new QActionGroup(menu);
-    const auto add = [&](const QString &text, int index) {
-        /* The system can have an "&" in the name of a device */
-        QAction *action = menu->addAction(index < 0 ? text : QString(text).replace(QLatin1Char('&'), QLatin1String("&&")));
-        action->setCheckable(true);
-        action->setChecked(index == chosen);
-        group->addAction(action);
-        QObject::connect(action, &QAction::triggered, menu, [choose, index] { choose(index); });
-    };
-    add(firstText, -1);
-    menu->addSeparator();
-    for (int i = 0; i < names.size(); ++i)
-        add(names.at(i), i);
 }
 
 } // namespace
@@ -254,14 +242,14 @@ QWidget *PlayerWindow::createMenuBar()
     m_deviceMenu = add(tr("Audio Device"));
     connect(m_deviceMenu, &QMenu::aboutToShow, this, &PlayerWindow::fillDeviceMenu);
     /* Later, because the signal can come from an item of this menu */
-    connect(&m_controller, &PlayerController::audioDevicesChanged, this, &PlayerWindow::fillDeviceMenu,
+    connect(&m_controller.soundDevices(), &SoundDevices::audioDevicesChanged, this, &PlayerWindow::fillDeviceMenu,
             Qt::QueuedConnection);
 
     m_dsdMenu = add(tr("DSD Output"));
     m_dsdMenu->setObjectName(QStringLiteral("dsdMenu"));
     connect(m_dsdMenu, &QMenu::aboutToShow, this, [this] {
-        m_controller.updateDsdOutputs();
-        fillDsdMenu();
+        m_dsdMenu->clear();
+        SoundMenus::addDsdOutputs(m_dsdMenu, m_controller.soundDevices());
     });
     static_cast<QHBoxLayout *>(bar->layout())->addStretch();
     return bar;
@@ -302,7 +290,7 @@ QWidget *PlayerWindow::createDetails()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
 
-    m_cover = new CoverView;
+    m_cover = new SpeakerCover;
     layout->addWidget(m_cover, 1);          /* Smaller if the texts need the room */
     layout->addSpacing(8);
 
@@ -340,8 +328,7 @@ QWidget *PlayerWindow::createSeekRow()
     };
     m_position = createTime();
     m_duration = createTime();
-    m_seekBar = new JumpSlider(JumpSlider::Handle::UnderMouse);
-    m_seekBar->setObjectName(QStringLiteral("seekBar"));
+    m_seekBar = createSlider(JumpSlider::Handle::UnderMouse, QStringLiteral("seekBar"));
     m_seekBar->setAccessibleName(tr("Position"));
     m_seekBar->setSingleStep(2000);
     connect(m_seekBar, &JumpSlider::moved, this, [this](int value) { m_controller.seek(value); });
@@ -369,8 +356,7 @@ QWidget *PlayerWindow::createControls()
     layout->addStretch();
 
     m_speaker = new QLabel;
-    m_volume = new JumpSlider(JumpSlider::Handle::Always);
-    m_volume->setObjectName(QStringLiteral("volume"));
+    m_volume = createSlider(JumpSlider::Handle::Always, QStringLiteral("volume"));
     m_volume->setAccessibleName(tr("Volume"));
     m_volume->setRange(0, VOLUME_RANGE);
     m_volume->setSingleStep(2);
@@ -408,14 +394,8 @@ void PlayerWindow::togglePlaying()
 
 void PlayerWindow::fillDeviceMenu()
 {
-    fillMenu(m_deviceMenu, tr("System Default"), m_controller.audioDevices(), m_controller.audioDeviceIndex(),
-             [this](int index) { m_controller.setAudioDevice(index); });
-}
-
-void PlayerWindow::fillDsdMenu()
-{
-    fillMenu(m_dsdMenu, tr("Convert to PCM"), m_controller.dsdOutputs(), m_controller.dsdOutputIndex(),
-             [this](int index) { m_controller.setDsdOutput(index); });
+    m_deviceMenu->clear();
+    SoundMenus::addAudioDevices(m_deviceMenu, m_controller.soundDevices());
 }
 
 void PlayerWindow::dragEnterEvent(QDragEnterEvent *event)
@@ -470,7 +450,7 @@ void PlayerWindow::refresh()
         label->setText(text);
         label->setVisible(!text.isEmpty());
     };
-    const QString output = m_controller.output();
+    const QString output = m_controller.soundDevices().formatText();
     show(m_title, album.title);
     show(m_artist, album.artist);
     show(m_published, album.published);

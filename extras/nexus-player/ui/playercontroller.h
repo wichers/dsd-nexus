@@ -23,7 +23,6 @@
 #define UI_PLAYERCONTROLLER_H
 
 #include <QList>
-#include <QMediaDevices>
 #include <QObject>
 #include <QStringList>
 #include <QThreadPool>
@@ -31,9 +30,8 @@
 
 #include "player/album.h"
 #include "player/player.h"
+#include "player/sounddevices.h"
 #include "trackmodel.h"
-
-class QSettings;
 
 /**
  * @brief What the window shows and can ask for
@@ -72,15 +70,9 @@ public:
     int currentTrack() const { return m_player.index(); }
     bool hasNext() const { return m_player.index() + 1 < m_player.items().size(); }
     const AlbumDetails &album() const { return m_album; }
-    QString output() const;
     bool hasAreaChoice() const;
     bool isMultichannel() const { return m_area == DSDPIPE_CHANNEL_MULTICHANNEL; }
-    QStringList audioDevices() const;
-    /** @brief -1 for the default device */
-    int audioDeviceIndex() const;
-    QStringList dsdOutputs() const;
-    /** @brief -1 if DSD is converted to PCM */
-    int dsdOutputIndex() const { return static_cast<int>(m_dsdOutputs.indexOf(m_dsdOutput)); }
+    SoundDevices &soundDevices() { return m_soundDevices; }
     QStringList nameFilters() const;
 
     void setVolume(qreal volume);
@@ -95,12 +87,6 @@ public:
     void next() { m_player.next(); }
     void previous() { m_player.previous(); }
     void playTrack(int index);
-    /** @param index In audioDevices, or -1 for the default device */
-    void setAudioDevice(int index);
-    /** @brief Look which outputs are there. The system does not tell when they change. */
-    void updateDsdOutputs();
-    /** @param index In dsdOutputs, or -1 to convert DSD to PCM */
-    void setDsdOutput(int index);
 
 signals:
     void playingChanged();
@@ -111,8 +97,6 @@ signals:
     void playlistChanged();
     void albumChanged();
     void outputChanged();
-    void audioDevicesChanged();
-    void dsdOutputsChanged();
     void errorOccurred(const QString &message);
 
 private:
@@ -125,13 +109,11 @@ private:
     void setAlbums(const QList<Album> &albums);
     void fillPlaylist(int index, double position);
     void updateAlbum();
-    void updateDevices();
     void updateTrackState();
     const Area &areaOf(const Album &album) const { return album.area(m_area); }
 
     Player &m_player;
-    QSettings &m_settings;
-    QMediaDevices m_devices;
+    SoundDevices m_soundDevices;
     QThreadPool m_reader;           ///< One thread, because files can be on a slow disk
     quint64 m_readNumber = 0;
     bool m_isLoading = false;
@@ -143,10 +125,6 @@ private:
     AlbumDetails m_album;
 
     qreal m_volume = 1.0;
-    QByteArray m_device;            ///< ID of the chosen one; empty for the default device
-    QAudioDevice m_usedDevice;
-    QList<DsdOutputInfo> m_dsdOutputs;
-    DsdOutputInfo m_dsdOutput;      ///< Chosen one, or null
 };
 
 #endif // UI_PLAYERCONTROLLER_H
