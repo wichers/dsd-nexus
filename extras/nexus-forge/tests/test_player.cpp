@@ -339,7 +339,7 @@ void TestPlayer::discThatIsBeingCopied()
     QTemporaryDir dir;
     Fixtures::Disc disc;
     disc.multichannelTracks = 2;
-    const Fixtures::HeldCopy copy(dir, "disc.iso", disc);
+    const Fixtures::HeldCopy held(dir, "disc.iso", disc);
     std::atomic<int> owners{0};
     FakeOutput output;
     Player player(output);
@@ -348,10 +348,12 @@ void TestPlayer::discThatIsBeingCopied()
     QList<PlaylistItem> items = trackItems("disc.iso", 2, 1.0);
     for (PlaylistItem &item : items) {
         item.area = static_cast<dsdpipe_channel_type_t>(area);
-        item.open = [&copy, &owners, type = item.area](dsdpipe_t *pipe, std::shared_ptr<void> &owner) {
+        item.open = [&held, &owners, type = item.area](dsdpipe_t *pipe, std::shared_ptr<void> &owner) {
             ++owners;
             owner = std::shared_ptr<void>(nullptr, [&owners](void *) { --owners; });
-            return copy.connect(pipe, type);
+            const int result = dsdpipe_set_source_sacd_input(pipe, held.copy->openInput(),
+                                                             held.path.toUtf8().constData(), type);
+            return result == DSDPIPE_OK ? QString() : Source::errorText(pipe, result);
         };
     }
     player.setItems(items, 0, 0.0);

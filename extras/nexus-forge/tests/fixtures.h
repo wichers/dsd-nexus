@@ -17,9 +17,18 @@
 #include "gated_input.h"
 #include "pipeline/disccopy.h"
 #include "pipeline/dsdpipeparameters.h"
+#include "player/dsddevice.h"
 
 /** @brief Test files and an empty configuration */
 namespace Fixtures {
+
+constexpr int MULTICHANNEL_COUNT = 5;
+
+/** @brief All samples of the files, after the conversion: a constant, so that any gap is noticed */
+constexpr float LEVEL = 0.5f;
+/** @brief That level in the files: five ones and three zeros are a quarter of full scale, which the
+ *         default volume doubles */
+constexpr char LEVEL_BYTE = static_cast<char>(0xB5);
 
 /** @brief Contents of a generated SACD image; an area without tracks is left out */
 struct Disc {
@@ -30,16 +39,18 @@ struct Disc {
     unsigned framesPerTrack = 75;   ///< 75 frames are one second
     unsigned pauseFrames = 0;       ///< Before every track
     unsigned dstFrameSize = 0;      ///< Bytes of unreadable DST frames, 0 for DSD
-    bool loud = false;              ///< The largest signal that DSD can hold
+    bool loud = false;              ///< The largest signal that DSD can hold, and not LEVEL
 };
-
-constexpr int MULTICHANNEL_COUNT = 5;
 
 /** @brief Use settings and program constants of the test, not those of the user */
 void useSettings(const QTemporaryDir &dir);
 
 /** @brief Write an image; its tracks are named "Track 1" and so on */
 QString writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &disc = Disc());
+
+/** @brief Write a DSF file without tags */
+QString writeDsf(const QTemporaryDir &dir, const QString &name, double seconds,
+                 quint32 sampleRate = 2822400, quint32 channels = 2);
 
 /** @brief A file with the name of a disc image that is not one */
 QString writeGarbage(const QTemporaryDir &dir, const QString &name);
@@ -72,6 +83,9 @@ private:
     iso_image_t m_image;
     gate_t *m_gate;
 };
+
+/** @brief Output for DSD that only FakeOutput knows */
+DsdOutputInfo dsdOutput(const QString &name, DsdTransport transport);
 
 /** @brief Files below a folder with this extension */
 QStringList filesIn(const QString &folder, const QString &extension);

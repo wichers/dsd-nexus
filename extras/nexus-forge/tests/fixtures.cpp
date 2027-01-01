@@ -21,9 +21,26 @@
 
 #include <cstring>
 
+#include <libdsf/dsf.h>
+
 namespace {
 
-size_t dstFrame(void *opaque, uint32_t /*frame*/, uint8_t *data)
+size_t levelFrame(void * /*opaque*/, uint32_t /*frame*/, uint8_t *data)
+{
+    memset(data, Fixtures::LEVEL_BYTE, SACD_FRAME_SIZE_64 * 2);
+    return SACD_FRAME_SIZE_64 * 2;
+}
+
+/** A DST frame can hold the DSD data as it is, behind a byte that says so */
+size_t multichannelFrame(void * /*opaque*/, uint32_t /*frame*/, uint8_t *data)
+{
+    const size_t size = SACD_FRAME_SIZE_64 * Fixtures::MULTICHANNEL_COUNT;
+    data[0] = 0;
+    memset(data + 1, Fixtures::LEVEL_BYTE, size);
+    return 1 + size;
+}
+
+size_t unreadableFrame(void *opaque, uint32_t /*frame*/, uint8_t *data)
 {
     const unsigned size = *static_cast<const unsigned *>(opaque);
     memset(data, 0xA5, size);
@@ -60,22 +77,18 @@ iso_image_t buildDisc(const Fixtures::Disc &disc)
     iso.album_artist = disc.artist.constData();
     iso.stereo.tracks = tracks.constData();
     iso.stereo.track_count = disc.stereoTracks;
+    iso.stereo.get_frame = disc.loud ? loudFrame : levelFrame;
     if (dstFrameSize) {
-        iso.stereo.get_frame = dstFrame;
+        iso.stereo.get_frame = unreadableFrame;
         iso.stereo.opaque = &dstFrameSize;
-    } else if (disc.loud) {
-        iso.stereo.get_frame = loudFrame;
     }
     if (disc.multichannelTracks > 0) {
         iso.multichannel = iso.stereo;
         iso.multichannel.format = FRAME_FORMAT_DST;
         iso.multichannel.channels = Fixtures::MULTICHANNEL_COUNT;
         iso.multichannel.track_count = disc.multichannelTracks;
-        if (!dstFrameSize) {
-            dstFrameSize = 1000;
-            iso.multichannel.get_frame = dstFrame;
-            iso.multichannel.opaque = &dstFrameSize;
-        }
+        if (!dstFrameSize)
+            iso.multichannel.get_frame = multichannelFrame;
     }
     if (disc.stereoTracks == 0)
         iso.stereo.channels = 0;
@@ -111,6 +124,27 @@ QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const
     if (!iso_write(&image, path.toUtf8().constData(), 0, 0))
         qFatal("The test disc cannot be written");
     iso_free(&image);
+    return path;
+}
+
+QString Fixtures::writeDsf(const QTemporaryDir &dir, const QString &name, double seconds,
+                           quint32 sampleRate, quint32 channels)
+{
+    const QString path = dir.filePath(name);
+    const QByteArray audio(static_cast<qsizetype>(seconds * sampleRate / 8) * channels, LEVEL_BYTE);
+    const uint32_t type = (channels == 1)   ? DSF_CHANNEL_TYPE_MONO
+                          : (channels == 6) ? DSF_CHANNEL_TYPE_5_1_CHANNELS
+                                            : DSF_CHANNEL_TYPE_STEREO;
+    dsf_t *dsf = nullptr;
+    size_t written = 0;
+    const bool isWritten = dsf_alloc(&dsf) == DSF_SUCCESS
+        && dsf_create(dsf, path.toUtf8().constData(), sampleRate, type, channels, 1) == DSF_SUCCESS
+        && dsf_write_audio_data(dsf, reinterpret_cast<const uint8_t *>(audio.constData()),
+                                static_cast<size_t>(audio.size()), &written) == DSF_SUCCESS
+        && dsf_finalize(dsf) == DSF_SUCCESS && dsf_close(dsf) == DSF_SUCCESS;
+    if (!isWritten)
+        qFatal("The test file cannot be written");
+    dsf_free(dsf);
     return path;
 }
 
@@ -175,4 +209,10 @@ QStringList Fixtures::filesIn(const QString &folder, const QString &extension)
         files << it.next();
     files.sort();
     return files;
+}
+
+DsdOutputInfo Fixtures::dsdOutput(const QString &name, DsdTransport transport)
+{
+    static const DsdBackend backend{"fixture", nullptr, nullptr, nullptr};
+    return {&backend, name, name, transport};
 }

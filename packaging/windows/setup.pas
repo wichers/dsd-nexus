@@ -169,3 +169,14 @@ begin
   if FileExists(ExpandConstant('{app}') + QtTool) then
     Result := RemoveQtInstallation(ExpandConstant('{app}'));
 end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  { Nexus Player was a program of its own up to version 0.5.2 }
+  if CurStep = ssInstall then
+  begin
+    DeleteFile(ExpandConstant('{autoprograms}\Nexus Player.lnk'));
+    DeleteFile(ExpandConstant('{app}\bin\nexus-player.exe'));
+    DelTree(ExpandConstant('{app}\share\doc\nexus-player'), True, True, True);
+  end;
+end;

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Removed
+
+- **Nexus Player** is no longer a program of its own. An update removes it.
+
 ### Fixed
 
 - libsacd: a source of `sacd_copy_open_input()` can be read on after the function of `sacd_input_set_interrupt()` ended a

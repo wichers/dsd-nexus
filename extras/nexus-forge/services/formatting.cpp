@@ -43,3 +43,13 @@ QString Formatting::timesRealTime(double speed)
 {
     return QStringLiteral("%1\u00d7").arg(QLocale().toString(speed, 'f', speed < 10.0 ? 1 : 0));
 }
+
+QString Formatting::dsdRate(quint32 sampleRate)
+{
+    /* DSD64 is 64 times the rate of a CD; the 48 kHz family has the same names */
+    for (const quint32 base : {44100u, 48000u}) {
+        if (sampleRate > 0 && sampleRate % (64 * base) == 0)
+            return QStringLiteral("DSD%1").arg(sampleRate / base);
+    }
+    return QStringLiteral("%1 Hz").arg(sampleRate);
+}

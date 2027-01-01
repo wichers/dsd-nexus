@@ -21,6 +21,7 @@ QString duration(double seconds);           ///< "9:22" or "1:15:12"
 QString size(quint64 bytes);                ///< "2.9 GB"
 QString transferRate(double bytesPerSecond); ///< "212.4 MB/s"
 QString timesRealTime(double speed);        ///< "38x"
+QString dsdRate(quint32 sampleRate);        ///< "DSD64"
 
 } // namespace Formatting
 

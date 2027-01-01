@@ -57,6 +57,10 @@ static bool load_constants()
 
 int main(int argc, char *argv[])
 {
+    /* Qt Multimedia only passes samples to the sound device here. Without this it also loads its
+       plugin for media files, and with that FFmpeg. */
+    qputenv("QT_MEDIA_BACKEND", "none");
+
     QApplication app(argc, argv);
 
     // Qt takes over the number format of the system, but the libraries read and write numbers

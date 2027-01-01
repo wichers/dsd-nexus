@@ -1,6 +1,9 @@
-# Tests of Nexus Forge, run without a screen
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
-find_package(Qt6 QUIET COMPONENTS Test)
+# Tests of Nexus Forge, run without a screen and without a sound device
+find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Svg Multimedia Test)
+if(UNIX AND NOT APPLE)
+    find_package(Qt6 QUIET COMPONENTS DBus)
+    find_package(ALSA QUIET)
+endif()
 if(NOT TARGET Qt6::Test)
     message(STATUS "Qt6 Test not found -- the tests of Nexus Forge are not built")
     return()
@@ -12,6 +15,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 add_library(nexus-forge-fixtures OBJECT
+    fakeoutput.cpp
     fixtures.cpp
     ${CMAKE_SOURCE_DIR}/tests/gated_input.c
     ${CMAKE_SOURCE_DIR}/tests/iso_builder.c
@@ -52,6 +56,16 @@ add_forge_test(test_progressstats)
 add_forge_test(test_convertlist)
 add_forge_test(test_addtaskdialog)
 add_forge_test(test_extractdialog)
+add_forge_test(test_audiooutput)
+add_forge_test(test_audioqueue)
+add_forge_test(test_dsdfeed)
+add_forge_test(test_player)
+add_forge_test(test_soundmenus)
+if(WIN32)
+    add_forge_test(test_asio)
+elseif(NOT APPLE)
+    add_forge_test(test_alsa)
+endif()
 
 # The original server, see tests/sacd_ripper
 if(TARGET sacd_ripper_daemon)

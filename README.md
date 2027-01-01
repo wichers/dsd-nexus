@@ -12,7 +12,6 @@ music, to DSF, DSDIFF, WAV and FLAC. For Windows, macOS and Linux.
 | Application | Use it to |
 |---|---|
 | [sacd-vfs](#sacd-vfs) | Play SACD images in Roon or any other player that reads DSF, without converting them |
-| [Nexus Player](docs/features.md#nexus-player) | Play SACD images, DSF and DSDIFF files on your computer |
 | [Nexus Forge](#nexus-forge) | Convert albums and copy discs in a window |
 | [dsdctl](#dsdctl) | Convert, copy and inspect on the command line |
 | [ps3drive-tool](#ps3drive-tool) | Prepare a PS3 Blu-ray drive for reading SACDs |
@@ -115,8 +114,8 @@ All components are licensed under LGPL-2.1, except for Nexus Forge -- see [LICEN
 
 Nexus Forge is licensed under the GPL and was originally derived from [MystiQ](https://github.com/swl-x/MystiQ).
 
-Nexus Player is based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer), which has the
-[MIT license](extras/nexus-player/LICENSE.QtAVPlayer).
+Its playback is based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer), which has the
+[MIT license](extras/nexus-forge/LICENSE.QtAVPlayer).
 
 ## Support my work
 Thank you for thinking about supporting my work.

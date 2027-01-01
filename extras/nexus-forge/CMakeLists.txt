@@ -7,16 +7,6 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
-find_package(Qt6 COMPONENTS Svg QUIET)
-if(UNIX AND NOT APPLE)
-    find_package(Qt6 COMPONENTS DBus QUIET)
-endif()
-
-if(NOT Qt6Svg_FOUND)
-    message(WARNING "Qt6 Svg component not found -- SVG icons will not be visible in the application toolbar. Install qt6-svg package to fix this.")
-endif()
-
 # LGPL compliance: Qt6 must be dynamically linked
 get_target_property(_qt_type Qt6::Core TYPE)
 if(_qt_type STREQUAL "STATIC_LIBRARY")
@@ -38,7 +28,30 @@ if(BUILD_PS3DRIVE)
     list(APPEND NEXUS_PIPELINE_SOURCES pipeline/ps3driveworker.cpp)
 endif()
 
+set(NEXUS_PLAYER_SOURCES
+    player/audiooutput.cpp
+    player/audioqueue.cpp
+    player/channels.cpp
+    player/decoder.cpp
+    player/dsddevice.cpp
+    player/dsdfeed.cpp
+    player/player.cpp
+    player/sounddevices.cpp
+    player/source.cpp
+)
+# Interface of the system to sound devices that take DSD without conversion
+if(WIN32)
+    list(APPEND NEXUS_PLAYER_SOURCES player/asiodevice.cpp player/wasapidevice.cpp)
+elseif(APPLE)
+    list(APPEND NEXUS_PLAYER_SOURCES player/coreaudiodevice.cpp)
+else()
+    list(APPEND NEXUS_PLAYER_SOURCES player/alsadevice.cpp player/devicereservation.cpp)
+endif()
+
 set(NEXUS_UI_SOURCES
+    ui/coverview.cpp
+    ui/jumpslider.cpp
+    ui/soundmenus.cpp
     ui/mainwindow.cpp
     ui/convertlist.cpp
     ui/convertlistdelegate.cpp
@@ -83,6 +96,7 @@ endif()
 # With Visual Studio, not every version of CMake can pass on the resources of an object library.
 add_library(nexus-forge-objects OBJECT
     ${NEXUS_PIPELINE_SOURCES}
+    ${NEXUS_PLAYER_SOURCES}
     ${NEXUS_UI_SOURCES}
     ${NEXUS_SERVICES_SOURCES}
     ${NEXUS_FORMS}
@@ -102,19 +116,19 @@ target_link_libraries(nexus-forge PRIVATE nexus-forge-objects)
 target_link_libraries(nexus-forge-objects PUBLIC
     Qt6::Core
     Qt6::Gui
+    Qt6::Multimedia
+    Qt6::Svg
     Qt6::Widgets
     libdsd
 )
 
-if(TARGET Qt6::Svg)
-    target_link_libraries(nexus-forge-objects PUBLIC Qt6::Svg)
-endif()
-
 if(WIN32)
+    target_link_libraries(nexus-forge-objects PUBLIC avrt ole32)
     target_compile_definitions(nexus-forge-objects PUBLIC TOOLS_IN_DATA_PATH)
     # Set WIN32_EXECUTABLE for release builds (no console window)
     set_target_properties(nexus-forge PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release>)
 elseif(APPLE)
+    target_link_libraries(nexus-forge-objects PUBLIC "-framework CoreAudio" "-framework CoreFoundation")
     set_target_properties(nexus-forge PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_BUNDLE_NAME "Nexus Forge"
@@ -134,10 +148,8 @@ elseif(APPLE)
             MACOSX_PACKAGE_LOCATION "Resources")
         target_sources(nexus-forge PRIVATE "${_icns_file}")
     endif()
-elseif(UNIX)
-    if(TARGET Qt6::DBus)
-        target_link_libraries(nexus-forge-objects PUBLIC Qt6::DBus)
-    endif()
+else()
+    target_link_libraries(nexus-forge-objects PUBLIC ALSA::ALSA Qt6::DBus)
 endif()
 
 # Version configuration
@@ -198,6 +210,14 @@ if(UNIX AND NOT APPLE)
     endforeach()
 endif()
 
+if(WIN32 OR APPLE)
+    # In the Linux package, the copyright file has this licence
+    install(FILES LICENSE.QtAVPlayer
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/nexus-forge
+        COMPONENT dsd_application
+    )
+endif()
+
 # =============================================================================
 # Qt deploy: Collect Qt runtime frameworks/DLLs and plugins for packaging
 # =============================================================================
@@ -223,6 +243,7 @@ if(WIN32)
                 --no-system-d3d-compiler
                 --no-system-dxc-compiler
                 --no-opengl-sw
+                --exclude-plugins ffmpegmediaplugin
                 $<TARGET_FILE:nexus-forge>
             COMMENT "Running windeployqt to collect Qt6 runtime files..."
             VERBATIM
@@ -246,6 +267,9 @@ elseif(APPLE)
             COMMAND "${MACDEPLOYQT_EXECUTABLE}"
                 "$<TARGET_BUNDLE_DIR:nexus-forge>"
                 -always-overwrite
+            # It has no option to leave out the plugin for media files, which brings FFmpeg
+            COMMAND /bin/sh -c "cd \"$1/Contents\" && rm -rf PlugIns/multimedia Frameworks/libav* Frameworks/libsw*"
+                sh "$<TARGET_BUNDLE_DIR:nexus-forge>"
             COMMENT "Running macdeployqt to embed Qt frameworks into app bundle..."
             VERBATIM
         )

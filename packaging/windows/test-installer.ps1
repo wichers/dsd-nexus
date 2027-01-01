@@ -42,7 +42,7 @@ function Check-Installed([string]$hive, [string]$dir) {
     Check "one installation is registered in $hive" ($entries.Count -eq 1 -and (Get-Entries $other).Count -eq 0)
     Check "its version is $version" ($entries[0].DisplayVersion -eq $version)
     Check "it is in $dir" ($entries[0].InstallLocation.TrimEnd('\') -eq $dir)
-    Check 'the programs are there' ((Test-Path "$dir\bin\nexus-forge.exe") -and (Test-Path "$dir\bin\nexus-player.exe") -and (Test-Path "$dir\bin\sacd-vfs.exe"))
+    Check 'the programs are there' ((Test-Path "$dir\bin\nexus-forge.exe") -and (Test-Path "$dir\bin\sacd-vfs.exe"))
     Check 'the runtime is there' (Test-Path "$dir\bin\vcruntime140.dll")
     Check 'the development files are not' (-not (Test-Path "$dir\include"))
     Check 'dsdctl runs' ((& "$dir\bin\dsdctl.exe" --version | Out-String) -match [regex]::Escape($version))
@@ -77,8 +77,12 @@ Check 'the old installation is gone' (-not (Test-Path $systemDir))
 Write-Host 'Updates an installation of the user'
 Set-ItemProperty "HKCU:\$uninstall\DSD Nexus_is1" DisplayVersion '0.0.1'
 Set-Content "$userDir\bin\dsdctl.exe" 'old'
+# Versions up to 0.5.2 had another program
+$playerFiles = "$userDir\bin\nexus-player.exe", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Nexus Player.lnk"
+Set-Content $playerFiles 'old'
 Check 'Setup succeeds' ((Install @()) -eq 0)
 Check-Installed HKCU $userDir
+Check 'Nexus Player is gone' ((Test-Path $playerFiles) -notcontains $true)
 Uninstall HKCU $userDir
 
 Write-Host 'Updates an installation for everyone, in another directory'

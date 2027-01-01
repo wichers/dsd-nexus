@@ -22,38 +22,35 @@ add_subdirectory(sacd-vfs)
 add_subdirectory(dsdctl)
 
 # =============================================================================
-# Nexus Forge: Qt6 desktop frontend for DSD audio conversion
-# Only built when Qt6 is available
-# =============================================================================
-find_package(Qt6 QUIET COMPONENTS Core)
-if(Qt6_FOUND)
-    add_subdirectory(nexus-forge)
-else()
-    message(STATUS "Qt6 not found -- skipping nexus-forge")
-endif()
-
-# =============================================================================
-# Nexus Player: plays SACD images, DSF and DSDIFF files
+# Nexus Forge: Qt6 desktop program to play, convert and copy DSD audio
 # Only built when these parts of Qt6 are available
 # =============================================================================
-find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Multimedia)
-set(_has_dsd_output ON)
+find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Svg Multimedia)
+set(_missing "")
+foreach(_part Widgets Svg Multimedia)
+    if(NOT Qt6${_part}_FOUND)
+        list(APPEND _missing "Qt6 ${_part}")
+    endif()
+endforeach()
 if(UNIX AND NOT APPLE)
+    # For devices that take DSD without conversion
     find_package(ALSA QUIET)
     find_package(Qt6 QUIET COMPONENTS DBus)
-    if(NOT ALSA_FOUND OR NOT Qt6DBus_FOUND)
-        set(_has_dsd_output OFF)
+    if(NOT Qt6DBus_FOUND)
+        list(APPEND _missing "Qt6 DBus")
+    endif()
+    if(NOT ALSA_FOUND)
+        list(APPEND _missing "ALSA")
     endif()
 endif()
-if(NOT _has_dsd_output)
-    message(STATUS "ALSA or Qt6 DBus not found -- skipping nexus-player")
-elseif(Qt6Widgets_FOUND AND Qt6Multimedia_FOUND)
-    # The installers have one set of Qt libraries for both applications
+if(_missing)
+    list(JOIN _missing ", " _missing)
+    message(STATUS "Not found: ${_missing} -- skipping nexus-forge")
+else()
+    # An installation of Qt without Multimedia can hide behind that of the system
     if(NOT Qt6Multimedia_VERSION VERSION_EQUAL Qt6Core_VERSION)
-        message(FATAL_ERROR "Qt6 Multimedia is version ${Qt6Multimedia_VERSION}, but Nexus Forge uses "
+        message(FATAL_ERROR "Qt6 Multimedia is version ${Qt6Multimedia_VERSION}, but the rest of Qt is "
             "${Qt6Core_VERSION}. Install both from the same Qt, or set CMAKE_PREFIX_PATH to it.")
     endif()
-    add_subdirectory(nexus-player)
-else()
-    message(STATUS "Qt6 Widgets or Multimedia not found -- skipping nexus-player")
+    add_subdirectory(nexus-forge)
 endif()

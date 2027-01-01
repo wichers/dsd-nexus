@@ -8,6 +8,7 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | Folder | Holds |
 |---|---|
 | `pipeline/` | Everything that works on discs and audio, without windows |
+| `player/` | Playing discs and files, without windows |
 | `ui/` | Windows and widgets |
 | `services/` | Constants, notifications, the log file, paths, and numbers as text |
 
@@ -41,33 +42,10 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 `OutputOptionsWidget` is the only place that shows output options and stores their defaults.
 `MainWindow` connects the parts: any change in the queue ends in `MainWindow::refresh()`.
 
-### Tests
+### Playback
 
-`extras/nexus-forge/tests/` uses Qt Test and is built if Qt has that component. The tests link the
-object library of the program, use discs from `tests/iso_builder.c`, and run without a screen
-(`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
-are not touched.
-
-## Nexus Player
-
-| Folder | Holds |
-|---|---|
-| `player/` | Reading albums, decoding and sound, without windows |
-| `widgets/` | `CoverView`, `JumpSlider`, and the menus with sound devices |
-| `ui/` | `PlayerWindow` is the window; `PlayerController` is what it shows and can ask for |
-
-`player/` and `widgets/` are the static library `nexus-playback`, which another program can use too. So its widgets take
-their colours from the palette, and it uses nothing of `ui/`. It is under the LGPL: code of Nexus Forge, which is under the
-GPL, cannot move into it.
-
-The window uses Qt Widgets and not Qt Quick, which would double the size of the installers. Its colours are in
-`ui/theme.h`. `TrackDelegate` draws the rows of the list, and `Icons` draws the icons of the buttons. The icon of the program
-is that of Nexus Forge, from `extras/nexus-forge/icons`.
-
-Based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
-that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
-
-### From file to sound
+The code in `player/` is based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files that come from it name its
+author, and `LICENSE.QtAVPlayer` has its licence. They are under the LGPL, like the libraries.
 
 `Decoder` reads PCM or DSD through the [playback functions of libdsdpipe](LIBDSDPIPE.md#playback) into the `AudioQueue`.
 `DeviceOutput` lets a `QAudioSink` take PCM from there, and a `DsdDevice` DSD.
@@ -77,7 +55,6 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 | Window | `Player` holds the playlist and the state. It never opens a file. |
 | Decoder | Keeps the queue filled, and goes to the next item without a gap |
 | Sound | Reads the queue. It never waits: without samples it gets silence, and the position stands still. |
-| Reader | `PlayerController` reads the files that are opened |
 | DSD device | Belongs to the backend or the driver. Reads the queue in the same way. |
 
 - **Streams:** every seek, change of track and change of device starts a stream with a new number. Signals and samples
@@ -113,7 +90,7 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
   open between streams of the same format, until `AudioOutput::close()`.
 - **Channels:** `Channels::route()` connects the channels of the source with the speakers that the device reports.
 - `asiodriver.h` declares the binary interface of ASIO itself. The SDK of Steinberg is under GPLv3 or a licence of its
-  own, and Nexus Player is under the LGPL.
+  own.
 - What a device can play is asked once for each choice in the menu, because the device has to be free for that.
   `DsdSupport` has the rates for stereo and for more channels apart, because some devices have fewer for the latter.
 - **Reset:** a `DsdDevice` that cannot go on with its driver calls `onReset`. `DeviceOutput` then makes a new one for the
@@ -124,8 +101,11 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 
 ### Tests
 
-`extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fakeoutput.h` takes the place of the sound device,
-and the test decides how much it plays. `Fixtures::HeldCopy` is a copy of a disc that waits until the test ends. `test_window` uses the real window, without a screen.
+`extras/nexus-forge/tests/` uses Qt Test and is built if Qt has that component. The tests link the
+object library of the program, use discs from `tests/iso_builder.c`, and run without a screen
+(`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
+are not touched. `FakeOutput` in `fakeoutput.h` takes the place of the sound device, and the test decides how much it plays.
+`Fixtures::HeldCopy` is a copy of a disc that waits until the test lets it go on.
 
 - `test_audiooutput` runs `DeviceOutput` with a backend of its own.
 - `test_alsa` (Linux) plays through the `file` plugin of ALSA into a pipe and compares the bytes that a DAC would get.

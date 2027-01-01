@@ -188,7 +188,7 @@ jobs:
           QEMU_CPU: cortex-a9,neon=off,vfp-d32=off
 
   # Without link-time optimization, which takes very much memory with these checks. There is no Qt, so
-  # Nexus Forge and Nexus Player are not built.
+  # Nexus Forge is not built.
   sanitizers:
     name: Memory and undefined behaviour
     runs-on: ubuntu-24.04
@@ -254,7 +254,7 @@ jobs:
 
       - name: Check that every program was built
         run: |
-          foreach ($name in 'nexus-forge', 'nexus-player', 'dsdctl', 'ps3drive-tool', 'sacd-vfs') {
+          foreach ($name in 'nexus-forge', 'dsdctl', 'ps3drive-tool', 'sacd-vfs') {
               Get-Item "build/bin/Release/$name.exe" -ErrorAction Stop
           }
           if (Test-Path build/qt_deploy/av*.dll) { throw 'The installer would have FFmpeg' }
@@ -318,8 +318,7 @@ jobs:
         run: |
           lipo build/bin/Release/sacd-vfs -verify_arch arm64 x86_64
           lipo build/bin/Release/nexus-forge.app/Contents/MacOS/nexus-forge -verify_arch arm64 x86_64
-          lipo build/bin/Release/nexus-player.app/Contents/MacOS/nexus-player -verify_arch arm64 x86_64
-          test -z "$(find build/bin/Release/nexus-player.app -name 'libav*')"
+          test -z "$(find build/bin/Release/nexus-forge.app -name 'libav*')"
           cd build
           cpack -G IFW -C Release
       - uses: actions/upload-artifact@v7

@@ -26,13 +26,11 @@ echo "== Command-line tools"
 dsdctl --help > /dev/null
 test -x /usr/bin/ps3drive-tool
 
-for program in nexus-forge nexus-player; do
-    echo "== $program"
-    # Still running when the time is up means that it started
-    status=0
-    QT_QPA_PLATFORM=offscreen timeout 5 $program || status=$?
-    test "$status" = 124
-done
+echo "== nexus-forge"
+# Still running when the time is up means that it started
+status=0
+QT_QPA_PLATFORM=offscreen timeout 5 nexus-forge || status=$?
+test "$status" = 124
 
 echo "== Development files"
 echo '#include <libsacd/sacd.h>

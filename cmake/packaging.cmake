@@ -38,9 +38,6 @@ else()
     if(TARGET nexus-forge)
         list(APPEND CPACK_COMPONENTS_ALL dsd_application)
     endif()
-    if(TARGET nexus-player)
-        list(APPEND CPACK_COMPONENTS_ALL dsd_player)
-    endif()
     if(TARGET sacd-vfs)
         list(APPEND CPACK_COMPONENTS_ALL sacd_vfs)
     endif()
@@ -114,9 +111,6 @@ if(WIN32)
         set(CPACK_CREATE_DESKTOP_LINKS "nexus-forge")
         set(CPACK_INNOSETUP_RUN_EXECUTABLES "nexus-forge")
     endif()
-    if(TARGET nexus-player)
-        list(APPEND CPACK_PACKAGE_EXECUTABLES "nexus-player" "Nexus Player")
-    endif()
 
     # Installing the runtime for the whole system needs administrator rights
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
@@ -149,7 +143,6 @@ endif()
 #
 #   dsd_library      libdsd             shared by the programs
 #   dsd_application  nexus-forge
-#   dsd_player       nexus-player
 #   dsd_clitools     dsd-nexus-tools    dsdctl, ps3drive-tool
 #   dsd_development  libdsd-dev(el)
 #   sacd_vfs         sacd-vfs           independent of the others
@@ -197,16 +190,14 @@ if(UNIX AND NOT APPLE)
     linux_package(dsd_library libdsd libdsd LGPL-2.1-or-later
         "Library for DSD audio and SACD images")
     linux_package(dsd_application nexus-forge nexus-forge GPL-3.0-or-later
-        "Desktop application for DSD audio conversion and SACD extraction")
-    linux_package(dsd_player nexus-player nexus-player LGPL-2.1-or-later
-        "Player for SACD images, DSF and DSDIFF files")
+        "Play and convert DSD audio, and copy SACDs")
     linux_package(dsd_clitools dsd-nexus-tools dsd-nexus-tools LGPL-2.1-or-later
         "Command-line tools for DSD audio, SACD images and PS3 drives")
     linux_package(dsd_development libdsd-dev libdsd-devel LGPL-2.1-or-later
         "Development files for libdsd")
 
     # The library has no stable ABI, so everything needs the version it was built with
-    foreach(_c DSD_APPLICATION DSD_PLAYER DSD_CLITOOLS DSD_DEVELOPMENT)
+    foreach(_c DSD_APPLICATION DSD_CLITOOLS DSD_DEVELOPMENT)
         set(CPACK_DEBIAN_${_c}_PACKAGE_DEPENDS "libdsd (= ${CPACK_PACKAGE_VERSION})")
         set(CPACK_RPM_${_c}_PACKAGE_REQUIRES "libdsd = ${CPACK_PACKAGE_VERSION}")
     endforeach()
@@ -215,12 +206,16 @@ if(UNIX AND NOT APPLE)
     string(APPEND CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_DEPENDS ", qt6-svg-plugins | libqt6svg6")
     string(APPEND CPACK_RPM_DSD_APPLICATION_PACKAGE_REQUIRES ", qt6-qtsvg")
 
+    # Nexus Player was a package of its own up to this version; Nexus Forge plays now
+    set(CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_CONFLICTS "nexus-player (<= 0.5.2)")
+    set(CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_REPLACES "nexus-player (<= 0.5.2)")
+    set(CPACK_RPM_DSD_APPLICATION_PACKAGE_OBSOLETES "nexus-player <= 0.5.2")
+
     set(CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_SECTION "sound")
-    set(CPACK_DEBIAN_DSD_PLAYER_PACKAGE_SECTION "sound")
     set(CPACK_DEBIAN_DSD_CLITOOLS_PACKAGE_SECTION "sound")
     set(CPACK_DEBIAN_DSD_LIBRARY_PACKAGE_SECTION "libs")
     set(CPACK_DEBIAN_DSD_DEVELOPMENT_PACKAGE_SECTION "libdevel")
-    foreach(_c DSD_LIBRARY DSD_APPLICATION DSD_PLAYER DSD_CLITOOLS)
+    foreach(_c DSD_LIBRARY DSD_APPLICATION DSD_CLITOOLS)
         set(CPACK_DEBIAN_${_c}_PACKAGE_SHLIBDEPS ON)
     endforeach()
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "${CMAKE_BINARY_DIR}/lib/Release")
@@ -310,8 +305,8 @@ endif()
 
 # Application component: GUI app + shared library + Qt runtime
 if(TARGET nexus-forge)
-    set(_app_display "Nexus Forge and Nexus Player")
-    set(_app_desc "Desktop applications with Qt runtime and shared libraries")
+    set(_app_display "Nexus Forge")
+    set(_app_desc "Desktop application with Qt runtime and shared libraries")
 else()
     set(_app_display "DSD Shared Library")
     set(_app_desc "DSD shared library (dsd.dll)")

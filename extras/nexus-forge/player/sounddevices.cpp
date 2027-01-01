@@ -20,7 +20,7 @@
  */
 
 #include "sounddevices.h"
-#include "album.h"
+#include "services/formatting.h"
 
 #include <QLocale>
 #include <QSettings>
@@ -146,9 +146,9 @@ QString SoundDevices::formatText() const
     if (!format.isDsd())
         rate = tr("%1 kHz").arg(QLocale().toString(format.sampleRate / 1000.0, 'g', 5));
     else if (m_dsdOutput.transport == DsdTransport::Dop)
-        rate = tr("%1 (DoP)").arg(dsdRateName(format.sampleRate));
+        rate = tr("%1 (DoP)").arg(Formatting::dsdRate(format.sampleRate));
     else
-        rate = tr("%1 (native)").arg(dsdRateName(format.sampleRate));
+        rate = tr("%1 (native)").arg(Formatting::dsdRate(format.sampleRate));
     if (m_player.isMixedDown())
         return tr("%1, mixed down to stereo").arg(rate);
     if (format.channels == 2)

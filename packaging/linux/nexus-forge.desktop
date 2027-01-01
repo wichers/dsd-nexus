@@ -1,10 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Nexus Forge
-GenericName=DSD Audio Converter
-Comment=Convert DSD audio and extract SACD images
-Exec=nexus-forge
+GenericName=DSD Audio Player and Converter
+Comment=Play and convert SACD images, DSF and DSDIFF files, and copy SACDs
+Exec=nexus-forge %F
 Icon=nexus-forge
-Categories=AudioVideo;Audio;AudioVideoEditing;Qt;
-Keywords=DSD;DSF;DSDIFF;SACD;FLAC;
+Categories=AudioVideo;Audio;Player;AudioVideoEditing;Qt;
+MimeType=audio/x-dsf;audio/x-dff;
+Keywords=DSD;DSF;DSDIFF;SACD;FLAC;Music;
 Terminal=false
