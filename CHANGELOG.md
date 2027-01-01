@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- **Nexus Player:** on macOS, *DSD Output* waits a moment after a change of the sample rate, so that a DAC that is silent
+  then does not miss the start of a track. The playing time takes all delays of the device into account.
 - **Nexus Forge:** *Extract SACD* could say "Cancelled" for a complete ISO file, if *Cancel* was clicked at the moment
   the copy ended.
 
