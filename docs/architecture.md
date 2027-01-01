@@ -102,12 +102,18 @@ that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
 - `asiodriver.h` declares the binary interface of ASIO itself. The SDK of Steinberg is under GPLv3 or a licence of its
   own, and Nexus Player is under the LGPL.
 - What a device can play is asked once for each choice in the menu, because the device has to be free for that.
+  `DsdSupport` has the rates for stereo and for more channels apart, because some devices have fewer for the latter.
+- **Reset:** a `DsdDevice` that cannot go on with its driver calls `onReset`. `DeviceOutput` then makes a new one for the
+  same stream, later and on its own thread, because the call can come from inside the driver. A device that asks for it
+  again and again right after it was opened counts as broken.
+- **Settings:** `PlayerController` keeps the chosen `DsdOutputInfo` in an INI file (`QSettings`), with `DsdBackend::name`.
 
 ### Tests
 
 `extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fixtures.h` takes the place of the sound device, and the
 test decides how much it plays. `test_window` loads the real `main.qml`, without a screen.
 
+- `test_audiooutput` runs `DeviceOutput` with a backend of its own.
 - `test_alsa` (Linux) plays through the `file` plugin of ALSA into a pipe and compares the bytes that a DAC would get.
 - `test_asio` (Windows) registers a driver of its own, which plays when the test says so.
 - WASAPI and Core Audio have no test without a device.

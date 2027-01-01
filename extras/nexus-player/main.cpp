@@ -24,6 +24,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QSettings>
 #include <QUrl>
 
 #include <clocale>
@@ -54,7 +55,8 @@ int main(int argc, char *argv[])
     DeviceOutput output;
     Player player(output);
     auto *covers = new CoverProvider;
-    PlayerController controller(player, *covers);
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, app.applicationName(), app.applicationName());
+    PlayerController controller(player, *covers, settings);
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("cover"), covers);   /* takes ownership */

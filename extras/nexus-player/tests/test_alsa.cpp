@@ -180,7 +180,7 @@ void TestAlsa::support()
         const DsdSupport support = output.backend->probe(output);
         QCOMPARE(support.error, QString());
         QVERIFY(support.sampleRates.contains(2822400));
-        QCOMPARE(support.channels, 6);
+        QCOMPARE(support.multichannelRates, support.sampleRates);
     }
 }
 

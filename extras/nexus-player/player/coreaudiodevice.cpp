@@ -319,17 +319,10 @@ OSStatus CoreAudioDevice::deviceChanged(AudioObjectID device, UInt32 /*count*/,
 
 DsdSupport supportOf(AudioStreamID stream)
 {
-    AudioStreamBasicDescription format;
-    DsdSupport support;
-    for (const int rate : DsdDevice::sampleRates()) {
-        if (chooseFormat(stream, rate, 2, &format))
-            support.sampleRates << rate;
-    }
-    if (support.sampleRates.isEmpty())
-        support.error = DsdDevice::noDsdText();
-    else
-        support.channels = chooseFormat(stream, support.sampleRates.first(), 6, &format) ? 6 : 2;
-    return support;
+    return DsdDevice::supportOf([&](int rate, int channels) {
+        AudioStreamBasicDescription format;
+        return chooseFormat(stream, rate, channels, &format);
+    });
 }
 
 QList<DsdOutputInfo> list()
@@ -350,7 +343,7 @@ DsdSupport probe(const DsdOutputInfo &output)
     const AudioObjectID device = findDevice(output.id);
     const AudioStreamID stream = device ? streamOf(device) : 0;
     if (!stream)
-        return {{}, 0, DsdDevice::missingText()};
+        return {{}, {}, DsdDevice::missingText()};
     return supportOf(stream);
 }
 
@@ -361,4 +354,4 @@ std::unique_ptr<DsdDevice> create(const DsdOutputInfo &output)
 
 } // namespace
 
-const DsdBackend coreAudioBackend{list, probe, create};
+const DsdBackend coreAudioBackend{"coreaudio", list, probe, create};

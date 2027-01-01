@@ -44,6 +44,7 @@ function(add_player_test name)
 endfunction()
 
 add_player_test(test_album)
+add_player_test(test_audiooutput)
 add_player_test(test_audioqueue)
 add_player_test(test_dsdfeed)
 add_player_test(test_player)

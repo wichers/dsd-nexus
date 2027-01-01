@@ -20,6 +20,7 @@
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QtTest>
 
 #include "fixtures.h"
@@ -30,10 +31,12 @@
 class Window
 {
 public:
-    Window()
-        : player(output)
+    /** @param settingsFile Those of an earlier start; others begin without */
+    explicit Window(const QString &settingsFile = QString())
+        : settings(settingsFile.isEmpty() ? dir.filePath("settings.ini") : settingsFile, QSettings::IniFormat)
+        , player(output)
         , covers(new CoverProvider)
-        , controller(player, *covers)
+        , controller(player, *covers, settings)
     {
         engine.addImageProvider("cover", covers);
         engine.rootContext()->setContextProperty("playerController", &controller);
@@ -48,6 +51,8 @@ public:
     QQuickItem *item(const char *name) { return window()->findChild<QQuickItem *>(name); }
     void open(const QString &path) { controller.openFiles({QUrl::fromLocalFile(path)}); }
 
+    QTemporaryDir dir;
+    QSettings settings;
     FakeOutput output;
     Player player;
     CoverProvider *covers;          ///< Owned by the engine
@@ -69,6 +74,7 @@ private slots:
     void unreadableFile();
     void volume();
     void dsdOutput();
+    void dsdOutputIsKept();
 };
 
 void TestWindow::initTestCase()
@@ -198,7 +204,7 @@ void TestWindow::dsdOutput()
     QTemporaryDir dir;
     Window window;
     QVERIFY(window.window());
-    window.output.device.dsd = {{2822400}, 2, QString()};
+    window.output.device.dsd = {{2822400}, {}, QString()};
     const DsdOutputInfo native = Fixtures::dsdOutput("DAC", DsdTransport::Native);
     const DsdOutputInfo dop = Fixtures::dsdOutput("DAC", DsdTransport::Dop);
     window.output.dsdDevices = {native, dop};
@@ -228,6 +234,32 @@ void TestWindow::dsdOutput()
     QVERIFY(!window.output.format.isDsd());
     QVERIFY(window.item("volumeSlider")->isEnabled());
     QCOMPARE(window.warnings, QStringList());
+}
+
+/** Also when the DAC is switched off at the next start */
+void TestWindow::dsdOutputIsKept()
+{
+    if (DsdBackend::all().isEmpty())
+        QSKIP("This system has no outputs for DSD");
+    QTemporaryDir dir;
+    const QString file = dir.filePath("settings.ini");
+    const DsdOutputInfo dac{DsdBackend::all().first(), "hw:CARD=DAC,DEV=0", "My DAC", DsdTransport::Dop};
+    {
+        Window window(file);
+        window.output.dsdDevices = {dac};
+        window.controller.updateDsdOutputs();
+        window.controller.setDsdOutput(0);
+    }
+    {
+        Window window(file);
+        QCOMPARE(window.output.dsdOutput, dac);
+        QCOMPARE(window.controller.dsdOutputIndex(), 0);
+        QVERIFY(window.controller.dsdOutputs().first().contains("My DAC"));
+        window.controller.setDsdOutput(-1);
+    }
+    Window window(file);
+    QVERIFY(window.output.dsdOutput.isNull());
+    QCOMPARE(window.controller.dsdOutputIndex(), -1);
 }
 
 QTEST_MAIN(TestWindow)

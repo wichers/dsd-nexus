@@ -51,10 +51,21 @@ struct DsdOutputInfo {
     bool operator!=(const DsdOutputInfo &other) const { return !(*this == other); }
 };
 
+/** @brief DSD sample rates that a device can play. Some have fewer for more channels. */
 struct DsdSupport {
-    QList<int> sampleRates;         ///< Of the DSD
-    int channels = 0;               ///< Most channels that a source can have
+    QList<int> sampleRates;         ///< Of stereo
+    QList<int> multichannelRates;   ///< Of more channels, up to 5.1
     QString error;                  ///< Why there are no sample rates
+
+    bool canPlay(int sampleRate, int channels) const
+    {
+        return (channels <= 2 ? sampleRates : multichannelRates).contains(sampleRate);
+    }
+    bool operator==(const DsdSupport &other) const
+    {
+        return sampleRates == other.sampleRates && multichannelRates == other.multichannelRates
+            && error == other.error;
+    }
 };
 
 /**
@@ -76,9 +87,17 @@ public:
 
     /** @brief Called on any thread when the device stops working. Set it before start(). */
     std::function<void(const QString &message)> onFailure;
+    /**
+     * @brief Called on any thread when only a new DsdDevice can go on. Set it before start().
+     *
+     * The call can come from inside this object, so do not delete it there.
+     */
+    std::function<void()> onReset;
 
     /** @brief All DSD sample rates that are worth asking a device for */
     static QList<int> sampleRates();
+    /** @brief Ask for each sample rate, with 2 and with 6 channels */
+    static DsdSupport supportOf(const std::function<bool(int sampleRate, int channels)> &canPlay);
 
     /* Messages that all backends need */
     static QString noDsdText() { return tr("This sound device cannot play DSD in this way."); }
@@ -93,6 +112,7 @@ public:
 
 /** @brief Interface of the system to its sound devices */
 struct DsdBackend {
+    const char *name;               ///< In the settings of the user, so it never changes
     /**
      * @brief Outputs that are there now
      *

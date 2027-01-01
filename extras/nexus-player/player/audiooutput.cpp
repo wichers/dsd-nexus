@@ -29,6 +29,9 @@ namespace {
 
 /* Long enough for a busy computer, and hardly noticed when the volume changes */
 constexpr qint64 BUFFER_US = 200000;
+/* A device that wants a reset again and again right after it was opened does not work */
+constexpr qint64 QUICK_RESET_MS = 1000;
+constexpr int MAX_QUICK_RESETS = 3;
 
 QAudioFormat pcmFormat(int sampleRate, int channels)
 {
@@ -108,6 +111,7 @@ void DeviceOutput::start(quint64 stream, const StreamFormat &format)
 {
     QMetaObject::invokeMethod(&m_context, [this, stream, format, device = device(), output = m_dsdOutput] {
         dropSink();
+        m_isSuspended = false;
         if (format.isDsd())
             startDsd(stream, format, output);
         else
@@ -144,17 +148,41 @@ void DeviceOutput::startDsd(quint64 stream, const StreamFormat &format, const Ds
         return;
     }
 
-    m_dsd.reset();
-    m_dsd = output.backend->create(output);
-    m_dsd->onFailure = [this](const QString &message) { emit failed(m_dsdStream, message); };
     m_usedOutput = output;
     m_usedFormat = format;
+    m_quickResets = 0;
     m_queue.play(stream, format.silence());
+    openDsd();
+}
+
+void DeviceOutput::openDsd()
+{
+    m_dsd.reset();      /* Before the new one, because both can need the same driver */
+    m_dsd = m_usedOutput.backend->create(m_usedOutput);
+    m_dsd->onFailure = [this](const QString &message) { emit failed(m_dsdStream, message); };
+    m_dsd->onReset = [this, number = ++m_dsdNumber] {
+        QMetaObject::invokeMethod(&m_context, [this, number] {
+            if (m_dsd && number == m_dsdNumber)
+                resetDsd();
+        }, Qt::QueuedConnection);
+    };
+    m_dsdAge.start();
     QString error;
-    if (!m_dsd->start(m_queue, format, &error)) {
+    if (!m_dsd->start(m_queue, m_usedFormat, &error)) {
         m_dsd.reset();
-        emit failed(stream, error);
+        emit failed(m_dsdStream, error);
     }
+}
+
+/** Go on with a new device, at the same place. In a pause, resume() opens it. */
+void DeviceOutput::resetDsd()
+{
+    m_quickResets = m_dsdAge.elapsed() < QUICK_RESET_MS ? m_quickResets + 1 : 0;
+    m_dsd.reset();
+    if (m_quickResets > MAX_QUICK_RESETS)
+        emit failed(m_dsdStream, DsdDevice::stoppedText());
+    else if (!m_isSuspended)
+        openDsd();
 }
 
 void DeviceOutput::dropSink()
@@ -182,6 +210,7 @@ void DeviceOutput::close()
 void DeviceOutput::suspend()
 {
     QMetaObject::invokeMethod(&m_context, [this] {
+        m_isSuspended = true;
         if (m_sink)
             m_sink->suspend();
         if (m_dsd)
@@ -192,10 +221,13 @@ void DeviceOutput::suspend()
 void DeviceOutput::resume()
 {
     QMetaObject::invokeMethod(&m_context, [this] {
+        m_isSuspended = false;
         if (m_sink)
             m_sink->resume();
-        if (m_dsd)
+        else if (m_dsd)
             m_dsd->setSuspended(false);
+        else
+            openDsd();
     });
 }
 

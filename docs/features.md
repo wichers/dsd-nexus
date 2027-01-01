@@ -165,11 +165,14 @@ On a Mac, use Cmd instead of Ctrl.
   without native DSD. A DAC that supports DoP plays the same bits.
 - **DoP needs a DAC that supports it.** The computer cannot find that out, so every device with a high enough sample
   rate is in the list, such as HDMI outputs. A device without DoP plays soft noise.
-- **ASIO:** all installed drivers are listed. Whether one can play DSD shows when it plays.
+- **ASIO:** all installed drivers are listed. Whether one can play DSD shows when it plays. After a change in the control
+  panel of the driver, such as another buffer size, the sound stops for a moment and goes on at the same place.
+- **WASAPI** needs *Allow applications to take exclusive control of this device* in the sound settings of Windows. A
+  device without it stays in the list, and a message tells so when it plays.
 - DSD64 to DSD512 are supported, as far as the device has the rate: DoP needs 176.4 kHz for DSD64, and twice that for
   each step up.
 - **A file that the output cannot play is converted to PCM** and goes to the *Audio Device*, for example when its DSD rate
-  is too high or the DAC has two channels and the file has more. The window shows how a file plays: *DSD64 (native)*,
+  is too high or the file has more channels than the DAC can play at that rate. The window shows how a file plays: *DSD64 (native)*,
   *DSD64 (DoP)* or a sample rate in kHz.
 - **The volume has no effect**, because any change would need a conversion. Use the volume of the DAC or amplifier.
 - **Nothing else can use the device** while a file plays or is paused. *Stop* gives it back. On Linux, PipeWire,
@@ -178,7 +181,8 @@ On a Mac, use Cmd instead of Ctrl.
 ### Not included
 
 - Playing straight from a PS3 drive or network player. Copy the disc [to an ISO file](#extract-sacd) first.
-- The volume, the device and the list are not kept when the program closes.
+- The volume, the audio device and the list are not kept when the program closes. The *DSD Output* is, also while the
+  DAC is switched off.
 
 ## Nexus Forge
 

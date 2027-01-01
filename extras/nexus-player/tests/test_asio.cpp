@@ -231,7 +231,7 @@ void TestAsio::support()
 {
     const DsdSupport native = asioBackend.probe(outputOf(DsdTransport::Native));
     QCOMPARE(native.sampleRates, QList<int>{DSD64});
-    QCOMPARE(native.channels, 2);
+    QVERIFY(native.multichannelRates.isEmpty());
     QVERIFY(!m_driver->isDsd);      /* Other programs find it as it was */
 
     m_driver->hasDsd = false;
@@ -239,7 +239,7 @@ void TestAsio::support()
     m_driver->channels = 8;
     const DsdSupport dop = asioBackend.probe(outputOf(DsdTransport::Dop));
     QCOMPARE(dop.sampleRates, QList<int>{DSD64});
-    QCOMPARE(dop.channels, 6);
+    QCOMPARE(dop.multichannelRates, QList<int>{DSD64});
 }
 
 void TestAsio::nativeDsd_data()
@@ -296,14 +296,14 @@ void TestAsio::problems()
     QVERIFY(!asioBackend.create(outputOf(DsdTransport::Native))->start(queue, format, &error));
     QVERIFY(error.contains("no DAC"));
 
-    /* The driver tells that it cannot go on */
+    /* The driver has other settings now, and has to be opened again */
     m_driver->isPluggedIn = true;
     const std::unique_ptr<DsdDevice> device = asioBackend.create(outputOf(DsdTransport::Native));
-    QStringList failures;
-    device->onFailure = [&failures](const QString &message) { failures << message; };
+    int resets = 0;
+    device->onReset = [&resets] { ++resets; };
     QVERIFY(device->start(queue, format, &error));
     m_driver->callbacks->message(Asio::RESET_REQUEST, 0, nullptr, nullptr);
-    QCOMPARE(failures.size(), 1);
+    QCOMPARE(resets, 1);
 
     DsdOutputInfo missing = outputOf(DsdTransport::Dop);
     missing.id = "{00000000-1111-2222-3333-444444444444}";

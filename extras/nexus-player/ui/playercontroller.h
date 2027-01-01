@@ -35,6 +35,7 @@
 #include "trackmodel.h"
 
 class CoverProvider;
+class QSettings;
 
 /**
  * @brief What the window shows and can ask for
@@ -75,8 +76,11 @@ class PlayerController : public QObject
     Q_PROPERTY(QStringList nameFilters READ nameFilters CONSTANT)
 
 public:
-    /** @param covers Has to live as long as the window, which owns it */
-    PlayerController(Player &player, CoverProvider &covers, QObject *parent = nullptr);
+    /**
+     * @param covers Has to live as long as the window, which owns it
+     * @param settings Keeps the DSD output for the next start of the program
+     */
+    PlayerController(Player &player, CoverProvider &covers, QSettings &settings, QObject *parent = nullptr);
     ~PlayerController() override;
 
     bool isPlaying() const { return m_player.state() == Player::State::Playing; }
@@ -151,6 +155,7 @@ private:
 
     Player &m_player;
     CoverProvider &m_covers;
+    QSettings &m_settings;
     QMediaDevices m_devices;
     QThreadPool m_reader;           ///< One thread, because files can be on a slow disk
     quint64 m_readNumber = 0;

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Nexus Player** remembers the *DSD Output*.
+
+### Fixed
+
+- **Nexus Player:** a multichannel file is converted to PCM if the DAC can play its DSD rate only in stereo. Before, it did
+  not play.
+- **Nexus Player:** a change in the control panel of an ASIO driver no longer ends playback.
+- **Nexus Player:** sound devices for which Windows does not allow exclusive control are in the list of *DSD Output*, and a
+  message tells what is wrong. Before, they were missing.
+
 ## 0.5.0
 
 ### Added

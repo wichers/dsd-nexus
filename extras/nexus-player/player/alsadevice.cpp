@@ -93,18 +93,10 @@ bool chooseFormat(snd_pcm_t *pcm, snd_pcm_hw_params_t *params, DsdTransport tran
 DsdSupport supportOf(snd_pcm_t *pcm, DsdTransport transport)
 {
     HwParams params;
-    DsdLayout layout;
-    DsdSupport support;
-    for (const int rate : DsdDevice::sampleRates()) {
-        if (chooseFormat(pcm, params, transport, rate, 2, &layout))
-            support.sampleRates << rate;
-    }
-    if (support.sampleRates.isEmpty())
-        support.error = DsdDevice::noDsdText();
-    else
-        support.channels =
-            chooseFormat(pcm, params, transport, support.sampleRates.first(), 6, &layout) ? 6 : 2;
-    return support;
+    return DsdDevice::supportOf([&](int rate, int channels) {
+        DsdLayout layout;
+        return chooseFormat(pcm, params, transport, rate, channels, &layout);
+    });
 }
 
 QList<Channels::Speaker> speakersOf(snd_pcm_t *pcm, int channels)
@@ -380,4 +372,4 @@ std::unique_ptr<DsdDevice> create(const DsdOutputInfo &output)
 
 } // namespace
 
-const DsdBackend alsaBackend{list, probe, create};
+const DsdBackend alsaBackend{"alsa", list, probe, create};

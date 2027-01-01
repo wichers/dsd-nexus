@@ -40,3 +40,17 @@ QList<int> DsdDevice::sampleRates()
     }
     return rates;
 }
+
+DsdSupport DsdDevice::supportOf(const std::function<bool(int sampleRate, int channels)> &canPlay)
+{
+    DsdSupport support;
+    for (const int rate : sampleRates()) {
+        if (canPlay(rate, 2))
+            support.sampleRates << rate;
+        if (canPlay(rate, 6))
+            support.multichannelRates << rate;
+    }
+    if (support.sampleRates.isEmpty())
+        support.error = noDsdText();
+    return support;
+}
