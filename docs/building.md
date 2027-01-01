@@ -136,7 +136,7 @@ The installer presents three selectable components:
 
 ### How It Works
 
-- **windeployqt** runs automatically as a post-build step of nexus-forge. It scans the executable for Qt module dependencies and stages all required Qt DLLs and plugins into `build/qt_deploy/`.
+- **windeployqt** runs automatically as a post-build step of nexus-forge. It scans the executable for Qt module dependencies and stages all required Qt DLLs and plugins into `build/qt_deploy/`. The plugin of Qt Multimedia with FFmpeg is left out, because Nexus Forge does not use it.
 - **CPack** collects all install targets (executables, libraries, headers) organized by component and feeds them to the Inno Setup compiler to produce the final installer.
 - The packaging configuration lives in [cmake/packaging.cmake](../cmake/packaging.cmake), and the code that Setup runs in [packaging/windows/setup.pas](../packaging/windows/setup.pas).
 

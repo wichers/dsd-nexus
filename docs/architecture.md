@@ -10,22 +10,61 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | `pipeline/` | Everything that works on discs and audio, without windows |
 | `player/` | Playing discs and files, without windows |
 | `ui/` | Windows and widgets |
-| `services/` | Constants, notifications, the log file, paths, and numbers as text |
+| `services/` | Notifications, the log file, and numbers as text |
+| `icons/lucide/` | The icons of [Lucide](https://lucide.dev) that the window uses, unchanged |
+
+### Session
+
+`Session` owns the parts below and connects them. They do not know each other, and work without a window.
+
+| Part | Responsibility |
+|---|---|
+| `DiscLibrary` | Model of the open discs: finds and reads them, and keeps the chosen areas and tracks. Loose files of one album become one `Album`. |
+| `DiscPlayer` | Makes the playlist of `Player` from one area of an album |
+| `SoundDevices` | The choice of audio device and DSD output |
+| `DiscCopier` | The copy of a disc; one at a time |
+| `ConversionQueue` | Model of the tasks, which it converts one after another |
+
+- An `Album` is identified by its ID, and a `ConversionTask` too. Rows change when others are closed or moved.
+- **A disc is needed for something else:** before `DiscLibrary` or `ConversionQueue` uses a drive or server, it emits
+  `sourceNeeded()`, and `DiscPlayer::stopUsing()` closes it. `Session::copyAlbum()` does the same.
+- **A copy takes the place of its disc:** when `DiscCopier::started()` hands over the `DiscCopy`, `DiscLibrary::useCopy()`
+  changes the path of the album, and with it that of new tasks and of the playlist. `DiscLibrary::endCopy()` goes back to the
+  disc if the copy failed.
+
+### Window
+
+`MainWindow` connects the session with the parts of the window. Pages own their actions and add them to its menus.
+
+| Class | Shows |
+|---|---|
+| `Sidebar` | The library, and the queue and copy. `EntryLooks` decides what an entry says. |
+| `DiscsPage` | The selected albums: an `AlbumPage` or a `SelectionPage`, with the `ConvertStrip` and `CopyStrip` below. Carries out what can be done with them. |
+| `QueuePage` | The tasks, with `TaskDetails` of one of them |
+| `PlayerBar` | The player |
+| `OutputDialog` | `OutputOptionsWidget`, the only place that shows output options. `OutputSettings` stores them. |
+
+- **Icons:** `Icons::icon()` draws an SVG file in a colour of the palette at the moment it is painted, so that a change between
+  light and dark needs no other icons. Add new files of Lucide to `resources.qrc`.
+- **Colours** come from the palette, or from `toneColor()` for states such as failed. There are no style sheets.
+- **Style:** the one of the system. On Windows, and where Fusion is the system's choice, it is `FusionStyle`, whose check boxes
+  can also be seen in dark colours.
+- Without PS3 drive support (`SACD_NO_PS3DRIVE`), *Open Disc* is not there.
 
 ### Threads
 
-- The window never opens a source. `DsdConverter` runs a `DsdWorker`, `ExtractDialog` an
-  `ExtractWorker` or `Ps3DriveWorker`, and `AddTaskDialog` reads with a thread pool of one thread.
+- The window never opens a source. `DsdConverter` runs a `DsdWorker`, `DiscCopier` an `ExtractWorker`, `OpenDiscDialog`
+  a `Ps3DriveWorker`, and `DiscLibrary` reads with two thread pools of one thread: one for files and one for discs, so
+  that a server that does not answer does not hold up files.
 - Workers send values, not pointers: `DiscInfo`, `ConversionProgress`, `DsdPipeParameters`.
 - `cancel()` of a worker only sets a flag. The end always arrives as a `finished()` signal, so
   stopping does not block the window. Destructors do wait for the thread.
 - Each call of `ExtractWorker` opens and closes its own connection. The PS3 server cannot handle two.
 - `DiscSource::Claim` lets one thread at a time use a drive or server. `DiscInfo::read()`, `DsdWorker`,
-  `ExtractWorker` and `Ps3DriveWorker` hold one as long as they have the source open.
-- `AddTaskDialog::deleteWhenRead()` deletes the closed dialog when its thread is done, because connecting to a
-  server that does not answer takes long.
+  `ExtractWorker` and `Ps3DriveWorker` hold one as long as they have the source open, and the decoder one with
+  `Use::Listening`. A claim for work waits a moment until the player has let go; one for listening never waits.
 - `DiscCopy` holds a [copy that can be converted](#libsacd-converting-a-disc-while-it-is-copied). The
-  `ExtractWorker`, the `ExtractDialog` and every task that was added during the copy share it, so it lives
+  `ExtractWorker`, the `Album`, the playlist and every task that was added during the copy share it, so it lives
   until the last of them is gone. Tasks keep it after the copy has ended, to know whether that failed.
 
 ### Data
@@ -37,10 +76,6 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | `AudioProblems` | Tracks of a finished task that are damaged or too loud |
 | `DsdPipeParameters` | All choices for one task, and what follows from them such as the output size |
 | `ProgressStats` | Turns the counters of `dsdpipe_progress_t` into speeds, shares and remaining time |
-| `ConversionTask` | A task in the queue with its state; owned by `ConvertList` |
-
-`OutputOptionsWidget` is the only place that shows output options and stores their defaults.
-`MainWindow` connects the parts: any change in the queue ends in `MainWindow::refresh()`.
 
 ### Playback
 
@@ -107,6 +142,9 @@ object library of the program, use discs from `tests/iso_builder.c`, and run wit
 are not touched. `FakeOutput` in `fakeoutput.h` takes the place of the sound device, and the test decides how much it plays.
 `Fixtures::HeldCopy` is a copy of a disc that waits until the test lets it go on.
 
+- `test_mainwindow` uses the program as a user does, from dropping files on the window to the converted files.
+- `test_discsource` reads, plays, copies and converts a disc from the original server, if that can be
+  [built](#libsacd-discs-on-a-network-server).
 - `test_audiooutput` runs `DeviceOutput` with a backend of its own.
 - `test_alsa` (Linux) plays through the `file` plugin of ALSA into a pipe and compares the bytes that a DAC would get.
 - `test_asio` (Windows) registers a driver of its own, which plays when the test says so.
@@ -271,8 +309,7 @@ To add an architecture: write a header with the operations listed in
 | `passed` | Succeeds when all of these did. A pull request to `main` requires it. |
 | `release` | Tags only: creates a draft release with all packages |
 
-- `QT_VERSION` is the Qt of both applications on Windows and macOS. They share its libraries in the Windows
-  installation, so `extras/CMakeLists.txt` refuses parts of Qt with another version.
+- `QT_VERSION` is the Qt of Nexus Forge on Windows and macOS.
 - The Linux jobs do not install the development packages of libraries that CMake can fetch, and set
   `FUSE_STATIC`. This builds the libraries in. Their versions differ between distributions and releases, so
   packages that depend on them install on one release only.

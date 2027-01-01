@@ -10,7 +10,7 @@
 <meta property="og:description" content="Play SACD images in your music player without converting them, or turn them into DSF, DSDIFF, FLAC or WAV.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://wichers.github.io/dsd-nexus/">
-<meta property="og:image" content="https://wichers.github.io/dsd-nexus/queue-light.webp">
+<meta property="og:image" content="https://wichers.github.io/dsd-nexus/album-light.webp">
 <link rel="canonical" href="https://wichers.github.io/dsd-nexus/">
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
@@ -21,7 +21,7 @@
   <a class="name" href="#top"><img src="icon.png" alt="" width="36" height="36">DSD Nexus</a>
   <nav aria-label="Page">
     <a href="#mount">Play with sacd-vfs</a>
-    <a href="#forge">Convert with Nexus Forge</a>
+    <a href="#forge">Listen and convert with Nexus Forge</a>
     <a href="#command-line">Command line</a>
     <a href="#libraries">Libraries</a>
     <a href="https://github.com/wichers/dsd-nexus">GitHub</a>
@@ -31,7 +31,7 @@
 <main id="top">
   <section class="hero wrap">
     <h1>Your SACDs, as files you can play</h1>
-    <p class="lead">Play SACD images straight from your music player with <a href="#mount">sacd-vfs</a>, or convert them to DSF, DSDIFF, FLAC or WAV with <a href="#forge">Nexus Forge</a>. Free and open source, for Windows, macOS and Linux.</p>
+    <p class="lead">Play SACD images straight from your music player with <a href="#mount">sacd-vfs</a>, or listen to them and convert them to DSF, DSDIFF, FLAC or WAV with <a href="#forge">Nexus Forge</a>. Free and open source, for Windows, macOS and Linux.</p>
     <p class="actions">
       <a class="button" href="#download">Download</a>
       <a href="https://github.com/wichers/dsd-nexus">View the source</a>
@@ -96,25 +96,25 @@
 
   <section id="forge" class="wrap">
     <div class="intro">
-      <h2>Nexus Forge converts them on your desktop</h2>
-      <p>Drop in a folder of discs, pick your formats and let the queue run. You see what is on each disc before you start, and what the computer is doing while it works.</p>
+      <h2>Nexus Forge plays and converts them on your desktop</h2>
+      <p>Open a folder of discs and listen to them. Then tick the tracks you want as files, pick your formats and let the queue run.</p>
     </div>
     <figure class="shot">
       <picture>
-        <source srcset="queue-dark.webp" media="(prefers-color-scheme: dark)">
-        <img src="queue-light.webp" width="2160" height="1360" alt="The Nexus Forge queue with four albums. The panel below shows the running album: track and album progress, speed, time left, and the share of time spent on DST decoding, PCM conversion and writing each format.">
+        <source srcset="album-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="album-light.webp" width="2240" height="1440" alt="The window of Nexus Forge. On the left the open discs, next to them the selected album with its details, the choice between stereo and multichannel and the list of tracks, one of which is playing. Below them the output formats with the button Convert, and the player.">
       </picture>
     </figure>
     <div class="pair">
       <figure class="shot">
         <picture>
-          <source srcset="add-dark.webp" media="(prefers-color-scheme: dark)">
-          <img src="add-light.webp" width="1960" height="1400" loading="lazy" alt="The window for adding files: three discs on the left; album details, stereo and multichannel areas and the track list of the selected disc on the right; output formats and options below.">
+          <source srcset="queue-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="queue-light.webp" width="2240" height="1440" loading="lazy" alt="The queue of Nexus Forge with its albums. The details below show the running one: track and album progress, speed, time left, and the share of time spent on DST decoding, PCM conversion and writing each format.">
         </picture>
       </figure>
       <ul class="facts">
+        <li><strong>Listen before you convert.</strong> Without gaps, in stereo or multichannel, and as DSD if your DAC can play it.</li>
         <li><strong>Several formats in one run.</strong> Make a DSF for your DAC and a FLAC for your phone from the same read.</li>
-        <li><strong>Stereo or multichannel.</strong> Choose the area and the tracks for each disc.</li>
         <li><strong>Tagged and named.</strong> Titles, performers and album details come from the disc.</li>
         <li><strong>PCM the way you want it.</strong> 16, 24 or 32 bit, with a choice of quality and sample rate.</li>
       </ul>

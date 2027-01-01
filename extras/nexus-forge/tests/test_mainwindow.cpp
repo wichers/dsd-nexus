@@ -24,6 +24,7 @@
 
 #include <QAction>
 #include <QDropEvent>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -266,15 +267,22 @@ void TestMainWindow::asksAboutAlbumsInTheQueue()
 void TestMainWindow::convertsChosenTracks()
 {
     open({disc("First", 2)});
-    auto *model = find<QTreeView>("tracks")->model();
-    QCOMPARE(model->rowCount(), 2);
-    QVERIFY(model->setData(model->index(0, 0), Qt::Unchecked, Qt::CheckStateRole));
+    auto *tracks = find<QTreeView>("tracks");
+    QCOMPARE(tracks->model()->rowCount(), 2);
+    QTest::mouseClick(tracks->viewport(), Qt::LeftButton, {},
+                      tracks->visualRect(tracks->model()->index(0, 0)).center());
     click("addToQueue");
     const ConversionTask &task = m_session->queue.at(0);
     QCOMPARE(task.param.selectedTrackCount(), 1);
     QVERIFY(task.param.isTrackSelected(2));
 
-    find<QAction>("untickAll")->trigger();
+    /* The box over the ticks: first all tracks, then none */
+    const Album &album = m_session->library.at(0);
+    QWidget *header = tracks->header()->viewport();
+    const QPoint box(tracks->header()->sectionSize(0) / 2, header->height() / 2);
+    QTest::mouseClick(header, Qt::LeftButton, {}, box);
+    QVERIFY(album.shownTracks().at(0).isChosen && album.shownTracks().at(1).isChosen);
+    QTest::mouseClick(header, Qt::LeftButton, {}, box);
     QVERIFY(!find<QPushButton>("convert")->isEnabled());
     QVERIFY(!find<QAction>("convertAlbums")->isEnabled());
     find<QAction>("tickAll")->trigger();

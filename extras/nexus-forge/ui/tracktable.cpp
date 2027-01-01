@@ -37,7 +37,7 @@ constexpr int SIGN_SIZE = 14;
 constexpr int ROW_PADDING = 6;
 
 /** The box for a track, or for all of them in the header */
-void paintTick(QPainter *painter, const QRect &area, Qt::CheckState state, bool isItem, const QWidget *widget)
+void paintTick(QPainter *painter, const QRect &area, Qt::CheckState state, const QWidget *widget)
 {
     const QStyle *style = widget->style();
     QStyleOptionViewItem box;
@@ -49,8 +49,7 @@ void paintTick(QPainter *painter, const QRect &area, Qt::CheckState state, bool 
                      style->pixelMetric(QStyle::PM_IndicatorHeight, &box, widget));
     box.rect.moveCenter(area.center());
     box.rect.moveLeft(area.left());
-    style->drawPrimitive(isItem ? QStyle::PE_IndicatorItemViewItemCheck : QStyle::PE_IndicatorCheckBox, &box,
-                         painter, widget);
+    style->drawPrimitive(QStyle::PE_IndicatorItemViewItemCheck, &box, painter, widget);
 }
 
 /** Colours of the rows, and the sign that plays a track in place of its number */
@@ -91,7 +90,7 @@ protected:
     {
         const int row = index.row();
         if (index.column() == TrackModel::TickColumn) {
-            paintTick(painter, area, m_model->isChosen(row) ? Qt::Checked : Qt::Unchecked, true, cell.widget);
+            paintTick(painter, area, m_model->isChosen(row) ? Qt::Checked : Qt::Unchecked, cell.widget);
         } else if (index.column() == TrackModel::NumberColumn
                    && (m_model->isCurrent(row) || (cell.state & QStyle::State_MouseOver))) {
             QRect sign(0, 0, SIGN_SIZE, SIGN_SIZE);
@@ -122,7 +121,7 @@ protected:
     {
         TableHeader::paintSection(painter, rect, section);
         if (section == TrackModel::TickColumn && m_model->rowCount() > 0)
-            paintTick(painter, contentOf(rect, section), m_model->chosenState(), false, this);
+            paintTick(painter, contentOf(rect, section), m_model->chosenState(), this);
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override

@@ -14,17 +14,22 @@ if command -v apt-get > /dev/null; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends xvfb xauth libegl1 libgl1 libopengl0 libfontconfig1 \
-        libx11-xcb1 libharfbuzz0b libgpg-error0 fonts-dejavu-core > /dev/null
+        libx11-xcb1 libharfbuzz0b libgpg-error0 libasound2 fonts-dejavu-core > /dev/null
 elif command -v dnf > /dev/null; then
     dnf install -y -q xorg-x11-server-Xvfb xauth mesa-libEGL mesa-libGL libglvnd-opengl fontconfig \
-        libX11-xcb harfbuzz dejavu-sans-fonts > /dev/null
+        libX11-xcb harfbuzz alsa-lib dejavu-sans-fonts > /dev/null
 elif command -v pacman > /dev/null; then
     pacman -Syu --noconfirm --quiet xorg-server-xvfb xorg-xauth libglvnd mesa fontconfig libx11 harfbuzz \
-        ttf-dejavu > /dev/null
+        alsa-lib ttf-dejavu > /dev/null
 else
     zypper --quiet --non-interactive install --no-recommends xorg-x11-server-Xvfb xauth Mesa-libEGL1 \
-        Mesa-libGL1 libglvnd fontconfig libX11-xcb1 libharfbuzz0 libSM6 dejavu-fonts tar gzip > /dev/null
+        Mesa-libGL1 libglvnd fontconfig libX11-xcb1 libharfbuzz0 libSM6 libasound2 libcom_err2 dejavu-fonts \
+        tar gzip > /dev/null
 fi
+
+# Nexus Forge has no use for them, and they are large
+/nexus-forge --appimage-extract > /dev/null
+if ls -R squashfs-root | grep -E '^lib(av|gst)'; then exit 1; fi
 
 # There is no FUSE in the container
 export APPIMAGE_EXTRACT_AND_RUN=1

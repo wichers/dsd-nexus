@@ -202,10 +202,6 @@ if(UNIX AND NOT APPLE)
         set(CPACK_RPM_${_c}_PACKAGE_REQUIRES "libdsd = ${CPACK_PACKAGE_VERSION}")
     endforeach()
 
-    # Nothing links to the plugin that draws the icons
-    string(APPEND CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_DEPENDS ", qt6-svg-plugins | libqt6svg6")
-    string(APPEND CPACK_RPM_DSD_APPLICATION_PACKAGE_REQUIRES ", qt6-qtsvg")
-
     # Nexus Player was a package of its own up to this version; Nexus Forge plays now
     set(CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_CONFLICTS "nexus-player (<= 0.5.2)")
     set(CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_REPLACES "nexus-player (<= 0.5.2)")
