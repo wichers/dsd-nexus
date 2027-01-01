@@ -20,7 +20,7 @@
 - The program asks before it adds a disc that is already in the queue.
 - Nexus Forge follows the light or dark colours of the system, also while it runs, and has new icons. On macOS it has the
   controls of the system.
-- The Linux package `nexus-forge` and the AppImage need the library of Qt Multimedia.
+- The Linux package `nexus-forge` needs the library of Qt Multimedia. The AppImage contains it.
 
 ### Removed
 
