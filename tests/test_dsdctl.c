@@ -52,12 +52,26 @@ static size_t damaged_frame(void *opaque, uint32_t frame, uint8_t *data)
     return 500;
 }
 
+/** Write a disc, which is hybrid or not in all copies of the master TOC */
+static void build_disc(const char *path, const iso_disc_t *disc, bool is_hybrid)
+{
+    iso_image_t image;
+
+    iso_build(disc, &image);
+    for (int i = 0; i < 3; i++) {
+        master_toc_0_t *toc = (master_toc_0_t *)iso_sector(
+            &image, ISO_MASTER_TOC_LSN + i * ISO_MASTER_TOC_STEP);
+        toc->disc.disc_type_hybrid = is_hybrid;
+    }
+    assert_true(iso_write(&image, path, 0, 0));
+    iso_free(&image);
+}
+
 /** Two stereo tracks and three multi-channel tracks; 0 channels leave an area out */
 static void write_disc(const char *path, int stereo_channels, int multichannel_channels,
                        bool stereo_is_damaged, bool is_hybrid)
 {
     iso_disc_t disc;
-    iso_image_t image;
 
     iso_default_disc(&disc, stereo_is_damaged ? FRAME_FORMAT_DST : FRAME_FORMAT_DSD_3_IN_14);
     disc.album_title = "Album";
@@ -75,15 +89,23 @@ static void write_disc(const char *path, int stereo_channels, int multichannel_c
     }
     disc.stereo.channels = stereo_channels;
     disc.multichannel.channels = multichannel_channels;
+    build_disc(path, &disc, is_hybrid);
+}
 
-    iso_build(&disc, &image);
-    for (int i = 0; i < 3; i++) {
-        master_toc_0_t *toc = (master_toc_0_t *)iso_sector(
-            &image, ISO_MASTER_TOC_LSN + i * ISO_MASTER_TOC_STEP);
-        toc->disc.disc_type_hybrid = is_hybrid;
-    }
-    assert_true(iso_write(&image, path, 0, 0));
-    iso_free(&image);
+/** A disc of a set with one stereo track */
+static void write_disc_of_set(const char *path, int number, int count)
+{
+    iso_disc_t disc;
+
+    iso_default_disc(&disc, FRAME_FORMAT_DSD_3_IN_14);
+    disc.album_title = "Album";
+    disc.album_artist = "Artist";
+    disc.disc_number = (uint16_t)number;
+    disc.disc_count = (uint16_t)count;
+    disc.stereo.tracks = s_tracks;
+    disc.stereo.track_count = 1;
+    disc.stereo.opaque = &disc.stereo;
+    build_disc(path, &disc, false);
 }
 
 /** Convert to DSF files that are named by their number */
@@ -91,6 +113,15 @@ static int convert(const char *input, const char *area, const char *tracks)
 {
     const char *argv[] = {"convert", "--no-progress", "--dsf", "--track-format", "number",
                           "-a", area, "-t", tracks, input, "out", NULL};
+
+    return cmd_convert((int)(sizeof(argv) / sizeof(argv[0])) - 1, (char **)argv);
+}
+
+/** Convert to DSF files with one more option */
+static int convert_with(const char *input, const char *area, const char *option, const char *mask)
+{
+    const char *argv[] = {"convert", "--no-progress", "--dsf", "--track-format", "number",
+                          "-a", area, option, mask, input, "out", NULL};
 
     return cmd_convert((int)(sizeof(argv) / sizeof(argv[0])) - 1, (char **)argv);
 }
@@ -154,6 +185,87 @@ static void test_wrong_options_convert_nothing(void **state)
     assert_false(file_exists("out"));
 }
 
+static void test_names_follow_the_masks(void **state)
+{
+    const char *argv[] = {"convert", "--no-progress", "--dsf", "--em", "--xml", "--cue",
+                          "--disc-log", "--album-format", "%albumartist%/%album%",
+                          "--track-format", "%title% [%track%]", "--em-format",
+                          "%album% by %albumartist%", "disc.iso", "out", NULL};
+    const int argc = (int)(sizeof(argv) / sizeof(argv[0])) - 1;
+
+    (void)state;
+    write_disc("disc.iso", 2, 0, false, false);
+
+    assert_int_equal(cmd_convert(argc, (char **)argv), 0);
+    assert_true(file_exists("out/Artist/Album/Two [02].dsf"));
+    assert_true(file_exists("out/Artist/Album/Album by Artist.dff"));
+    assert_true(file_exists("out/Artist/Album/Album by Artist.xml"));
+    assert_true(file_exists("out/Artist/Album/Album by Artist.cue"));
+    assert_true(file_exists("out/Artist/Album/Album by Artist.log"));
+
+    /* The artist has one folder for all albums */
+    assert_int_equal(cmd_convert(argc, (char **)argv), 0);
+    assert_true(file_exists("out/Artist/Album (1)/Two [02].dsf"));
+}
+
+static void test_short_track_formats(void **state)
+{
+    static const struct { const char *format, *file; } formats[] = {
+        {"number", ALBUM "/01.dsf"},
+        {"title", ALBUM " (1)/01 - One.dsf"},
+        {"artist", ALBUM " (2)/01 - Artist - One.dsf"},
+    };
+
+    (void)state;
+    write_disc("disc.iso", 2, 0, false, false);
+    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+        assert_int_equal(convert_with("disc.iso", "stereo", "--track-format", formats[i].format),
+                         0);
+        assert_true(file_exists(formats[i].file));
+    }
+}
+
+static void test_mask_can_have_the_area(void **state)
+{
+    (void)state;
+    write_disc("disc.iso", 2, 6, false, false);
+
+    assert_int_equal(convert_with("disc.iso", "both", "--album-format", "%album% [%area%]"), 0);
+    assert_true(file_exists("out/Album [Stereo]/02.dsf"));
+    assert_true(file_exists("out/Album [Multi-channel]/03.dsf"));
+}
+
+static void test_discs_of_a_set(void **state)
+{
+    (void)state;
+    write_disc_of_set("one.iso", 1, 2);
+    write_disc_of_set("two.iso", 2, 2);
+
+    assert_int_equal(convert("one.iso", "stereo", "all"), 0);
+    assert_int_equal(convert("two.iso", "stereo", "all"), 0);
+    assert_true(file_exists(ALBUM " (disc 1-2)/01.dsf"));
+    assert_true(file_exists(ALBUM " (disc 2-2)/01.dsf"));
+
+    assert_int_equal(convert_with("one.iso", "stereo", "--album-format", "%album%/Disc %disc%"), 0);
+    assert_int_equal(convert_with("two.iso", "stereo", "--album-format", "%album%/Disc %disc%"), 0);
+    assert_true(file_exists("out/Album/Disc 1/01.dsf"));
+    assert_true(file_exists("out/Album/Disc 2/01.dsf"));
+}
+
+static void test_wrong_masks_convert_nothing(void **state)
+{
+    (void)state;
+    write_disc("disc.iso", 2, 0, false, false);
+
+    assert_int_not_equal(convert_with("disc.iso", "stereo", "--album-format", "%albun%"), 0);
+    assert_int_not_equal(convert_with("disc.iso", "stereo", "--album-format", "%title%"), 0);
+    assert_int_not_equal(convert_with("disc.iso", "stereo", "--album-format", ""), 0);
+    assert_int_not_equal(convert_with("disc.iso", "stereo", "--track-format", "%title%"), 0);
+    assert_int_not_equal(convert_with("disc.iso", "stereo", "--track-format", "numbers"), 0);
+    assert_int_not_equal(convert_with("disc.iso", "stereo", "--em-format", "%album%/%year%"), 0);
+    assert_false(file_exists("out"));
+}
+
 static void test_reads_a_disc(void **state)
 {
     cli_disc_t disc;
@@ -190,6 +302,11 @@ int main(void)
         TEST(test_one_area_has_no_folder_of_its_own),
         TEST(test_failed_area_does_not_hold_up_the_other),
         TEST(test_wrong_options_convert_nothing),
+        TEST(test_names_follow_the_masks),
+        TEST(test_short_track_formats),
+        TEST(test_mask_can_have_the_area),
+        TEST(test_discs_of_a_set),
+        TEST(test_wrong_masks_convert_nothing),
         TEST(test_reads_a_disc),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

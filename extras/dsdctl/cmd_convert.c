@@ -70,8 +70,9 @@ typedef struct {
     int keep_pauses;
     int dsf_no_padding;
     int disc_log;
-    int artist_flag;
-    dsdpipe_track_format_t track_format;
+    const char *album_mask;
+    const char *track_mask;
+    const char *edit_master_mask;
     int list_only;
     int verbose;
     int show_progress;
@@ -105,7 +106,9 @@ enum {
     OPT_CUESHEET,
     OPT_PRINT,
     OPT_ARTIST,
+    OPT_ALBUM_FORMAT,
     OPT_TRACK_FORMAT,
+    OPT_EM_FORMAT,
     OPT_SAVE_ISO,
     OPT_DISC_LOG,
     OPT_LOG,
@@ -151,7 +154,9 @@ static struct option long_options[] = {
     {"id3-version", required_argument, NULL, OPT_ID3_VERSION},
     /* Output directory options */
     {"artist",      no_argument,       NULL, 'A'},
+    {"album-format", required_argument, NULL, OPT_ALBUM_FORMAT},
     {"track-format", required_argument, NULL, OPT_TRACK_FORMAT},
+    {"em-format",   required_argument, NULL, OPT_EM_FORMAT},
     {"save-iso",    required_argument, NULL, OPT_SAVE_ISO},
     {"disc-log",    no_argument,       NULL, OPT_DISC_LOG},
     /* Behavior */
@@ -166,6 +171,24 @@ static struct option long_options[] = {
 /* ==========================================================================
  * Help
  * ========================================================================== */
+
+static void print_name_variables(const char *heading, bool track_only)
+{
+    const char *name;
+    bool is_track_only;
+    int column = printf("  %s", heading);
+
+    for (size_t i = 0; (name = dsdpipe_get_name_variable(i, &is_track_only)) != NULL; i++) {
+        if (is_track_only != track_only) {
+            continue;
+        }
+        if (column + (int)strlen(name) + 3 > 90) {
+            column = printf("\n%*s", 25, "") - 1;
+        }
+        column += printf(" %%%s%%", name);
+    }
+    printf("\n");
+}
 
 static void print_convert_help(void)
 {
@@ -234,13 +257,23 @@ static void print_convert_help(void)
     printf("                          The copy continues if the conversion fails.\n\n");
 
     printf("Output Directory Options:\n");
-    printf("  -A, --artist            Include artist in output directory name\n");
-    printf("  --track-format <fmt>    Track filename format (default: artist)\n");
-    printf("                          number: 01, 02, ...\n");
-    printf("                          title:  01 - Track Title\n");
-    printf("                          artist: 01 - Artist - Track Title\n");
-    printf("  --disc-log              Write <album>.log, which names the tracks that are damaged\n");
-    printf("                          or missing\n\n");
+    printf("  --album-format <mask>   Name of the album folder; / makes a folder in a folder\n");
+    printf("                          (default: %s)\n", DSDPIPE_DEFAULT_ALBUM_MASK);
+    printf("  -A, --artist            The default album folder again\n");
+    printf("  --track-format <mask>   Names of the tracks\n");
+    printf("                          (default: %s)\n", DSDPIPE_DEFAULT_TRACK_MASK);
+    printf("                          Short for a mask: number, title (number and title) or\n");
+    printf("                          artist (the default)\n");
+    printf("  --em-format <mask>      Name of the Edit Master, CUE sheet, XML file and disc log\n");
+    printf("                          (default: %s)\n", DSDPIPE_DEFAULT_EDIT_MASTER_MASK);
+    printf("  --disc-log              Write a log that names the tracks that are damaged or\n");
+    printf("                          missing\n\n");
+
+    printf("Masks for Names:\n");
+    print_name_variables("Variables              ", false);
+    print_name_variables("Only for tracks        ", true);
+    printf("  Empty variables are left out, with the brackets or folder around them.\n");
+    printf("  Put a mask in quotes. In a Windows batch file, write %%%% for each %%.\n\n");
 
     printf("Other Options:\n");
     printf("  -l, --list              List tracks only, don't convert\n");
@@ -257,6 +290,7 @@ static void print_convert_help(void)
     printf("  dsdctl convert --edit-master --cue --xml album.iso ./output\n");
     printf("  dsdctl convert -a multichannel --dsf album.iso ./output\n");
     printf("  dsdctl convert -a both --dsf album.iso ./output\n");
+    printf("  dsdctl convert --album-format \"%%albumartist%%/%%album%% (%%year%%)\" album.iso ./output\n");
     printf("  dsdctl convert --dsdiff track.dsf ./output\n");
     printf("  dsdctl convert --flac --save-iso album.iso 192.168.1.100:2002 ./output\n");
     printf("  dsdctl convert -l album.iso\n");
@@ -350,31 +384,27 @@ static void destroy_pipe(dsdpipe_t *pipe)
     dsdpipe_destroy(pipe);
 }
 
-/** A new folder in the output directory with the name of the album, or NULL if it has none */
-static char *choose_album_path(const convert_opts_t *opts, dsdpipe_t *pipe)
+/** What is made from the album folder mask or the Edit Master mask, or NULL */
+static char *make_album_name(dsdpipe_t *pipe, dsdpipe_name_type_t type, const char *mask,
+                             const char *area_name)
 {
     dsdpipe_metadata_t meta = {0};
-    char *path = NULL;
+    char *name = NULL;
 
     if (dsdpipe_get_album_metadata(pipe, &meta) == DSDPIPE_OK) {
-        char *album_dir = dsdpipe_get_album_dir(&meta, opts->artist_flag
-                                                           ? DSDPIPE_ALBUM_ARTIST_TITLE
-                                                           : DSDPIPE_ALBUM_TITLE_ONLY);
-        if (album_dir) {
-            path = sa_unique_path(opts->output_dir, album_dir, NULL);
-            if (path && meta.disc_total > 1 && meta.disc_number > 0) {
-                char disc_subdir[32];
-                char *full_path;
-
-                snprintf(disc_subdir, sizeof(disc_subdir), "Disc %u", meta.disc_number);
-                full_path = sa_append_path_component(path, disc_subdir);
-                sa_free(path);
-                path = full_path;
-            }
-            sa_free(album_dir);
-        }
+        name = dsdpipe_make_name(type, mask, &meta, area_name);
         dsdpipe_metadata_free(&meta);
     }
+    return name;
+}
+
+/** A new folder in the output directory with the name of the album, or NULL if it has none */
+static char *choose_album_path(const convert_opts_t *opts, dsdpipe_t *pipe, const char *area_name)
+{
+    char *folder = make_album_name(pipe, DSDPIPE_NAME_ALBUM_FOLDER, opts->album_mask, area_name);
+    char *path = folder ? sa_unique_folder(opts->output_dir, folder) : NULL;
+
+    sa_free(folder);
     return path;
 }
 
@@ -391,6 +421,8 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
                         char **album_path, bool *has_run)
 {
     dsdpipe_t *pipe = NULL;
+    dsdpipe_format_t format;
+    const char *area_name = NULL;
     cli_input_type_t in_type;
     int result;
 
@@ -491,9 +523,13 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
         }
     }
 
+    if (dsdpipe_get_source_format(pipe, &format) == DSDPIPE_OK) {
+        area_name = dsdpipe_get_area_name(&format);
+    }
+
     /* Generate album output directory from metadata */
     if (!*album_path) {
-        *album_path = choose_album_path(opts, pipe);
+        *album_path = choose_album_path(opts, pipe, area_name);
     }
     char *final_output = sa_append_path_component(*album_path ? *album_path : opts->output_dir,
                                                   area_dir);
@@ -503,20 +539,14 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
         return 1;
     }
 
-    /* Derive album base name for metadata files */
+    /* The Edit Master and the files about the album */
     char album_base_name[256] = "album";
     {
-        dsdpipe_metadata_t meta_tmp = {0};
-        if (dsdpipe_get_album_metadata(pipe, &meta_tmp) == DSDPIPE_OK) {
-            dsdpipe_album_format_t name_format = opts->artist_flag
-                ? DSDPIPE_ALBUM_ARTIST_TITLE
-                : DSDPIPE_ALBUM_TITLE_ONLY;
-            char *dir_name = dsdpipe_get_album_dir(&meta_tmp, name_format);
-            if (dir_name) {
-                sa_strlcpy(album_base_name, dir_name, sizeof(album_base_name));
-                sa_free(dir_name);
-            }
-            dsdpipe_metadata_free(&meta_tmp);
+        char *name = make_album_name(pipe, DSDPIPE_NAME_EDIT_MASTER, opts->edit_master_mask,
+                                     area_name);
+        if (name) {
+            sa_strlcpy(album_base_name, name, sizeof(album_base_name));
+            sa_free(name);
         }
     }
 
@@ -538,14 +568,18 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
         dsdpipe_set_replaygain(pipe, opts->replaygain);
     }
 
-    /* Set track filename format */
-    dsdpipe_set_track_filename_format(pipe, opts->track_format);
     if (opts->verbose) {
-        printf("Track naming: %s\n", cli_track_format_name(opts->track_format));
+        printf("Track naming: %s\n", opts->track_mask);
     }
 
-    /* Configure sinks based on format bitmask */
-    result = DSDPIPE_OK;
+    /* Configure sinks based on format bitmask. They take the masks when they are added. */
+    result = dsdpipe_set_track_name_mask(pipe, opts->track_mask);
+    if (result == DSDPIPE_OK) {
+        result = dsdpipe_set_edit_master_mask(pipe, opts->edit_master_mask);
+    }
+    if (result != DSDPIPE_OK) {
+        cli_error("Failed to set the names: %s", dsdpipe_error_string((dsdpipe_error_t)result));
+    }
     int sink_count = 0;
 
     dsdpipe_set_id3_version(pipe, opts->id3_version);
@@ -703,8 +737,8 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
             for (size_t i = 0; i < sel_count; i++) {
                 dsdpipe_metadata_t trk_meta = {0};
                 dsdpipe_get_track_metadata(pipe, selected[i], &trk_meta);
-                char *trk_name = dsdpipe_get_track_filename(&trk_meta,
-                                                             opts->track_format);
+                char *trk_name = dsdpipe_make_name(DSDPIPE_NAME_TRACK, opts->track_mask,
+                                                   &trk_meta, area_name);
                 if (!trk_name)
                     trk_name = sa_asprintf("%02u - Track %u",
                                            selected[i], selected[i]);
@@ -834,6 +868,7 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
         {DSDPIPE_CHANNEL_STEREO, "Stereo"}, {DSDPIPE_CHANNEL_MULTICHANNEL, "Multi-channel"}
     };
     const bool both = sa_strcasecmp(opts->area, "both") == 0;
+    const bool mask_has_area = dsdpipe_mask_has_variable(opts->album_mask, "area");
     dsdpipe_channel_type_t area = DSDPIPE_CHANNEL_STEREO;
     char *album_path = NULL;
     int ret = 0;
@@ -875,9 +910,14 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
         if (disc.has_stereo && disc.has_multichannel) {
             for (int i = 0; i < 2 && !cli_is_interrupted(); i++) {
                 bool area_has_run = false;
-                const int area_ret = convert_area(opts, copy, areas[i].type, areas[i].dir,
+                const int area_ret = convert_area(opts, copy, areas[i].type,
+                                                  mask_has_area ? NULL : areas[i].dir,
                                                   &album_path, &area_has_run);
 
+                if (mask_has_area) {
+                    sa_free(album_path);
+                    album_path = NULL;      /* The other area has its own */
+                }
                 *has_run |= area_has_run;
                 ret |= area_ret;
                 if (area_ret != 0 && !area_has_run) {
@@ -942,8 +982,9 @@ int cmd_convert(int argc, char *argv[])
         .write_dst = 0,
         .write_id3 = 1,
         .id3_version = DSDPIPE_DEFAULT_ID3_VERSION,
-        .artist_flag = 1,
-        .track_format = DSDPIPE_TRACK_NUM_ARTIST_TITLE,
+        .album_mask = DSDPIPE_DEFAULT_ALBUM_MASK,
+        .track_mask = DSDPIPE_DEFAULT_TRACK_MASK,
+        .edit_master_mask = DSDPIPE_DEFAULT_EDIT_MASTER_MASK,
         .list_only = 0,
         .verbose = 0,
         .show_progress = 1
@@ -1106,12 +1147,23 @@ int cmd_convert(int argc, char *argv[])
 
         /* Output directory options */
         case 'A':
-            opts.artist_flag = 1;
+            opts.album_mask = DSDPIPE_DEFAULT_ALBUM_MASK;
+            break;
+        case OPT_ALBUM_FORMAT:
+            opts.album_mask = optarg;
+            if (!cli_check_name_mask(DSDPIPE_NAME_ALBUM_FOLDER, "--album-format", optarg)) {
+                return 1;
+            }
             break;
         case OPT_TRACK_FORMAT:
-            if (cli_parse_track_format(optarg, &opts.track_format) != 0) {
-                cli_error("Unknown track format: %s (use number, title, or artist)",
-                          optarg);
+            opts.track_mask = cli_get_track_mask(optarg);
+            if (!cli_check_name_mask(DSDPIPE_NAME_TRACK, "--track-format", opts.track_mask)) {
+                return 1;
+            }
+            break;
+        case OPT_EM_FORMAT:
+            opts.edit_master_mask = optarg;
+            if (!cli_check_name_mask(DSDPIPE_NAME_EDIT_MASTER, "--em-format", optarg)) {
                 return 1;
             }
             break;

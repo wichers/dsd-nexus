@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **dsdctl:** the names of folders and files can be made from variables such as `%albumartist%/%album% (%year%)`, with
+  `--album-format`, `--track-format` and `--em-format`. The short formats of `--track-format` still work.
+- **libdsdpipe** makes these names, see `dsdpipe_make_name()`.
+
 ### Changed
 
+- **dsdctl:** a disc of a set goes to the folder `Artist - Title (disc 1-2)`, without a folder `Disc 1` in it. With
+  `--album-format "%albumartist% - %album%/Disc %disc%"`, each disc has its folder in the folder of the album.
 - **Nexus Forge** has a new program icon, which is also sharp in small sizes and on screens with a high resolution.
 
 ## 0.5.4
