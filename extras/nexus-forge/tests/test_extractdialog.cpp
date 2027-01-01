@@ -9,6 +9,7 @@
  */
 
 #include "fixtures.h"
+#include "pipeline/extractworker.h"
 #include "services/constants.h"
 #include "ui/extractdialog.h"
 
@@ -47,6 +48,7 @@ private slots:
     void offersCopyToQueue_data();
     void offersCopyToQueue();
     void cancels();
+    void cancelsTooLate();
     void reportsFailure();
     void asksBeforeReplacing();
     void remembersSources();
@@ -220,6 +222,26 @@ void TestExtractDialog::cancels()
     /* Closing the program during a copy */
     setOutput(dialog, m_dir->filePath("copies/copy.iso"));
     button(dialog, "start")->click();
+}
+
+void TestExtractDialog::cancelsTooLate()
+{
+    const QString copy = m_dir->filePath("copies/copy.iso");
+    ExtractWorker worker;
+    bool wasComplete = false;
+    QList<ExtractWorker::Result> results;
+    connect(&worker, &ExtractWorker::progressUpdated, this, [&](quint64 bytesDone, quint64 bytesTotal) {
+        if (bytesDone == bytesTotal) {
+            wasComplete = true;
+            worker.cancel();
+        }
+    });
+    connect(&worker, &ExtractWorker::finished, this,
+            [&](ExtractWorker::Result result) { results << result; });
+    worker.run(m_source, copy);
+    QVERIFY(wasComplete);
+    QCOMPARE(results, QList<ExtractWorker::Result>{ExtractWorker::Succeeded});
+    QVERIFY(contents(copy) == contents(m_source));
 }
 
 void TestExtractDialog::reportsFailure()

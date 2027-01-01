@@ -32,6 +32,7 @@ extern "C" {
 ExtractWorker::ExtractWorker(QObject *parent)
     : QObject(parent)
     , m_cancelled(false)
+    , m_isCopyComplete(false)
 {
 }
 
@@ -60,7 +61,7 @@ void ExtractWorker::guarded(Function work)
     if (!error.isEmpty())
         AppLog::error(QStringLiteral("SACD source: %1").arg(error));
 
-    if (m_cancelled.load())
+    if (m_cancelled.load() && !m_isCopyComplete)
         emit finished(Cancelled, QString());
     else
         emit finished(error.isEmpty() ? Succeeded : Failed, error);
@@ -138,7 +139,7 @@ QString ExtractWorker::extract(const QString &inputPath, const QString &outputPa
     if (state == SACD_COPY_FAILED)
         return copy->failure();
     if (state == SACD_COPY_COMPLETE) {
-        m_cancelled.store(false); /* Too late to cancel */
+        m_isCopyComplete = true; /* Too late to cancel */
         emit progressUpdated(total_bytes, total_bytes, runTime.elapsed());
     }
     return QString();

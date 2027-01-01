@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Nexus Forge:** *Extract SACD* could say "Cancelled" for a complete ISO file, if *Cancel* was clicked at the moment
+  the copy ended.
+
 ## 0.5.1
 
 ### Added
