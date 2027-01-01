@@ -235,7 +235,11 @@ void TestWindow::dsdOutput()
     QQuickItem *toPcm = nullptr;
     QVERIFY(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, toPcm), Q_ARG(int, 0)));
     for (int i = 0; i < 2; ++i) {
-        QVERIFY(QMetaObject::invokeMethod(toPcm, "click"));
+        QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::mouseClick(toPcm->window(), Qt::LeftButton, Qt::NoModifier,
+                          toPcm->mapToScene(QPointF(toPcm->width() / 2, toPcm->height() / 2)).toPoint());
+        QTRY_VERIFY(!menu->property("visible").toBool());
         QCOMPARE(window.controller.dsdOutputIndex(), -1);
         QVERIFY(toPcm->property("checked").toBool());
     }
