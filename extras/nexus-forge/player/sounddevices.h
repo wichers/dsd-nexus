@@ -53,7 +53,7 @@ public:
     /** @param index In dsdOutputs, or -1 to convert DSD to PCM */
     void setDsdOutput(int index);
 
-    /** @brief What the device gets now, such as "96 kHz, stereo"; empty if the player is stopped */
+    /** @brief What the device gets now, such as "96 kHz"; empty if the player is stopped */
     QString formatText() const;
 
 signals:

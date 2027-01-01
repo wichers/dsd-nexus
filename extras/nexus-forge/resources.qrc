@@ -1,0 +1,38 @@
+<RCC>
+    <qresource prefix="/app">
+        <file>icons/nexus_forge_16x16.png</file>
+        <file>icons/nexus_forge_32x32.png</file>
+        <file>icons/nexus_forge_64x64.png</file>
+        <file>icons/nexus_forge_128x128.png</file>
+    </qresource>
+    <qresource prefix="/lucide">
+        <file alias="chevron-down.svg">icons/lucide/chevron-down.svg</file>
+        <file alias="circle-check.svg">icons/lucide/circle-check.svg</file>
+        <file alias="circle-x.svg">icons/lucide/circle-x.svg</file>
+        <file alias="clock.svg">icons/lucide/clock.svg</file>
+        <file alias="disc-3.svg">icons/lucide/disc-3.svg</file>
+        <file alias="download.svg">icons/lucide/download.svg</file>
+        <file alias="eraser.svg">icons/lucide/eraser.svg</file>
+        <file alias="file-music.svg">icons/lucide/file-music.svg</file>
+        <file alias="folder-open.svg">icons/lucide/folder-open.svg</file>
+        <file alias="hard-drive.svg">icons/lucide/hard-drive.svg</file>
+        <file alias="list-music.svg">icons/lucide/list-music.svg</file>
+        <file alias="pause.svg">icons/lucide/pause.svg</file>
+        <file alias="play.svg">icons/lucide/play.svg</file>
+        <file alias="plus.svg">icons/lucide/plus.svg</file>
+        <file alias="rotate-ccw.svg">icons/lucide/rotate-ccw.svg</file>
+        <file alias="skip-back.svg">icons/lucide/skip-back.svg</file>
+        <file alias="skip-forward.svg">icons/lucide/skip-forward.svg</file>
+        <file alias="sliders-horizontal.svg">icons/lucide/sliders-horizontal.svg</file>
+        <file alias="speaker.svg">icons/lucide/speaker.svg</file>
+        <file alias="square.svg">icons/lucide/square.svg</file>
+        <file alias="triangle-exclamation-point.svg">icons/lucide/triangle-exclamation-point.svg</file>
+        <file alias="volume-2.svg">icons/lucide/volume-2.svg</file>
+        <file alias="volume-x.svg">icons/lucide/volume-x.svg</file>
+    </qresource>
+    <qresource prefix="/licences">
+        <file alias="nexus-forge.txt">LICENSE</file>
+        <file alias="qtavplayer.txt">LICENSE.QtAVPlayer</file>
+        <file alias="lucide.txt">icons/lucide/LICENSE</file>
+    </qresource>
+</RCC>

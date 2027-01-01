@@ -16,8 +16,8 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef WIDGETS_SOUNDMENUS_H
-#define WIDGETS_SOUNDMENUS_H
+#ifndef UI_SOUNDMENUS_H
+#define UI_SOUNDMENUS_H
 
 class QMenu;
 class SoundDevices;
@@ -31,4 +31,4 @@ void addDsdOutputs(QMenu *menu, SoundDevices &devices);
 
 } // namespace SoundMenus
 
-#endif // WIDGETS_SOUNDMENUS_H
+#endif // UI_SOUNDMENUS_H

@@ -4,7 +4,6 @@ project(nexus-forge VERSION ${CMAKE_PROJECT_VERSION} LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
 # LGPL compliance: Qt6 must be dynamically linked
@@ -16,6 +15,7 @@ endif()
 # Sources organized by category
 set(NEXUS_PIPELINE_SOURCES
     pipeline/album.cpp
+    pipeline/conversionqueue.cpp
     pipeline/disccopier.cpp
     pipeline/disccopy.cpp
     pipeline/discinfo.cpp
@@ -28,6 +28,7 @@ set(NEXUS_PIPELINE_SOURCES
     pipeline/extractworker.cpp
     pipeline/outputsettings.cpp
     pipeline/progressstats.cpp
+    pipeline/session.cpp
 )
 if(BUILD_PS3DRIVE)
     list(APPEND NEXUS_PIPELINE_SOURCES pipeline/ps3driveworker.cpp)
@@ -54,43 +55,49 @@ else()
 endif()
 
 set(NEXUS_UI_SOURCES
-    ui/coverview.cpp
-    ui/jumpslider.cpp
-    ui/soundmenus.cpp
-    ui/mainwindow.cpp
-    ui/convertlist.cpp
-    ui/convertlistdelegate.cpp
-    ui/progressbarpainter.cpp
     ui/aboutdialog.cpp
-    ui/optionsdialog.cpp
-    ui/addtaskdialog.cpp
-    ui/detailspanel.cpp
-    ui/discinfowidget.cpp
+    ui/albumcover.cpp
+    ui/albumpage.cpp
+    ui/convertstrip.cpp
+    ui/copydialog.cpp
+    ui/coverview.cpp
+    ui/discspage.cpp
+    ui/emptypage.cpp
+    ui/entrylooks.cpp
+    ui/fold.cpp
+    ui/fusionstyle.cpp
+    ui/iconlabel.cpp
+    ui/icons.cpp
+    ui/jumpslider.cpp
+    ui/mainwindow.cpp
+    ui/outputdialog.cpp
     ui/outputoptionswidget.cpp
-    ui/dsdparamdialog.cpp
-    ui/extractdialog.cpp
+    ui/playerbar.cpp
+    ui/primarybutton.cpp
+    ui/queuepage.cpp
+    ui/selectionpage.cpp
+    ui/sidebar.cpp
+    ui/slimbar.cpp
+    ui/soundmenus.cpp
+    ui/tableparts.cpp
+    ui/taskdetails.cpp
+    ui/textblock.cpp
+    ui/textline.cpp
+    ui/tones.cpp
+    ui/tracktable.cpp
 )
+if(BUILD_PS3DRIVE)
+    list(APPEND NEXUS_UI_SOURCES ui/opendiscdialog.cpp)
+endif()
 
 set(NEXUS_SERVICES_SOURCES
     services/applog.cpp
-    services/paths.cpp
-    services/constants.cpp
-    services/xmllookuptable.cpp
-    services/notification.cpp
-    services/notificationservice.cpp
-    services/notificationservice-qt.cpp
-    services/notificationservice-notifysend.cpp
     services/formatting.cpp
-    services/extensions.cpp
-)
-
-set(NEXUS_FORMS
-    ui/mainwindow.ui
-    ui/aboutdialog.ui
+    services/notifier.cpp
 )
 
 set(NEXUS_RESOURCES
-    images.qrc
+    resources.qrc
 )
 
 if(WIN32)
@@ -104,7 +111,6 @@ add_library(nexus-forge-objects OBJECT
     ${NEXUS_PLAYER_SOURCES}
     ${NEXUS_UI_SOURCES}
     ${NEXUS_SERVICES_SOURCES}
-    ${NEXUS_FORMS}
 )
 
 target_include_directories(nexus-forge-objects PUBLIC
@@ -129,7 +135,6 @@ target_link_libraries(nexus-forge-objects PUBLIC
 
 if(WIN32)
     target_link_libraries(nexus-forge-objects PUBLIC avrt ole32)
-    target_compile_definitions(nexus-forge-objects PUBLIC TOOLS_IN_DATA_PATH)
     # Set WIN32_EXECUTABLE for release builds (no console window)
     set_target_properties(nexus-forge PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release>)
 elseif(APPLE)
@@ -168,8 +173,6 @@ configure_version_header(
 )
 
 target_compile_definitions(nexus-forge-objects PUBLIC
-    OPERATION_TIMEOUT=30000
-    DEFAULT_THREAD_COUNT=1
     APP_NAME="Nexus Forge"
     APP_ORGANIZATION="nexus-forge"
 )

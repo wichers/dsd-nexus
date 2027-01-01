@@ -10,8 +10,8 @@
 
 
 #include "fixtures.h"
+#include "pipeline/conversionqueue.h"
 #include "services/applog.h"
-#include "ui/convertlist.h"
 
 extern "C" {
 #include <libsautil/log.h>
@@ -107,12 +107,12 @@ void TestAppLog::hasFailedConversions()
     const DsdPipeParameters param = task(*m_dir, writeDisc(*m_dir, "gone.iso"), DSD_FORMAT_DSF);
     QVERIFY(QFile::remove(param.source));
     AppLog::open();
-    ConvertList list;
-    list.addTasks({param});
-    QSignalSpy stopped(&list, &ConvertList::stopped);
-    list.start();
+    ConversionQueue queue;
+    queue.add({param});
+    QSignalSpy stopped(&queue, &ConversionQueue::stopped);
+    queue.start();
     QVERIFY(stopped.count() == 1 || stopped.wait(60000));
-    QCOMPARE(list.countWithStatus(ConversionTask::Failed), 1);
+    QCOMPARE(queue.countOf(ConversionTask::Failed), 1);
     QVERIFY(contents(AppLog::path()).contains("gone.iso failed: "));
 }
 

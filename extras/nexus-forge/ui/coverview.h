@@ -16,8 +16,8 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef WIDGETS_COVERVIEW_H
-#define WIDGETS_COVERVIEW_H
+#ifndef UI_COVERVIEW_H
+#define UI_COVERVIEW_H
 
 #include <QImage>
 #include <QWidget>
@@ -43,4 +43,4 @@ private:
     QImage m_image;
 };
 
-#endif // WIDGETS_COVERVIEW_H
+#endif // UI_COVERVIEW_H

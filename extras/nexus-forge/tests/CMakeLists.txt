@@ -30,14 +30,14 @@ get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(_qt_bin_dir "${_qmake}" DIRECTORY)
 
 function(add_forge_test name)
-    add_executable(${name} ${name}.cpp ${CMAKE_SOURCE_DIR}/extras/nexus-forge/images.qrc)
+    add_executable(${name} ${name}.cpp ${CMAKE_SOURCE_DIR}/extras/nexus-forge/resources.qrc)
     # Objects are only passed on by the library that is linked directly
     target_link_libraries(${name} PRIVATE nexus-forge-fixtures nexus-forge-objects)
     set_target_properties(${name} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests
     )
     add_test(NAME ${name} COMMAND ${name})
-    set(_env QT_QPA_PLATFORM=offscreen)
+    set(_env QT_QPA_PLATFORM=offscreen QT_MEDIA_BACKEND=none)   # As main() does
     if(ENABLE_ASAN)
         # See the tests of libdsdpipe. Qt and its libraries keep memory until the end.
         list(APPEND _env "ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=0")
@@ -56,9 +56,10 @@ add_forge_test(test_disclibrary)
 add_forge_test(test_disccopier)
 add_forge_test(test_discplayer)
 add_forge_test(test_progressstats)
-add_forge_test(test_convertlist)
-add_forge_test(test_addtaskdialog)
-add_forge_test(test_extractdialog)
+add_forge_test(test_conversionqueue)
+add_forge_test(test_icons)
+add_forge_test(test_queuepage)
+add_forge_test(test_mainwindow)
 add_forge_test(test_audiooutput)
 add_forge_test(test_audioqueue)
 add_forge_test(test_dsdfeed)

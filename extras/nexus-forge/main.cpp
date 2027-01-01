@@ -1,59 +1,35 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * Based on MystiQ by Maikel Llamaret Heredia (GPLv3)
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
 #include <QApplication>
-#include <QStyleFactory>
-#include <QDebug>
-#include <QDir>
 #include <QSettings>
-#include <QMessageBox>
+#include <QStyle>
+
 #include <clocale>
-#include "ui/mainwindow.h"
+
+#include <nexus-forge/version.h>
+
+#include "pipeline/session.h"
+#include "player/audiooutput.h"
 #include "services/applog.h"
-#include "services/paths.h"
-#include "services/notification.h"
-#include "services/constants.h"
-
-/**
- * @brief Load program constants from constants.xml resource.
- * @return true on success, false on failure
- */
-static bool load_constants()
-{
-    QString constant_xml_filename = QStringLiteral(":/other/constants.xml");
-
-    QFile constant_xml(constant_xml_filename);
-    constant_xml.open(QIODevice::ReadOnly);
-    if (!constant_xml.isOpen()) {
-        qCritical() << "Failed to read file: " << constant_xml_filename;
-        QMessageBox::critical(nullptr,
-                              QStringLiteral(APP_NAME),
-                              QStringLiteral("Cannot load %1. The program will exit now.")
-                                  .arg(constant_xml_filename));
-        return false;
-    }
-
-    qDebug() << "Reading file: " << constant_xml_filename;
-    if (!Constants::readFile(constant_xml)) {
-        QMessageBox::critical(nullptr,
-                              QStringLiteral(APP_NAME),
-                              QStringLiteral("%1 contains error(s). "
-                                  "Reinstall the application may solve the problem.")
-                                  .arg(constant_xml_filename));
-        return false;
-    }
-
-    return true;
-}
+#include "services/notifier.h"
+#include "ui/fusionstyle.h"
+#include "ui/mainwindow.h"
 
 int main(int argc, char *argv[])
 {
@@ -62,49 +38,40 @@ int main(int argc, char *argv[])
     qputenv("QT_MEDIA_BACKEND", "none");
 
     QApplication app(argc, argv);
-
-    // Qt takes over the number format of the system, but the libraries read and write numbers
-    // with a decimal point
-    std::setlocale(LC_NUMERIC, "C");
-
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+#ifdef Q_OS_WIN
+    const bool isFusion = true;     /* The style of Windows 10 has no dark colours */
+#else
+    const bool isFusion = app.style()->name().compare(QLatin1String("fusion"), Qt::CaseInsensitive) == 0;
 #endif
-
-    if (!load_constants()) {
-        app.exec();
-        return EXIT_FAILURE;
-    }
-
-    // Register QSettings information
+    if (isFusion)
+        app.setStyle(new FusionStyle);
     app.setOrganizationName(QStringLiteral(APP_ORGANIZATION));
     app.setApplicationName(QStringLiteral(APP_NAME));
+    app.setApplicationVersion(QStringLiteral(NEXUS_FORGE_VERSION_STRING));
+    app.setDesktopFileName(QStringLiteral("nexus-forge"));
+    QIcon icon;
+    for (const int size : {16, 32, 64, 128})
+        icon.addFile(QStringLiteral(":/app/icons/nexus_forge_%1x%1.png").arg(size));
+    app.setWindowIcon(icon);
+
+    /* Qt takes over the number format of the system, but the libraries read and write numbers
+       with a decimal point */
+    std::setlocale(LC_NUMERIC, "C");
+
     QSettings::setDefaultFormat(QSettings::IniFormat);
-    if (Constants::getBool("Portable")) {
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
-                           app.applicationDirPath());
-    }
     AppLog::open();
-    qDebug() << "Settings filename: " + QSettings().fileName();
-
-    Paths::setAppPath(app.applicationDirPath());
-
-    // Construct input file list from command line arguments
-    QStringList inputFiles(app.arguments());
-    inputFiles.removeFirst(); // exclude executable name
-
-    // Setup notification
-    Notification::init();
-    Notification::setType(Notification::TYPE_NOTIFYSEND);
-
-    // Create main window
-    MainWindow window(nullptr, inputFiles);
-    window.show();
-
-    int status = app.exec();
-
-    Notification::release();
+    int status = EXIT_SUCCESS;
+    {
+        QSettings settings;
+        DeviceOutput output;
+        Session session(output, settings);
+        Notifier notifier;
+        MainWindow window(session);
+        QObject::connect(&window, &MainWindow::notified, &notifier, &Notifier::show);
+        window.show();
+        window.openPaths(app.arguments().mid(1));
+        status = app.exec();
+    }
     AppLog::close();
-
     return status;
 }

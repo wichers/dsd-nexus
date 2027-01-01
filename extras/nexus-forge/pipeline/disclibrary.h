@@ -70,7 +70,7 @@ public:
 signals:
     /** @brief The albums that belong to the paths or disc; empty if a folder has none */
     void opened(const QList<int> &ids);
-    /** @brief A file turned out to be a track of an album that is open already */
+    /** @brief A file turned out to be a track of an album that is open. Its own entry goes away next. */
     void merged(int id, int intoId);
     /** @brief A drive or server will be read, so nothing else may use it */
     void sourceNeeded(const QString &source);

@@ -1,73 +1,96 @@
 /*
- * DSD Nexus - Qt6 frontend for DSD audio conversion
+ * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
+ * DSD-Nexus is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * DSD-Nexus is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <QtGlobal>
 #include "aboutdialog.h"
-#include "ui_aboutdialog.h"
+#include "bigtext.h"
+
 #include <nexus-forge/version.h>
 
-AboutDialog::AboutDialog(QWidget *parent) :
-    QDialog(parent),
-    ui(new Ui::AboutDialog)
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+namespace {
+
+constexpr int ICON_SIZE = 64;
+
+QString contentsOf(const QString &path)
 {
-    ui->setupUi(this);
-
-    QTextBrowser *info = ui->txtInfo;
-    QTextBrowser *license = ui->txtLicense;
-
-    info->setOpenExternalLinks(true);
-
-    info->setText(
-         "<h2>Nexus Forge " + QString("%1</h2>").arg(NEXUS_FORGE_VERSION_STRING)
-         + tr("Compiled with Qt %1").arg(QT_VERSION_STR)
-         + "<br><br>"
-         + tr("Nexus Forge is a Qt frontend for DSD audio conversion.")
-         + "<br>"
-         + tr("It supports SACD ISO, DSF, and DSDIFF formats with conversion "
-              "to WAV, FLAC, DSF, and DSDIFF output.")
-         + "<br><br>"
-         + tr("Based on libdsdpipe, libsacd, libdsdiff, libdsf, and libdsdpcm.")
-         + "<br><br>"
-         + tr("This program is free software; you can redistribute it and/or modify it "
-              "under the terms of the GNU General Public License version 3.")
-         );
-
-    license->setText(
-         "GNU General Public License version 3\n\n"
-         "This program is free software: you can redistribute it and/or modify "
-         "it under the terms of the GNU General Public License as published by "
-         "the Free Software Foundation, either version 3 of the License, or "
-         "(at your option) any later version.\n\n"
-         "This program is distributed in the hope that it will be useful, "
-         "but WITHOUT ANY WARRANTY; without even the implied warranty of "
-         "MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the "
-         "GNU General Public License for more details.\n\n"
-         "You should have received a copy of the GNU General Public License "
-         "along with this program. If not, see <https://www.gnu.org/licenses/>."
-         );
-
-    // Set background color to match window
-    QPalette p = info->palette();
-    p.setColor(QPalette::Base, this->palette().color(QPalette::Window));
-    info->setPalette(p);
-    info->setFrameShape(QTextBrowser::NoFrame);
-    license->setPalette(p);
-    license->setFrameShape(QTextBrowser::NoFrame);
-
-    info->setMinimumSize(440, 260);
-    this->adjustSize();
-    this->setMinimumSize(this->size());
-    this->setMaximumSize(this->size());
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qWarning("\"%s\" is missing", qUtf8Printable(path));
+        return QString();
+    }
+    return QString::fromUtf8(file.readAll());
 }
 
-AboutDialog::~AboutDialog()
+} // namespace
+
+AboutDialog::AboutDialog(QWidget *parent)
+    : QDialog(parent)
 {
-    delete ui;
+    setWindowTitle(tr("About Nexus Forge"));
+
+    auto *icon = new QLabel(this);
+    icon->setPixmap(windowIcon().pixmap(QSize(ICON_SIZE, ICON_SIZE), devicePixelRatio()));
+    auto *name = new QLabel(tr("Nexus Forge %1").arg(QStringLiteral(NEXUS_FORGE_VERSION_STRING)), this);
+    name->setFont(bigText(name->font(), 1.5));
+    name->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *text = new QLabel(
+        tr("Plays SACD images, DSF and DSDIFF files, converts them to DSF, DSDIFF, WAV and FLAC, and copies "
+           "SACDs to ISO files. Part of <a href=\"%1\">DSD Nexus</a>.")
+            .arg(QStringLiteral("https://github.com/wichers/dsd-nexus")), this);
+    text->setWordWrap(true);
+    text->setOpenExternalLinks(true);
+
+    const auto addLicence = [this](QTabWidget *tabs, const QString &title, const QString &path) {
+        auto *view = new QPlainTextEdit(contentsOf(path), this);
+        view->setReadOnly(true);
+        tabs->addTab(view, title);
+    };
+    auto *licences = new QTabWidget(this);
+    addLicence(licences, tr("Nexus Forge"), QStringLiteral(":/licences/nexus-forge.txt"));
+    addLicence(licences, tr("QtAVPlayer"), QStringLiteral(":/licences/qtavplayer.txt"));
+    addLicence(licences, tr("Lucide icons"), QStringLiteral(":/licences/lucide.txt"));
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    QPushButton *aboutQt = buttons->addButton(tr("About Qt"), QDialogButtonBox::HelpRole);
+    aboutQt->setAutoDefault(false);
+    connect(aboutQt, &QPushButton::clicked, this, [this] { QMessageBox::aboutQt(this); });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    auto *texts = new QVBoxLayout();
+    texts->addWidget(name);
+    texts->addWidget(text);
+    auto *head = new QHBoxLayout();
+    head->setSpacing(18);
+    head->addWidget(icon, 0, Qt::AlignTop);
+    head->addLayout(texts, 1);
+    auto *layout = new QVBoxLayout(this);
+    layout->setSpacing(14);
+    layout->addLayout(head);
+    layout->addWidget(licences, 1);
+    layout->addWidget(buttons);
+    resize(600, 460);
 }

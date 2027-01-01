@@ -34,14 +34,16 @@ struct TrackInfo {
 struct AreaInfo {
     int channelType = 0;        ///< dsdpipe_channel_type_t
     int channels = 0;
-    QString speakers;           ///< Such as "Stereo" or "5.1"
+    QString speakers;           ///< Such as "Stereo", "5.1" or "5 channels"
     quint32 sampleRate = 0;
     bool dst = false;           ///< Compressed with DST
     double compression = 0.0;   ///< Uncompressed size divided by stored size, 0 if unknown
     QVector<TrackInfo> tracks;
 
     double seconds() const;
-    QString name() const;       ///< "Stereo" or "Multichannel"
+    /** @brief "Stereo" or "Multichannel" @param channelType dsdpipe_channel_type_t */
+    static QString nameOf(int channelType);
+    QString name() const { return nameOf(channelType); }
     QString rateName() const;   ///< "DSD64"
     QString summary() const;    ///< "2 ch, DSD64, DST 2.1:1, 5 tracks, 45:44"
 };

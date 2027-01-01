@@ -125,12 +125,15 @@ void DiscLibrary::openPaths(const QStringList &paths)
 
 void DiscLibrary::openDisc(const QString &source)
 {
-    /* Another disc can be in it since the last time */
     const auto album = std::find_if(m_albums.cbegin(), m_albums.cend(),
                                     [&](const Album &each) { return each.path() == source; });
-    const int id = album != m_albums.cend() ? album->id : add(source);
-    if (album != m_albums.cend())
-        readAgain(id);
+    int id = 0;
+    if (album == m_albums.cend()) {
+        id = add(source);
+    } else {
+        id = album->id;
+        readAgain(id);      /* Another disc can be in it since the last time */
+    }
     emit opened({id});
 }
 
@@ -238,10 +241,10 @@ bool DiscLibrary::mergeIntoAlbum(int row)
     if (album->thumbnail.isNull())
         album->thumbnail = track.thumbnail;
 
+    emit merged(track.id, id);
     beginRemoveRows({}, row, row);
     m_albums.removeAt(row);
     endRemoveRows();
-    emit merged(track.id, id);
     notify(id);
     return true;
 }

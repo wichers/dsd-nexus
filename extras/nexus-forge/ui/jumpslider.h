@@ -16,8 +16,8 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef WIDGETS_JUMPSLIDER_H
-#define WIDGETS_JUMPSLIDER_H
+#ifndef UI_JUMPSLIDER_H
+#define UI_JUMPSLIDER_H
 
 #include <QSlider>
 
@@ -46,4 +46,4 @@ private:
     Handle m_handle;
 };
 
-#endif // WIDGETS_JUMPSLIDER_H
+#endif // UI_JUMPSLIDER_H

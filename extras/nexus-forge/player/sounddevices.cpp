@@ -149,9 +149,5 @@ QString SoundDevices::formatText() const
         rate = tr("%1 (DoP)").arg(Formatting::dsdRate(format.sampleRate));
     else
         rate = tr("%1 (native)").arg(Formatting::dsdRate(format.sampleRate));
-    if (m_player.isMixedDown())
-        return tr("%1, mixed down to stereo").arg(rate);
-    if (format.channels == 2)
-        return tr("%1, stereo").arg(rate);
-    return tr("%1, %2 channels").arg(rate).arg(format.channels);
+    return m_player.isMixedDown() ? tr("%1, mixed down to stereo").arg(rate) : rate;
 }

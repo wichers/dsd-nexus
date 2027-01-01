@@ -43,7 +43,7 @@ struct Disc {
     bool loud = false;              ///< The largest signal that DSD can hold, and not LEVEL
 };
 
-/** @brief Use settings and program constants of the test, not those of the user */
+/** @brief Use settings of the test, not those of the user */
 void useSettings(const QTemporaryDir &dir);
 
 /** @brief Write an image; its tracks are named "Track 1" and so on */

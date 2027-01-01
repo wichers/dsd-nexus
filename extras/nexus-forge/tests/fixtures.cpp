@@ -10,7 +10,6 @@
 
 #include "fixtures.h"
 #include "pipeline/dsdworker.h"
-#include "services/constants.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -112,10 +111,6 @@ void Fixtures::useSettings(const QTemporaryDir &dir)
 
     /* Files are sorted as in this language; the C locale of a build server has no such order */
     QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
-
-    QFile constants(QStringLiteral(":/other/constants.xml"));
-    if (!constants.open(QIODevice::ReadOnly) || !Constants::readFile(constants))
-        qFatal("The constants cannot be read");
 }
 
 QString Fixtures::writeDisc(const QTemporaryDir &dir, const QString &name, const Disc &disc)

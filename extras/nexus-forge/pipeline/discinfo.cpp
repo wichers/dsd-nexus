@@ -53,6 +53,12 @@ double dsdBytes(const AreaInfo &area)
     return area.seconds() * area.sampleRate / 8.0 * area.channels;
 }
 
+/** @param name From the libraries, which have this word for a disc that does not tell */
+QString speakersOf(const char *name, int channels)
+{
+    return qstrcmp(name, "Unknown") == 0 ? Text::tr("%1 channels").arg(channels) : QString::fromUtf8(name);
+}
+
 /* === SACD === */
 
 QString albumText(sacd_t *reader, album_text_type_t type)
@@ -103,7 +109,7 @@ bool readArea(sacd_t *reader, channel_t type, AreaInfo *area)
     area->channelType = (type == MULTI_CHANNEL) ? DSDPIPE_CHANNEL_MULTICHANNEL
                                                 : DSDPIPE_CHANNEL_STEREO;
     area->channels = channels;
-    area->speakers = QString::fromUtf8(sacd_get_speaker_config_string(reader));
+    area->speakers = speakersOf(sacd_get_speaker_config_string(reader), channels);
     area->sampleRate = rate;
     area->dst = (format == FRAME_FORMAT_DST);
 
@@ -273,7 +279,7 @@ DiscInfo readAudioFile(const QString &path, dsdpipe_source_type_t type, QString 
     area.channelType = (format.channel_count > 2) ? DSDPIPE_CHANNEL_MULTICHANNEL
                                                   : DSDPIPE_CHANNEL_STEREO;
     area.channels = format.channel_count;
-    area.speakers = QString::fromUtf8(dsdpipe_get_speaker_config_string(&format));
+    area.speakers = speakersOf(dsdpipe_get_speaker_config_string(&format), area.channels);
     area.sampleRate = format.sample_rate;
     area.dst = (format.type == DSDPIPE_FORMAT_DST);
 
@@ -316,7 +322,7 @@ double AreaInfo::seconds() const
     return total;
 }
 
-QString AreaInfo::name() const
+QString AreaInfo::nameOf(int channelType)
 {
     return channelType == DSDPIPE_CHANNEL_MULTICHANNEL ? Text::tr("Multichannel")
                                                        : Text::tr("Stereo");
