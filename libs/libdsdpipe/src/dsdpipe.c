@@ -219,7 +219,9 @@ dsdpipe_t *dsdpipe_create(void)
     pipe->pcm_quality = DSDPIPE_PCM_QUALITY_NORMAL;
     pipe->pcm_volume = DSDPIPE_PCM_DEFAULT_VOLUME;
     pipe->pcm_use_fp64 = false;
-    pipe->track_filename_format = DSDPIPE_TRACK_NUM_TITLE;  /* Default format */
+    dsdpipe_set_track_filename_format(pipe, DSDPIPE_TRACK_NUM_TITLE);
+    sa_strlcpy(pipe->edit_master_mask, DSDPIPE_DEFAULT_EDIT_MASTER_MASK,
+               sizeof(pipe->edit_master_mask));
     pipe->id3_version = DSDPIPE_DEFAULT_ID3_VERSION;
 
     /* Initialize track selection */
@@ -708,6 +710,17 @@ static dsdpipe_sink_t *dsdpipe_alloc_metadata_sink(dsdpipe_t *pipe, const char *
     return sink;
 }
 
+/** What a sink that is added now calls its files */
+static dsdpipe_sink_names_t get_sink_names(const dsdpipe_t *pipe, dsdpipe_name_type_t type)
+{
+    dsdpipe_sink_names_t names = {.type = type};
+
+    sa_strlcpy(names.mask, type == DSDPIPE_NAME_TRACK ? pipe->track_mask : pipe->edit_master_mask,
+               sizeof(names.mask));
+    names.area = dsdpipe_get_area_name(&pipe->source.format);
+    return names;
+}
+
 int dsdpipe_add_sink_dsf(dsdpipe_t *pipe, const char *output_path, bool write_id3)
 {
     if (!pipe || !output_path) {
@@ -717,7 +730,7 @@ int dsdpipe_add_sink_dsf(dsdpipe_t *pipe, const char *output_path, bool write_id
     dsdpipe_sink_config_t config = {0};
     config.type = DSDPIPE_SINK_DSF;
     config.path = (char *)output_path;
-    config.track_filename_format = pipe->track_filename_format;
+    config.names = get_sink_names(pipe, DSDPIPE_NAME_TRACK);
     config.opts.dsf.id3_version = write_id3 ? pipe->id3_version : 0;
     config.opts.dsf.no_padding = pipe->dsf_no_padding;
 
@@ -736,7 +749,8 @@ int dsdpipe_add_sink_dsdiff(dsdpipe_t *pipe, const char *output_path,
     dsdpipe_sink_config_t config = {0};
     config.type = edit_master ? DSDPIPE_SINK_DSDIFF_EDIT : DSDPIPE_SINK_DSDIFF;
     config.path = (char *)output_path;
-    config.track_filename_format = pipe->track_filename_format;
+    config.names = get_sink_names(pipe, edit_master ? DSDPIPE_NAME_EDIT_MASTER
+                                                    : DSDPIPE_NAME_TRACK);
     config.opts.dsdiff.write_dst = write_dst;
     config.opts.dsdiff.edit_master = edit_master;
     config.opts.dsdiff.id3_version = write_id3 ? pipe->id3_version : 0;
@@ -769,7 +783,7 @@ int dsdpipe_add_sink_wav(dsdpipe_t *pipe, const char *output_path,
     dsdpipe_sink_config_t config = {0};
     config.type = DSDPIPE_SINK_WAV;
     config.path = (char *)output_path;
-    config.track_filename_format = pipe->track_filename_format;
+    config.names = get_sink_names(pipe, DSDPIPE_NAME_TRACK);
     config.opts.wav.bit_depth = bit_depth;
     config.opts.wav.sample_rate = sample_rate;
 
@@ -807,7 +821,7 @@ int dsdpipe_add_sink_flac(dsdpipe_t *pipe, const char *output_path,
     dsdpipe_sink_config_t config = {0};
     config.type = DSDPIPE_SINK_FLAC;
     config.path = (char *)output_path;
-    config.track_filename_format = pipe->track_filename_format;
+    config.names = get_sink_names(pipe, DSDPIPE_NAME_TRACK);
     config.opts.flac.bit_depth = bit_depth;
     config.opts.flac.compression = compression;
 
@@ -858,8 +872,8 @@ static int dsdpipe_add_cue(dsdpipe_t *pipe, const char *output_path,
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    int result = dsdpipe_sink_cue_create(sink, audio_filename, track_extension,
-                                         pipe->track_filename_format);
+    const dsdpipe_sink_names_t names = get_sink_names(pipe, DSDPIPE_NAME_TRACK);
+    int result = dsdpipe_sink_cue_create(sink, audio_filename, track_extension, &names);
     return dsdpipe_add_sink(pipe, sink, result, "CUE sheet");
 }
 
@@ -889,8 +903,8 @@ int dsdpipe_add_sink_id3(dsdpipe_t *pipe, const char *output_path, bool per_trac
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
 
-    int result = dsdpipe_sink_id3_create(sink, per_track, pipe->track_filename_format,
-                                         pipe->id3_version);
+    const dsdpipe_sink_names_t names = get_sink_names(pipe, DSDPIPE_NAME_TRACK);
+    int result = dsdpipe_sink_id3_create(sink, per_track, &names, pipe->id3_version);
     return dsdpipe_add_sink(pipe, sink, result, "ID3");
 }
 
@@ -1097,6 +1111,7 @@ int dsdpipe_set_track_filename_format(dsdpipe_t *pipe,
     }
 
     pipe->track_filename_format = format;
+    sa_strlcpy(pipe->track_mask, dsdpipe_get_track_format_mask(format), sizeof(pipe->track_mask));
     return DSDPIPE_OK;
 }
 
@@ -1107,6 +1122,32 @@ dsdpipe_track_format_t dsdpipe_get_track_filename_format(dsdpipe_t *pipe)
     }
 
     return pipe->track_filename_format;
+}
+
+static int set_name_mask(dsdpipe_t *pipe, dsdpipe_name_type_t type, const char *mask,
+                         char *pipe_mask, size_t size)
+{
+    if (dsdpipe_check_name_mask(type, mask, NULL, 0) != DSDPIPE_MASK_OK) {
+        dsdpipe_set_error(pipe, DSDPIPE_ERROR_INVALID_ARG, "Invalid mask for the names of files: %s",
+                          mask ? mask : "(none)");
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+    sa_strlcpy(pipe_mask, mask, size);
+    return DSDPIPE_OK;
+}
+
+int dsdpipe_set_track_name_mask(dsdpipe_t *pipe, const char *mask)
+{
+    return pipe ? set_name_mask(pipe, DSDPIPE_NAME_TRACK, mask, pipe->track_mask,
+                                sizeof(pipe->track_mask))
+                : DSDPIPE_ERROR_INVALID_ARG;
+}
+
+int dsdpipe_set_edit_master_mask(dsdpipe_t *pipe, const char *mask)
+{
+    return pipe ? set_name_mask(pipe, DSDPIPE_NAME_EDIT_MASTER, mask, pipe->edit_master_mask,
+                                sizeof(pipe->edit_master_mask))
+                : DSDPIPE_ERROR_INVALID_ARG;
 }
 
 /*============================================================================

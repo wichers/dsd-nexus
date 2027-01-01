@@ -369,12 +369,34 @@ typedef struct dsdpipe_sink_ops_s {
 } dsdpipe_sink_ops_t;
 
 /**
+ * @brief How a sink names its files
+ */
+typedef struct dsdpipe_sink_names_s {
+    dsdpipe_name_type_t type;       /**< Track or edit master */
+    char mask[DSDPIPE_MAX_NAME_MASK + 1];
+    const char *area;               /**< Static string, or NULL */
+} dsdpipe_sink_names_t;
+
+/**
+ * @brief Path of a file of a sink
+ *
+ * @param folder   Folder of the file, or NULL for only its name
+ * @param metadata Of the track, or of the album for an edit master; NULL if unknown
+ * @return Path to free with sa_free(), or NULL if memory runs out
+ */
+char *dsdpipe_make_sink_path(const char *folder, const dsdpipe_sink_names_t *names,
+                             const dsdpipe_metadata_t *metadata, const char *extension);
+
+/** @brief Mask that gives the names of a format */
+const char *dsdpipe_get_track_format_mask(dsdpipe_track_format_t format);
+
+/**
  * @brief Sink configuration
  */
 typedef struct dsdpipe_sink_config_s {
     dsdpipe_sink_type_t type;      /**< Sink type */
     char *path;                     /**< Output path (NULL = stdout) */
-    dsdpipe_track_format_t track_filename_format; /**< Track filename format */
+    dsdpipe_sink_names_t names;     /**< Of the files */
     union {
         struct {
             int id3_version;        /**< Of the ID3 tags, 0 for none */
@@ -543,7 +565,9 @@ struct dsdpipe_s {
     struct dsdpipe_loudness_s *loudness; /**< Present during a run that needs it */
 
     /* Filename generation settings */
-    dsdpipe_track_format_t track_filename_format;  /**< Track filename format */
+    dsdpipe_track_format_t track_filename_format;  /**< The last one that was set */
+    char track_mask[DSDPIPE_MAX_NAME_MASK + 1];
+    char edit_master_mask[DSDPIPE_MAX_NAME_MASK + 1];
 
     bool dsf_no_padding;            /**< Applied to every DSF sink that is added */
     int id3_version;                /**< Applied to every sink with ID3 tags that is added */
@@ -754,16 +778,16 @@ int dsdpipe_sink_xml_create(dsdpipe_sink_t *sink);
  *
  * @param audio_filename  File with all tracks, or NULL
  * @param track_extension Extension of the files with one track each, or NULL
- * @param format          Names of the files with one track each
+ * @param names           Of the files with one track each
  */
 int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename,
-                            const char *track_extension, dsdpipe_track_format_t format);
+                            const char *track_extension, const dsdpipe_sink_names_t *names);
 
 /**
  * @brief Create ID3 tag file sink
  */
 int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track,
-                            dsdpipe_track_format_t name_format, int version);
+                            const dsdpipe_sink_names_t *names, int version);
 
 /**
  * @brief As dsdpipe_id3_render(), with a choice of the version

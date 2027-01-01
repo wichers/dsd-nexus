@@ -837,7 +837,7 @@ static void test_wav_container_for_the_length(void **state)
     } tracks[] = {{1800, "RIFF"}, {2040, "RF64"}, {20000, "RF64"}};
     const dsdpipe_sink_config_t config = {
         .type = DSDPIPE_SINK_WAV, .path = (char *)"out",
-        .track_filename_format = DSDPIPE_TRACK_NUM_ONLY,
+        .names = {.type = DSDPIPE_NAME_TRACK, .mask = "%track%"},
         .opts.wav = {.bit_depth = 32}
     };
     const dsdpipe_format_t format = {

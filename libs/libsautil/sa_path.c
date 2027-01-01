@@ -337,6 +337,26 @@ char *sa_unique_path(const char *dir, const char *filename, const char *extensio
     return NULL;
 }
 
+char *sa_unique_folder(const char *dir, const char *folder)
+{
+    char *parent = sa_strdup(dir && *dir ? dir : ".");
+    char *path;
+    const char *slash;
+
+    while (parent && folder && (slash = strchr(folder, '/')) != NULL) {
+        char *name = sa_strndup(folder, (size_t)(slash - folder));
+        char *next = name ? sa_make_path(parent, NULL, name, NULL) : NULL;
+
+        sa_free(name);
+        sa_free(parent);
+        parent = next;
+        folder = slash + 1;
+    }
+    path = parent ? sa_unique_path(parent, folder, NULL) : NULL;
+    sa_free(parent);
+    return path;
+}
+
 /** Trim spaces and dots around one component, except in "." and "..". Returns its new length. */
 static size_t trim_component(char *s, size_t len)
 {

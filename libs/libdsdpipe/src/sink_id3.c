@@ -30,7 +30,7 @@
 typedef struct dsdpipe_sink_id3_ctx_s {
     char *path;
     bool per_track;
-    dsdpipe_track_format_t name_format;
+    dsdpipe_sink_names_t names;
     int version;
     bool written;               /**< The single file is complete */
 } dsdpipe_sink_id3_ctx_t;
@@ -96,7 +96,7 @@ static int id3_sink_track_start(void *ctx, uint8_t track_number,
                                 const dsdpipe_metadata_t *metadata)
 {
     dsdpipe_sink_id3_ctx_t *id3_ctx = ctx;
-    char *name, *path;
+    char *path;
     int result;
 
     if (!id3_ctx || !id3_ctx->path || !metadata) {
@@ -111,14 +111,12 @@ static int id3_sink_track_start(void *ctx, uint8_t track_number,
         return write_tag(id3_ctx->path, metadata, track_number, id3_ctx->version);
     }
 
-    name = dsdpipe_get_track_filename(metadata, id3_ctx->name_format);
-    path = name ? sa_make_path(id3_ctx->path, NULL, name, "id3") : NULL;
+    path = dsdpipe_make_sink_path(id3_ctx->path, &id3_ctx->names, metadata, "id3");
     result = path ? write_tag(path, metadata, dsdpipe_number_in_album(metadata, track_number),
                               id3_ctx->version)
                   : DSDPIPE_ERROR_OUT_OF_MEMORY;
 
     sa_free(path);
-    sa_free(name);
     return result;
 }
 
@@ -166,7 +164,7 @@ static const dsdpipe_sink_ops_t s_id3_sink_ops = {
 };
 
 int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track,
-                            dsdpipe_track_format_t name_format, int version)
+                            const dsdpipe_sink_names_t *names, int version)
 {
     dsdpipe_sink_id3_ctx_t *ctx;
 
@@ -180,7 +178,7 @@ int dsdpipe_sink_id3_create(dsdpipe_sink_t *sink, bool per_track,
     }
 
     ctx->per_track = per_track;
-    ctx->name_format = name_format;
+    ctx->names = *names;
     ctx->version = version;
 
     sink->type = DSDPIPE_SINK_ID3;

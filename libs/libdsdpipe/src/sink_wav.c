@@ -49,7 +49,7 @@ typedef struct dsdpipe_sink_wav_ctx_s {
     /* Configuration */
     char *base_path;            /**< Base output path (without extension) */
     int bit_depth;              /**< Requested output bit depth (16, 24, 32) */
-    dsdpipe_track_format_t track_filename_format; /**< Track filename format */
+    dsdpipe_sink_names_t names; /**< Of the files */
 
     dsdpipe_format_t format;   /**< Format of the PCM frames to write */
 
@@ -83,32 +83,6 @@ static bool needs_rf64(const dsdpipe_sink_wav_ctx_t *ctx, const dsdpipe_metadata
                                     (ctx->bit_depth / 8);
 
     return metadata && metadata->duration_seconds * bytes_per_second > WAV_SINK_MAX_RIFF_AUDIO;
-}
-
-/*============================================================================
- * Helper: Generate unique track filename
- *============================================================================*/
-
-static char *generate_track_filename(const char *base_path,
-                                     const dsdpipe_metadata_t *metadata,
-                                     dsdpipe_track_format_t format)
-{
-    if (!base_path) {
-        return NULL;
-    }
-
-    char *track_name = dsdpipe_get_track_filename(metadata, format);
-    if (!track_name) {
-        uint8_t track_num = metadata ? metadata->track_number : 0;
-        track_name = sa_asprintf("%02u", track_num);
-        if (!track_name) {
-            return NULL;
-        }
-    }
-
-    char *full_path = sa_make_path(base_path, NULL, track_name, "wav");
-    sa_free(track_name);
-    return full_path;
 }
 
 /**
@@ -254,8 +228,8 @@ static int wav_sink_track_start(void *ctx, uint8_t track_number,
     wav_ctx->dither = (dsdpipe_dither_t){0};
 
     /* Generate unique output filename for this track */
-    char *output_path = generate_track_filename(wav_ctx->base_path, metadata,
-                                                wav_ctx->track_filename_format);
+    char *output_path = dsdpipe_make_sink_path(wav_ctx->base_path, &wav_ctx->names, metadata,
+                                               "wav");
     if (!output_path) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
@@ -416,7 +390,7 @@ int dsdpipe_sink_wav_create(dsdpipe_sink_t **sink,
     }
 
     ctx->bit_depth = config->opts.wav.bit_depth;
-    ctx->track_filename_format = config->track_filename_format;
+    ctx->names = config->names;
 
     new_sink->type = DSDPIPE_SINK_WAV;
     new_sink->ops = &s_wav_sink_ops;

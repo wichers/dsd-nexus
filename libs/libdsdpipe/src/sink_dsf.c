@@ -37,7 +37,7 @@ typedef struct dsdpipe_sink_dsf_ctx_s {
     /* Configuration */
     char *base_path;                    /**< Base output path */
     int id3_version;                     /**< Of the ID3 tags, 0 for none */
-    dsdpipe_track_format_t track_filename_format; /**< Track filename format */
+    dsdpipe_sink_names_t names;         /**< Of the files */
     bool no_padding;                    /**< Move an incomplete block group to the next track */
 
     /* Current state */
@@ -82,39 +82,6 @@ static uint32_t get_dsf_channel_type(uint16_t channel_count)
         case 6:  return DSF_CHANNEL_TYPE_5_1_CHANNELS;
         default: return channel_count;
     }
-}
-
-/**
- * @brief Generate output filename for a track
- *
- * Uses dsdpipe_get_track_filename() for the name and sa_make_path()
- * to construct the filesystem path.
- *
- * @param base_path Base output directory
- * @param metadata Track metadata (may be NULL)
- * @param format Track filename format
- * @return Allocated filename string, or NULL on error
- */
-static char *generate_track_filename(const char *base_path,
-                                     const dsdpipe_metadata_t *metadata,
-                                     dsdpipe_track_format_t format)
-{
-    if (!base_path) {
-        return NULL;
-    }
-
-    char *track_name = dsdpipe_get_track_filename(metadata, format);
-    if (!track_name) {
-        uint8_t track_num = metadata ? metadata->track_number : 0;
-        track_name = sa_asprintf("%02u", track_num);
-        if (!track_name) {
-            return NULL;
-        }
-    }
-
-    char *full_path = sa_make_path(base_path, NULL, track_name, "dsf");
-    sa_free(track_name);
-    return full_path;
 }
 
 static int write_audio(dsdpipe_sink_dsf_ctx_t *dsf_ctx, const uint8_t *data, size_t size)
@@ -306,8 +273,7 @@ static int dsf_sink_track_start(void *ctx, uint8_t track_number,
     dsf_ctx->current_track = track_number;
 
     /* Generate output filename */
-    filename = generate_track_filename(dsf_ctx->base_path, metadata,
-                                       dsf_ctx->track_filename_format);
+    filename = dsdpipe_make_sink_path(dsf_ctx->base_path, &dsf_ctx->names, metadata, "dsf");
     if (!filename) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
@@ -499,7 +465,7 @@ int dsdpipe_sink_dsf_create(dsdpipe_sink_t **sink,
 
     /* Store configuration */
     ctx->id3_version = config->opts.dsf.id3_version;
-    ctx->track_filename_format = config->track_filename_format;
+    ctx->names = config->names;
     ctx->no_padding = config->opts.dsf.no_padding;
 
     /* Initialize metadata structures */

@@ -154,6 +154,38 @@ typedef enum dsdpipe_track_format_e {
     DSDPIPE_TRACK_NUM_ARTIST_TITLE /**< Number, artist, title: "01 - Artist - Title" */
 } dsdpipe_track_format_t;
 
+/**
+ * @brief What a mask names, see dsdpipe_make_name()
+ */
+typedef enum dsdpipe_name_type_e {
+    DSDPIPE_NAME_ALBUM_FOLDER = 0, /**< Folder of an album, or several folders in each other */
+    DSDPIPE_NAME_TRACK,            /**< File with one track, without extension */
+    DSDPIPE_NAME_EDIT_MASTER       /**< Edit master, without extension */
+} dsdpipe_name_type_t;
+
+/**
+ * @brief What is wrong with a mask
+ */
+typedef enum dsdpipe_mask_problem_e {
+    DSDPIPE_MASK_OK = 0,
+    DSDPIPE_MASK_EMPTY,            /**< There is nothing in it that gives a name */
+    DSDPIPE_MASK_TOO_LONG,         /**< Longer than DSDPIPE_MAX_NAME_MASK */
+    DSDPIPE_MASK_UNKNOWN_VARIABLE, /**< A variable does not exist */
+    DSDPIPE_MASK_TRACK_VARIABLE,   /**< A variable is only for the names of tracks */
+    DSDPIPE_MASK_NO_TRACK,         /**< %track% is missing, so two tracks could get one name */
+    DSDPIPE_MASK_HAS_FOLDER        /**< Only the mask of an album folder can have folders */
+} dsdpipe_mask_problem_t;
+
+/** @brief Longest mask in bytes, without the null */
+#define DSDPIPE_MAX_NAME_MASK 255
+
+/** @name Masks that applications start with
+ * @{ */
+#define DSDPIPE_DEFAULT_ALBUM_MASK       "%albumartist% - %album%"
+#define DSDPIPE_DEFAULT_TRACK_MASK       "%track% - %artist% - %title%"
+#define DSDPIPE_DEFAULT_EDIT_MASTER_MASK "%albumartist% - %album%"
+/** @} */
+
 /*============================================================================
  * Audio Format Descriptor
  *============================================================================*/
@@ -844,6 +876,27 @@ int DSDPIPE_API dsdpipe_set_track_filename_format(dsdpipe_t *pipe,
  */
 dsdpipe_track_format_t DSDPIPE_API dsdpipe_get_track_filename_format(dsdpipe_t *pipe);
 
+/**
+ * @brief Name the files with one track each after a mask
+ *
+ * In place of dsdpipe_set_track_filename_format(); the last of the two calls counts. Applies to
+ * the outputs that are added after this call. %area% is that of the source, so set the source
+ * before adding them.
+ *
+ * @param pipe Pipeline handle
+ * @param mask See dsdpipe_make_name()
+ * @return DSDPIPE_OK on success, DSDPIPE_ERROR_INVALID_ARG if dsdpipe_check_name_mask() finds a
+ *         problem
+ */
+int DSDPIPE_API dsdpipe_set_track_name_mask(dsdpipe_t *pipe, const char *mask);
+
+/**
+ * @brief Name edit masters after a mask
+ *
+ * As dsdpipe_set_track_name_mask(). Default is DSDPIPE_DEFAULT_EDIT_MASTER_MASK.
+ */
+int DSDPIPE_API dsdpipe_set_edit_master_mask(dsdpipe_t *pipe, const char *mask);
+
 /*============================================================================
  * Progress and Execution
  *============================================================================*/
@@ -1136,6 +1189,74 @@ void DSDPIPE_API dsdpipe_metadata_enumerate_tags(const dsdpipe_metadata_t *metad
  * @return Number of tags
  */
 size_t DSDPIPE_API dsdpipe_metadata_tag_count(const dsdpipe_metadata_t *metadata);
+
+/**
+ * @brief Make the name of a folder or file from metadata and a mask
+ *
+ * A mask is text with variables, such as "%albumartist%/%album% (%year%)".
+ *
+ * | Masks       | Variables                                                                |
+ * |-------------|--------------------------------------------------------------------------|
+ * | All         | %albumartist% %album% %year% %catalog% %disc% %genre% %publisher% %area% |
+ * | Tracks only | %track% %totaltracks% %title% %artist% %composer% %lyricist% %isrc%      |
+ *
+ * - A folder, a pair of brackets, or a piece between " - " whose variables are all empty is
+ *   left out. %disc% is empty for an album of one disc.
+ * - "/" and "\" separate folders in the mask of an album folder. In the value of a variable
+ *   they become "_", like other characters that a file name cannot have.
+ * - %artist% is the album artist if the track has no performer. Of several artists, the first is
+ *   used.
+ * - %title% of a track without one is "Track 1" and so on, unless %artist% names the track.
+ * - A disc of a set gets " (disc 1-2)" behind the name of its folder and edit master, unless the
+ *   mask has %disc%.
+ * - Long texts are shortened until each folder or file name fits on all systems.
+ * - A percent sign that does not belong to a variable is ordinary text.
+ *
+ * @param[in] type      What to name
+ * @param[in] mask      Mask in UTF-8
+ * @param[in] metadata  Of the track, or of the album
+ * @param[in] area      Value of %area%, see dsdpipe_get_area_name(), or NULL
+ *
+ * @return Name without extension, with "/" between folders. Free it with sa_free(). NULL if
+ *         memory runs out or dsdpipe_check_name_mask() finds a problem.
+ */
+DSDPIPE_API char *dsdpipe_make_name(dsdpipe_name_type_t type, const char *mask,
+                                    const dsdpipe_metadata_t *metadata, const char *area);
+
+/**
+ * @brief Find what is wrong with a mask
+ *
+ * @param[in]  type          What it names
+ * @param[in]  mask          Mask in UTF-8
+ * @param[out] variable      Receives the name of the variable that is the problem, without percent
+ *                           signs, or an empty string. Can be NULL.
+ * @param[in]  variable_size Size of the buffer
+ * @return DSDPIPE_MASK_OK if it can be used
+ */
+DSDPIPE_API dsdpipe_mask_problem_t dsdpipe_check_name_mask(dsdpipe_name_type_t type,
+                                                           const char *mask, char *variable,
+                                                           size_t variable_size);
+
+/**
+ * @brief List the variables of masks
+ *
+ * @param[in]  index      From 0
+ * @param[out] track_only Receives whether only the names of tracks can have it. Can be NULL.
+ * @return Name without percent signs, or NULL behind the last one
+ */
+DSDPIPE_API const char *dsdpipe_get_name_variable(size_t index, bool *track_only);
+
+/**
+ * @brief Whether a mask has a variable
+ * @param[in] name Without percent signs, in upper or lower case
+ */
+DSDPIPE_API bool dsdpipe_mask_has_variable(const char *mask, const char *name);
+
+/**
+ * @brief Value of %area% for audio of this format
+ * @return "Stereo", "Multi-channel", or NULL for other audio. Static string.
+ */
+DSDPIPE_API const char *dsdpipe_get_area_name(const dsdpipe_format_t *format);
 
 /**
  * @brief Generate a track filename from metadata

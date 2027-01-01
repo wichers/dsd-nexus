@@ -220,6 +220,31 @@ The SACD source reads the tags in `<image>.xml`, the [sidecar file](LIBSACDVFS.m
 | FLAC | `PICTURE` block |
 | WAV, XML, CUE, print | None |
 
+## Names of Folders and Files
+
+Names come from a mask, text with variables such as `%albumartist%/%album% (%year%)`. `dsdpipe_make_name()` in `dsdpipe.h`
+describes the variables and rules.
+
+```c
+dsdpipe_metadata_t album = {0};
+dsdpipe_format_t format;
+
+dsdpipe_get_album_metadata(pipe, &album);
+dsdpipe_get_source_format(pipe, &format);
+char *folder = dsdpipe_make_name(DSDPIPE_NAME_ALBUM_FOLDER, "%albumartist%/%album% (%year%)", &album,
+                                 dsdpipe_get_area_name(&format));
+dsdpipe_metadata_free(&album);
+
+dsdpipe_set_track_name_mask(pipe, "%track%. %title%");       // Files of the outputs that are added next
+dsdpipe_set_edit_master_mask(pipe, "%album% [%catalog%]");
+```
+
+- The pipeline names the files with one track and the Edit Masters. The application makes the folder, and the paths of the CUE sheet, XML file and disc log
+- `dsdpipe_check_name_mask()` tells what is wrong with a mask that a user typed. The other functions refuse such a mask
+- `dsdpipe_get_name_variable()` lists the variables, for a menu or a help text
+- The formats of `dsdpipe_set_track_filename_format()`, `dsdpipe_get_album_dir()` and `dsdpipe_get_album_path()` are fixed masks
+- Every output copies the mask when it is added (`dsdpipe_sink_names_t`), and a CUE sheet has the same names as the files
+
 ## Edit Master
 
 `dsdpipe_add_sink_dsdiff()` with `edit_master` writes an Edited Master of the DSDIFF 1.5 specification, chapter 4, which SACD authoring software such as Sadie can load.
@@ -306,6 +331,11 @@ int dsdpipe_set_keep_pauses(pipe, keep_pauses);
 int dsdpipe_select_tracks_str(pipe, "1-3,5,7-9");
 int dsdpipe_select_all_tracks(pipe);
 
+// Names, before adding the sinks
+int dsdpipe_set_track_name_mask(pipe, mask);
+int dsdpipe_set_track_filename_format(pipe, format);  // One of the fixed masks
+int dsdpipe_set_edit_master_mask(pipe, mask);
+
 // Sinks
 int dsdpipe_set_dsf_no_padding(pipe, no_padding);     // before adding the sink
 int dsdpipe_set_id3_version(pipe, version);           // 3 or 4, before adding the sink
@@ -344,6 +374,13 @@ int dsdpipe_get_album_metadata(pipe, metadata);
 int dsdpipe_get_track_metadata(pipe, track_number, metadata);
 int dsdpipe_metadata_set_picture(metadata, mime_type, data, size);
 void dsdpipe_metadata_free(metadata);
+
+// Masks
+char *dsdpipe_make_name(type, mask, metadata, area);  // Free with sa_free()
+dsdpipe_mask_problem_t dsdpipe_check_name_mask(type, mask, variable, variable_size);
+const char *dsdpipe_get_name_variable(index, track_only);
+bool dsdpipe_mask_has_variable(mask, name);
+const char *dsdpipe_get_area_name(format);
 ```
 
 ## Example Usage
@@ -383,6 +420,7 @@ libs/libdsdpipe/
     ├── track_select.c      # Track selection parsing
     ├── metadata.c          # Metadata utilities
     ├── metadata_tags.c     # Metadata tag storage
+    ├── names.c             # Names of folders and files from masks
     ├── cover_file.c        # Cover in a file next to the source
     ├── disc_log.c          # Results of the tracks as a text file
     ├── id3_parser.c        # ID3v2 tag to metadata

@@ -319,6 +319,21 @@ static void test_unique_path_numbers_existing_names(void **state)
 }
 #endif
 
+static void test_unique_folder_numbers_the_last_one(void **state)
+{
+    (void)state;
+
+    assert_path(sa_unique_folder("unique", "a/b"), "unique/a/b");
+    assert_int_equal(sa_mkdir_p("unique/a/b", NULL, 0755), 0);
+    assert_path(sa_unique_folder("unique", "a/b"), "unique/a/b (1)");
+    assert_path(sa_unique_folder("unique", "a/c"), "unique/a/c");
+    assert_path(sa_unique_folder("unique", "a"), "unique/a (1)");
+    assert_null(sa_unique_folder("unique", "a/"));
+    remove("unique/a/b");
+    remove("unique/a");
+    remove("unique");
+}
+
 static void test_same_file(void **state)
 {
     (void)state;
@@ -787,6 +802,7 @@ int main(void)
 #ifndef _WIN32
         cmocka_unit_test(test_unique_path_numbers_existing_names),
 #endif
+        cmocka_unit_test(test_unique_folder_numbers_the_last_one),
         cmocka_unit_test(test_same_file),
         cmocka_unit_test(test_mkdir_p_reports_failure),
 #ifndef _WIN32

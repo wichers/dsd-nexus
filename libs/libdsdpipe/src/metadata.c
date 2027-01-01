@@ -28,10 +28,6 @@
 
 #include <string.h>
 
-/* Internal maximum lengths for filename components */
-#define _MAX_ARTIST_COMPONENT_LEN  60
-#define _MAX_TITLE_COMPONENT_LEN   120
-
 /*============================================================================
  * String Utilities
  *============================================================================*/
@@ -417,7 +413,7 @@ size_t dsdpipe_metadata_tag_count(const dsdpipe_metadata_t *metadata)
 }
 
 /*============================================================================
- * Track Filename Generation
+ * Artist
  *============================================================================*/
 
 const char *dsdpipe_get_best_artist(const dsdpipe_metadata_t *metadata)
@@ -437,179 +433,6 @@ const char *dsdpipe_get_best_artist(const dsdpipe_metadata_t *metadata)
     }
 
     return NULL;
-}
-
-char *dsdpipe_get_track_filename(const dsdpipe_metadata_t *metadata,
-                                  dsdpipe_track_format_t format)
-{
-    if (!metadata) {
-        return NULL;
-    }
-
-    uint8_t track_num = metadata->track_number;
-
-    /* Simple case: track number only */
-    if (format == DSDPIPE_TRACK_NUM_ONLY) {
-        return sa_asprintf("%02u", track_num);
-    }
-
-    /* Get track title */
-    const char *raw_title = metadata->track_title;
-
-    /* Get performer for this track (with fallback) */
-    const char *raw_performer = NULL;
-    if (format == DSDPIPE_TRACK_NUM_ARTIST_TITLE) {
-        raw_performer = dsdpipe_get_best_artist(metadata);
-    }
-
-    /* Prepare sanitized components */
-    char title[_MAX_TITLE_COMPONENT_LEN + 1] = {0};
-    char performer[_MAX_ARTIST_COMPONENT_LEN + 1] = {0};
-
-    if (raw_title != NULL && raw_title[0] != '\0') {
-        sa_utf8_strlcpy(title, raw_title, sizeof(title));
-        sa_sanitize_filename(title, sizeof(title));
-    }
-
-    if (raw_performer != NULL && raw_performer[0] != '\0') {
-        sa_extract_first_token(performer, raw_performer, sizeof(performer), NULL);
-        sa_sanitize_filename(performer, sizeof(performer));
-    }
-
-    /* Build the filename */
-    char *result = NULL;
-
-    if (format == DSDPIPE_TRACK_NUM_ARTIST_TITLE &&
-        performer[0] != '\0' && title[0] != '\0') {
-        result = sa_asprintf("%02u - %s - %s", track_num, performer, title);
-    } else if (title[0] != '\0') {
-        result = sa_asprintf("%02u - %s", track_num, title);
-    } else if (performer[0] != '\0') {
-        result = sa_asprintf("%02u - %s", track_num, performer);
-    } else {
-        result = sa_asprintf("%02u - Track %u", track_num, track_num);
-    }
-
-    return result;
-}
-
-/*============================================================================
- * Album Directory/Path Generation
- *============================================================================*/
-
-char *dsdpipe_get_album_dir(const dsdpipe_metadata_t *metadata,
-                             dsdpipe_album_format_t format)
-{
-    if (!metadata) {
-        return NULL;
-    }
-
-    /* Prepare sanitized components */
-    char artist[_MAX_ARTIST_COMPONENT_LEN + 1] = {0};
-    char title[_MAX_TITLE_COMPONENT_LEN + 1] = {0};
-
-    /* Get album artist */
-    const char *raw_artist = metadata->album_artist;
-    if (raw_artist != NULL && raw_artist[0] != '\0') {
-        sa_extract_first_token(artist, raw_artist, sizeof(artist), NULL);
-        sa_sanitize_filename(artist, sizeof(artist));
-    }
-
-    /* Get album title */
-    const char *raw_title = metadata->album_title;
-    if (raw_title != NULL && raw_title[0] != '\0') {
-        sa_utf8_strlcpy(title, raw_title, sizeof(title));
-        sa_sanitize_filename(title, sizeof(title));
-    }
-
-    /* Build the directory name */
-    char *result = NULL;
-    char *base_name = NULL;
-
-    if (format == DSDPIPE_ALBUM_ARTIST_TITLE &&
-        artist[0] != '\0' && title[0] != '\0') {
-        base_name = sa_asprintf("%s - %s", artist, title);
-    } else if (title[0] != '\0') {
-        base_name = sa_asprintf("%s", title);
-    } else if (artist[0] != '\0') {
-        base_name = sa_asprintf("%s", artist);
-    } else {
-        base_name = sa_asprintf("Unknown Album");
-    }
-
-    if (!base_name) {
-        return NULL;
-    }
-
-    /* Append disc info for multi-disc sets */
-    if (metadata->disc_total > 1 && metadata->disc_number > 0) {
-        result = sa_asprintf("%s (disc %u-%u)", base_name,
-                             metadata->disc_number, metadata->disc_total);
-        sa_free(base_name);
-    } else {
-        result = base_name;
-    }
-
-    return result;
-}
-
-char *dsdpipe_get_album_path(const dsdpipe_metadata_t *metadata,
-                              dsdpipe_album_format_t format)
-{
-    if (!metadata) {
-        return NULL;
-    }
-
-    /* Prepare sanitized components */
-    char artist[_MAX_ARTIST_COMPONENT_LEN + 1] = {0};
-    char title[_MAX_TITLE_COMPONENT_LEN + 1] = {0};
-
-    /* Get album artist */
-    const char *raw_artist = metadata->album_artist;
-    if (raw_artist != NULL && raw_artist[0] != '\0') {
-        sa_extract_first_token(artist, raw_artist, sizeof(artist), NULL);
-        sa_sanitize_filename(artist, sizeof(artist));
-    }
-
-    /* Get album title */
-    const char *raw_title = metadata->album_title;
-    if (raw_title != NULL && raw_title[0] != '\0') {
-        sa_utf8_strlcpy(title, raw_title, sizeof(title));
-        sa_sanitize_filename(title, sizeof(title));
-    }
-
-    /* Build the base directory name */
-    char *base_name = NULL;
-
-    if (format == DSDPIPE_ALBUM_ARTIST_TITLE &&
-        artist[0] != '\0' && title[0] != '\0') {
-        base_name = sa_asprintf("%s - %s", artist, title);
-    } else if (title[0] != '\0') {
-        base_name = sa_asprintf("%s", title);
-    } else if (artist[0] != '\0') {
-        base_name = sa_asprintf("%s", artist);
-    } else {
-        base_name = sa_asprintf("Unknown Album");
-    }
-
-    if (!base_name) {
-        return NULL;
-    }
-
-    /* Add disc subdirectory for multi-disc sets */
-    char *result = NULL;
-    if (metadata->disc_total > 1 && metadata->disc_number > 0) {
-#if defined(_WIN32) || defined(WIN32)
-        result = sa_asprintf("%s\\Disc %u", base_name, metadata->disc_number);
-#else
-        result = sa_asprintf("%s/Disc %u", base_name, metadata->disc_number);
-#endif
-        sa_free(base_name);
-    } else {
-        result = base_name;
-    }
-
-    return result;
 }
 
 /*============================================================================

@@ -70,7 +70,7 @@ typedef struct dsdpipe_sink_cue_ctx_s {
     char *path;                     /**< Output CUE file path */
     char *audio_filename;           /**< File with all tracks, or NULL */
     char *track_extension;          /**< Of the files with one track each, or NULL */
-    dsdpipe_track_format_t track_filename_format;
+    dsdpipe_sink_names_t names;
 
     /* Format info */
     dsdpipe_format_t format;
@@ -287,10 +287,8 @@ static int cue_sink_track_start(void *ctx, uint8_t track_number,
         track->pause_seconds = metadata->pause_seconds;
     }
     if (cue_ctx->track_extension) {
-        char *name = dsdpipe_get_track_filename(metadata, cue_ctx->track_filename_format);
-        track->audio_filename = name ? sa_make_path(NULL, NULL, name, cue_ctx->track_extension)
-                                     : NULL;
-        sa_free(name);
+        track->audio_filename = dsdpipe_make_sink_path(NULL, &cue_ctx->names, metadata,
+                                                       cue_ctx->track_extension);
         if (!track->audio_filename) {
             copied = DSDPIPE_ERROR_OUT_OF_MEMORY;
         }
@@ -477,7 +475,7 @@ static const dsdpipe_sink_ops_t s_cue_sink_ops = {
  *============================================================================*/
 
 int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename,
-                            const char *track_extension, dsdpipe_track_format_t format)
+                            const char *track_extension, const dsdpipe_sink_names_t *names)
 {
     dsdpipe_sink_cue_ctx_t *ctx;
 
@@ -497,7 +495,7 @@ int dsdpipe_sink_cue_create(dsdpipe_sink_t *sink, const char *audio_filename,
         cue_sink_destroy(ctx);
         return copied;
     }
-    ctx->track_filename_format = format;
+    ctx->names = *names;
 
     sink->type = DSDPIPE_SINK_CUE;
     sink->ops = &s_cue_sink_ops;
