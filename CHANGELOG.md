@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Nexus Forge** has a new program icon, which is also sharp in small sizes and on screens with a high resolution.
+
 ## 0.5.4
 
 ### Changed

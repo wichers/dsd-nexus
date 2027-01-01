@@ -17,6 +17,8 @@
  */
 
 #include <QApplication>
+#include <QDir>
+#include <QIcon>
 #include <QSettings>
 #include <QStyle>
 
@@ -50,8 +52,10 @@ int main(int argc, char *argv[])
     app.setApplicationVersion(QStringLiteral(NEXUS_FORGE_VERSION_STRING));
     app.setDesktopFileName(QStringLiteral("nexus-forge"));
     QIcon icon;
-    for (const int size : {16, 32, 64, 128})
-        icon.addFile(QStringLiteral(":/app/icons/nexus_forge_%1x%1.png").arg(size));
+    const QDir iconFiles(QStringLiteral(":/app/icons"));
+    const QStringList iconNames = iconFiles.entryList();
+    for (const QString &name : iconNames)
+        icon.addFile(iconFiles.filePath(name));
     app.setWindowIcon(icon);
 
     /* Qt takes over the number format of the system, but the libraries read and write numbers

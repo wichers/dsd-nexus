@@ -11,6 +11,7 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 | `player/` | Playing discs and files, without windows |
 | `ui/` | Windows and widgets |
 | `services/` | Notifications, the log file, and numbers as text |
+| `icons/` | The program icon: `nexus-forge.svg`, `nexus-forge-small.svg` for small sizes, and the files that `make-icons.py` makes from them |
 | `icons/lucide/` | The icons of [Lucide](https://lucide.dev) that the window uses, unchanged |
 
 ### Session

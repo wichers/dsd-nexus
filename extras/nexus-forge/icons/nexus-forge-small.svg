@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3230"/>
+      <stop offset="1" stop-color="#151110"/>
+    </linearGradient>
+    <linearGradient id="anvil" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbeee0"/>
+      <stop offset="1" stop-color="#cdb9a6"/>
+    </linearGradient>
+    <linearGradient id="disc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9a3d"/>
+      <stop offset="1" stop-color="#e0321c"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#tile)"/>
+  <!-- make-icons.py moves this group, and knows the height of the top of the anvil: 288 -->
+  <g transform="translate(0 0)">
+    <path d="M134 264A158 158 0 0 1 450 264H342A50 50 0 0 0 242 264Z" fill="url(#disc)"/>
+    <path d="M132 288H470V348H408C368 348 348 362 348 382C348 398 368 404 396 408V448H148V408C178 404 198 398 198 382C198 358 168 354 136 348C86 338 52 320 34 292C66 300 100 302 132 302Z" fill="url(#anvil)"/>
+  </g>
+</svg>
