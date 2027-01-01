@@ -77,12 +77,13 @@ Check 'the old installation is gone' (-not (Test-Path $systemDir))
 Write-Host 'Updates an installation of the user'
 Set-ItemProperty "HKCU:\$uninstall\DSD Nexus_is1" DisplayVersion '0.0.1'
 Set-Content "$userDir\bin\dsdctl.exe" 'old'
-# Versions up to 0.5.2 had another program
-$playerFiles = "$userDir\bin\nexus-player.exe", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Nexus Player.lnk"
-Set-Content $playerFiles 'old'
+# Earlier versions had these files too
+$oldFiles = "$userDir\bin\nexus-player.exe", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Nexus Player.lnk",
+    "$userDir\share\doc\nexus-forge\LICENSE.QtAVPlayer"
+Set-Content $oldFiles 'old'
 Check 'Setup succeeds' ((Install @()) -eq 0)
 Check-Installed HKCU $userDir
-Check 'Nexus Player is gone' ((Test-Path $playerFiles) -notcontains $true)
+Check 'the files of earlier versions are gone' ((Test-Path $oldFiles) -notcontains $true)
 Uninstall HKCU $userDir
 
 Write-Host 'Updates an installation for everyone, in another directory'

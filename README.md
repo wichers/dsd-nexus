@@ -110,8 +110,7 @@ include the headers of the library you need, such as `<libsacd/sacd.h>`.
 
 All components are licensed under LGPL-2.1 or later -- see [LICENSE](LICENSE) for details.
 
-The playback of Nexus Forge is based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer), which has the
-[MIT license](extras/nexus-forge/LICENSE.QtAVPlayer). Its [Lucide](https://lucide.dev) icons have the
+The [Lucide](https://lucide.dev) icons of Nexus Forge have the
 [ISC license](extras/nexus-forge/icons/lucide/LICENSE).
 
 ## Support my work

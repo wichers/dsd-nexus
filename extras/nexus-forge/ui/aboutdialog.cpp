@@ -71,7 +71,6 @@ AboutDialog::AboutDialog(QWidget *parent)
     };
     auto *licences = new QTabWidget(this);
     addLicence(licences, tr("Nexus Forge"), QStringLiteral(":/licences/nexus-forge.txt"));
-    addLicence(licences, tr("QtAVPlayer"), QStringLiteral(":/licences/qtavplayer.txt"));
     addLicence(licences, tr("Lucide icons"), QStringLiteral(":/licences/lucide.txt"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);

@@ -82,9 +82,6 @@ Internals of the libraries in `libs/` and the applications in `extras/`. Subsyst
 
 ### Playback
 
-The code in `player/` is based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files that come from it name its
-author, and `LICENSE.QtAVPlayer` has its licence.
-
 `Decoder` reads PCM or DSD through the [playback functions of libdsdpipe](LIBDSDPIPE.md#playback) into the `AudioQueue`.
 `DeviceOutput` lets a `QAudioSink` take PCM from there, and a `DsdDevice` DSD.
 

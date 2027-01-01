@@ -1,9 +1,6 @@
 /*
  * This file is part of DSD-Nexus.
  * Copyright (c) 2026 Alexander Wichers
- * Copyright (c) 2020, 2026 Val Doroshchuk <valbok@gmail.com>
- *
- * Based on QtAVPlayer, whose licence is in LICENSE.QtAVPlayer.
  *
  * DSD-Nexus is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public

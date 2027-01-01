@@ -32,7 +32,6 @@
     </qresource>
     <qresource prefix="/licences">
         <file alias="nexus-forge.txt">../../LICENSE</file>
-        <file alias="qtavplayer.txt">LICENSE.QtAVPlayer</file>
         <file alias="lucide.txt">icons/lucide/LICENSE</file>
     </qresource>
 </RCC>

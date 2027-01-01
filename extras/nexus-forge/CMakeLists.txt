@@ -220,11 +220,7 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(WIN32 OR APPLE)
-    # In the Linux package, the copyright file has these licences
-    install(FILES LICENSE.QtAVPlayer
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/nexus-forge
-        COMPONENT dsd_application
-    )
+    # In the Linux package, the copyright file has this licence
     install(FILES icons/lucide/LICENSE
         DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/nexus-forge
         RENAME LICENSE.Lucide

@@ -7,12 +7,6 @@ Files: *
 Copyright: 2026 Alexander Wichers
 License: LGPL-2.1-or-later
 
-Files: extras/nexus-forge/player/*
-Copyright: 2026 Alexander Wichers
-           2020, 2026 Val Doroshchuk
-Comment: Based on QtAVPlayer, https://github.com/valbok/QtAVPlayer
-License: LGPL-2.1-or-later and Expat
-
 Files: extras/nexus-forge/icons/lucide/*
 Copyright: 2026 Lucide Icons and Contributors
            2013-present Cole Bemis
