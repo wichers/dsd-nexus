@@ -48,6 +48,70 @@ object library of the program, use discs from `tests/iso_builder.c`, and run wit
 (`QT_QPA_PLATFORM=offscreen`). `fixtures.h` gives each test its own settings, so those of the user
 are not touched.
 
+## Nexus Player
+
+| Folder | Holds |
+|---|---|
+| `player/` | Reading albums, decoding and sound, without windows |
+| `ui/` | `main.qml` is the window; `PlayerController` is what it shows and can ask for |
+
+Based on the QML example and the audio output of [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
+that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.
+
+### From file to sound
+
+`Decoder` reads PCM or DSD through the [playback functions of libdsdpipe](LIBDSDPIPE.md#playback) into the `AudioQueue`.
+`DeviceOutput` lets a `QAudioSink` take PCM from there, and a `DsdDevice` DSD.
+
+| Thread | Does |
+|---|---|
+| Window | `Player` holds the playlist and the state. It never opens a file. |
+| Decoder | Keeps the queue filled, and goes to the next item without a gap |
+| Sound | Reads the queue. It never waits: without samples it gets silence, and the position stands still. |
+| Reader | `PlayerController` reads the files that are opened |
+| DSD device | Belongs to the backend or the driver. Reads the queue in the same way. |
+
+- **Streams:** every seek, change of track and change of device starts a stream with a new number. Signals and samples
+  with an older number are ignored, so nobody has to wait for the decoder to stop.
+- **Position:** `AudioQueue` remembers which item was at which byte. What is audible is what the device has read, less
+  `AudioQueue::setLatency()`. The end of the list is found in the same way.
+- **Format:** one stream has one `StreamFormat`. `Decoder` takes DSD if `OutputCapabilities` has the rate and the
+  channels of the source, and PCM otherwise. An item that needs another one gets a stream of its own when
+  everything before it was heard (`Decoder::finished()`).
+- `Channels` is the only place that knows the speakers of the channels.
+- `main()` turns off the media backend of Qt Multimedia, because that loads FFmpeg. `QAudioSink` does not need it. The
+  installers leave it out.
+
+### DSD outputs
+
+`DsdBackend` is the interface of a system to its devices: list them, ask one what it can play, and make a `DsdDevice`.
+
+| Backend | File | Interface |
+|---|---|---|
+| `alsaBackend` | `alsadevice.cpp`, `devicereservation.cpp` | ALSA `hw` devices; D-Bus `org.freedesktop.ReserveDevice1` to get them from a sound server |
+| `asioBackend` | `asiodevice.cpp`, `asiodriver.h` | ASIO drivers in `HKLM\SOFTWARE\ASIO` |
+| `wasapiBackend` | `wasapidevice.cpp` | WASAPI, exclusive and event-driven |
+| `coreAudioBackend` | `coreaudiodevice.cpp` | Core Audio HAL with hog mode |
+
+- **`DsdFeed`** is the only place that knows how devices want DSD (`DsdLayout`): bit order, byte order, and DoP with its
+  markers. Backends only choose a layout and pass on buffers.
+- **Silence** in DSD is the byte of `StreamFormat::silence()`; zeros are full scale. A pause, a gap and a seek keep sending
+  silence, with the DoP markers, so that the DAC stays in DSD mode. `DeviceOutput` therefore keeps the device
+  open between streams of the same format, until `AudioOutput::close()`.
+- **Channels:** `Channels::route()` connects the channels of the source with the speakers that the device reports.
+- `asiodriver.h` declares the binary interface of ASIO itself. The SDK of Steinberg is under GPLv3 or a licence of its
+  own, and Nexus Player is under the LGPL.
+- What a device can play is asked once for each choice in the menu, because the device has to be free for that.
+
+### Tests
+
+`extras/nexus-player/tests/` uses Qt Test. `FakeOutput` in `fixtures.h` takes the place of the sound device, and the
+test decides how much it plays. `test_window` loads the real `main.qml`, without a screen.
+
+- `test_alsa` (Linux) plays through the `file` plugin of ALSA into a pipe and compares the bytes that a DAC would get.
+- `test_asio` (Windows) registers a driver of its own, which plays when the test says so.
+- WASAPI and Core Audio have no test without a device.
+
 ## Log file
 
 `libs/libsautil/log_file.c` writes the messages of `sa_log()` to a file, next to the console or the callback of
@@ -200,12 +264,14 @@ To add an architecture: write a header with the operations listed in
 | `appimage` | Starts the AppImage on distributions without a package, old and new |
 | `linux-x86` | Builds and tests for 32-bit x86, without making packages |
 | `linux-arm32` | Compiles for 32-bit ARM on x64, without making packages; tests in QEMU, on a processor with NEON and one without |
-| `sanitizers` | Tests with AddressSanitizer, which also finds memory leaks, and UndefinedBehaviorSanitizer. Nexus Forge is not part of it. |
+| `sanitizers` | Tests with AddressSanitizer, which also finds memory leaks, and UndefinedBehaviorSanitizer. The Qt applications are not part of it. |
 | `windows` | Builds and tests natively on x64 and Arm64, makes the installers and tests them |
 | `macos` | Builds and tests a universal binary on Apple Silicon and makes the installer; builds and tests on Intel, because the DST lane decoder has separate code for it |
 | `passed` | Succeeds when all of these did. A pull request to `main` requires it. |
 | `release` | Tags only: creates a draft release with all packages |
 
+- `QT_VERSION` is the Qt of both applications on Windows and macOS. They share its libraries in the Windows
+  installation, so `extras/CMakeLists.txt` refuses parts of Qt with another version.
 - The Linux jobs do not install the development packages of libraries that CMake can fetch, and set
   `FUSE_STATIC`. This builds the libraries in. Their versions differ between distributions and releases, so
   packages that depend on them install on one release only.

@@ -38,10 +38,7 @@ struct dsdpipe_reader_thread_s {
     int error;      /**< Written before EOF is signaled, read after it is seen */
 };
 
-/**
- * @brief Make a full frame of silence; a DST frame is stored uncompressed
- */
-static void fill_silent_frame(dsdpipe_buffer_t *buffer)
+void dsdpipe_fill_silent_frame(dsdpipe_buffer_t *buffer)
 {
     buffer->size = dsdpipe_dsd_frame_bytes(&buffer->format);
     memset(buffer->data, DSDPIPE_DSD_SILENCE, buffer->size);
@@ -51,13 +48,11 @@ static void fill_silent_frame(dsdpipe_buffer_t *buffer)
     }
 }
 
-/**
- * @brief Pass on the frame in front of the track or behind it, silence if there is none
- */
-static int read_outside(dsdpipe_reader_thread_t *reader, dsdpipe_frame_role_t role)
+int dsdpipe_read_outside_frame(dsdpipe_t *pipe, dsdpipe_frame_role_t role,
+                               dsdpipe_buffer_t **frame)
 {
-    const dsdpipe_source_t *source = &reader->pipe->source;
-    dsdpipe_buffer_t *buffer = dsdpipe_buffer_alloc(reader->pipe->dsd_pool);
+    const dsdpipe_source_t *source = &pipe->source;
+    dsdpipe_buffer_t *buffer = dsdpipe_buffer_alloc(pipe->dsd_pool);
     if (!buffer) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
@@ -75,12 +70,24 @@ static int read_outside(dsdpipe_reader_thread_t *reader, dsdpipe_frame_role_t ro
     buffer->role = role;
     if (buffer->size == 0 || (source->format.type != DSDPIPE_FORMAT_DST &&
                               buffer->size != dsdpipe_dsd_frame_bytes(&source->format))) {
-        fill_silent_frame(buffer);
+        dsdpipe_fill_silent_frame(buffer);
     }
-    if (dsdpipe_frame_queue_push(reader->output_queue, buffer) != 0) {
+    *frame = buffer;
+    return DSDPIPE_OK;
+}
+
+/**
+ * @brief Pass on the frame in front of the track or behind it
+ */
+static int read_outside(dsdpipe_reader_thread_t *reader, dsdpipe_frame_role_t role)
+{
+    dsdpipe_buffer_t *buffer = NULL;
+    int result = dsdpipe_read_outside_frame(reader->pipe, role, &buffer);
+
+    if (result == DSDPIPE_OK && dsdpipe_frame_queue_push(reader->output_queue, buffer) != 0) {
         dsdpipe_buffer_unref(buffer);
     }
-    return DSDPIPE_OK;
+    return result;
 }
 
 static int read_track(dsdpipe_reader_thread_t *reader)
@@ -110,7 +117,7 @@ static int read_track(dsdpipe_reader_thread_t *reader)
         }
 
         if (buffer->size == 0) {
-            fill_silent_frame(buffer);
+            dsdpipe_fill_silent_frame(buffer);
             dsdpipe_damage_add(unreadable, frames);
         }
         frames++;

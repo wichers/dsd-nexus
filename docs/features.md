@@ -110,6 +110,76 @@ For bug reports: what a program did, with date and time, down to messages that a
 
 It contains paths of files and addresses of servers, so look through it before you share it.
 
+## Nexus Player
+
+Desktop program that plays SACD images (`.iso`), DSF and DSDIFF (`.dsf`, `.dff`, `.dsdiff`) files, also when they
+are compressed with DST.
+
+### Opening files
+
+- *File > Open Files* or *Open Folder*, dropping files or folders on the window, or file names on the command line.
+- What is opened replaces the list and starts to play. Several files make one list, in the order of their
+  names, so the DSF files of an album play as an album. Folders inside a folder are searched too.
+- A file that cannot be read is left out, and a message gives the reason.
+
+### Playing
+
+- **Double-click** a track to play it. Tracks follow each other without a gap, with the pauses of the disc.
+- **Stereo** and **Multichannel** choose the area of a disc that has both. The same track goes on at the same place.
+- *Audio Device* chooses the sound device. *System Default* follows the setting of the system.
+- *DSD Output* sends DSD to a DAC [without conversion](#dsd-without-conversion).
+
+| Key | Does |
+|---|---|
+| Space | Play or pause |
+| Left, Right | 5 seconds back or ahead |
+| Ctrl+Left, Ctrl+Right | Previous or next track. *Previous* first goes back to the start of the track. |
+| Up, Down | Volume |
+| Ctrl+O, Ctrl+Q | Open files, quit |
+
+On a Mac, use Cmd instead of Ctrl.
+
+### Sound
+
+- Unless a *DSD Output* is chosen, the audio is converted to PCM as 32-bit floating point, with the same conversion
+  and volume as a [WAV file](#wav-and-flac).
+- The sample rate is the one that the system prefers for the device, or else another rate of the device that the file
+  can be converted to. The window shows it.
+- Multichannel audio is mixed down to stereo if the device has fewer speakers than the disc has channels. The window
+  says so. The mix leaves out the bass effects channel, and is softer so that loud passages are not cut off.
+- Damaged parts of a file are silent.
+
+### DSD without conversion
+
+*DSD Output* lists the outputs that can take DSD as it is on the disc. The list is made each time the menu opens.
+*Convert to PCM* is the default.
+
+| System | Interface | Native DSD | DoP |
+|---|---|---|---|
+| Linux | ALSA | Yes, if the driver of the device has a DSD format | Yes |
+| Windows | ASIO driver of the DAC | Yes | Yes |
+| Windows | WASAPI, exclusive mode | No | Yes |
+| macOS | Core Audio, hog mode | No | Yes |
+
+- **Native DSD** sends the bits as they are. **DoP** (DSD over PCM) packs them in 24-bit PCM samples, for DACs and systems
+  without native DSD. A DAC that supports DoP plays the same bits.
+- **DoP needs a DAC that supports it.** The computer cannot find that out, so every device with a high enough sample
+  rate is in the list, such as HDMI outputs. A device without DoP plays soft noise.
+- **ASIO:** all installed drivers are listed. Whether one can play DSD shows when it plays.
+- DSD64 to DSD512 are supported, as far as the device has the rate: DoP needs 176.4 kHz for DSD64, and twice that for
+  each step up.
+- **A file that the output cannot play is converted to PCM** and goes to the *Audio Device*, for example when its DSD rate
+  is too high or the DAC has two channels and the file has more. The window shows how a file plays: *DSD64 (native)*,
+  *DSD64 (DoP)* or a sample rate in kHz.
+- **The volume has no effect**, because any change would need a conversion. Use the volume of the DAC or amplifier.
+- **Nothing else can use the device** while a file plays or is paused. *Stop* gives it back. On Linux, PipeWire,
+  PulseAudio and JACK are asked to let go of it.
+
+### Not included
+
+- Playing straight from a PS3 drive or network player. Copy the disc [to an ISO file](#extract-sacd) first.
+- The volume, the device and the list are not kept when the program closes.
+
 ## Nexus Forge
 
 Desktop program that converts SACD images, DSF and DSDIFF files, and copies discs to ISO files.

@@ -143,6 +143,25 @@ The progress callback runs on the calling thread after every step. `dsdpipe_prog
 - A DST batch is decoded before its first step is reported, so the frames of `DSDPIPE_ACTIVITY_DST_DECODE` are ahead of `all_frames_done`
 - Sinks that only take metadata have no entry
 
+## Playback
+
+`dsdpipe_play_start()`, `dsdpipe_play_seek()`, `dsdpipe_play_read()` and `dsdpipe_play_stop()` give a player the
+audio as PCM, from any position in a track (`play.c`). With `dsdpipe_play_start_dsd()` instead of the first one, it
+is DSD without conversion.
+
+- Playback is a run with one sink that keeps the samples in memory. `dsdpipe_play_read()` takes the place of the
+  reader thread and does one step of `DSDPIPE_STEP_SIZE` frames, so decoding and conversion are those of
+  `dsdpipe_run()`.
+- The converter gets the frame in front of the position first, as at the start of a track. The samples are
+  therefore the same as those of a 32-bit WAV file, wherever playback starts.
+- Positions are whole frames. Sources find them with `seek_frame`.
+- After the end of a track, seek to the start of the next one. The two join without a gap with
+  `dsdpipe_set_keep_pauses()`.
+- DSD has the byte order of a DSDIFF file: one byte for each channel in turn, with the first bit in the highest place.
+  DST is decompressed. The PCM settings have no effect.
+- Damaged frames are silent. Reading fails if nothing between the position and the end of the track was usable.
+- Playback cannot be combined with sinks. The metadata has to be read before it starts.
+
 ## Buffer Management
 
 Buffers use reference counting via `libsautil/buffer.h` (`sa_buffer_pool_t`). The pools are sized for one frame of the source format and of the PCM format:
@@ -313,6 +332,12 @@ void dsdpipe_cancel(pipe);
 int dsdpipe_get_track_result(pipe, track_number, result);  // After a run
 int dsdpipe_set_disc_log(pipe, path, program);        // NULL = none
 
+// Playback, without sinks
+int dsdpipe_play_start(pipe, format);                 // Receives the format of the samples
+int dsdpipe_play_seek(pipe, track_number, frame);     // In units of 1/75 second
+int dsdpipe_play_read(pipe, samples, size);           // Size 0 = end of the track
+void dsdpipe_play_stop(pipe);
+
 // Metadata
 int dsdpipe_get_album_metadata(pipe, metadata);
 int dsdpipe_get_track_metadata(pipe, track_number, metadata);
@@ -351,6 +376,7 @@ libs/libdsdpipe/
 └── src/
     ├── dsdpipe.c          # Pipeline implementation
     ├── dsdpipe_internal.h # Internal structures
+    ├── play.c             # Playback from any position
     ├── reader_thread.c     # Reads one track into the frame queue
     ├── frame_queue.c       # Bounded queue between reader and pipeline
     ├── track_select.c      # Track selection parsing

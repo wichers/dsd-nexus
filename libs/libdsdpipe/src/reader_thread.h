@@ -64,6 +64,21 @@ dsdpipe_reader_thread_t *dsdpipe_reader_thread_create(
 int dsdpipe_reader_thread_get_error(const dsdpipe_reader_thread_t *reader);
 
 /**
+ * @brief Make a full frame of silence; a DST frame is stored uncompressed
+ */
+void dsdpipe_fill_silent_frame(dsdpipe_buffer_t *buffer);
+
+/**
+ * @brief Read the frame in front of the track or behind it, silence if there is none
+ *
+ * @param pipe Pipeline during a run
+ * @param role DSDPIPE_FRAME_BEFORE or DSDPIPE_FRAME_AFTER, see read_outside of the source
+ * @param frame Receives a buffer that the caller releases
+ */
+int dsdpipe_read_outside_frame(dsdpipe_t *pipe, dsdpipe_frame_role_t role,
+                               dsdpipe_buffer_t **frame);
+
+/**
  * @brief Stop and destroy the reader thread
  *
  * Cancels any pending read and waits for the thread to exit.

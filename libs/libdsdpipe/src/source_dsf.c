@@ -262,6 +262,25 @@ static int dsf_source_seek_track(void *ctx, uint8_t track_number)
     return DSDPIPE_OK;
 }
 
+static int dsf_source_seek_frame(void *ctx, uint64_t frame)
+{
+    dsdpipe_source_dsf_ctx_t *dsf_ctx = (dsdpipe_source_dsf_ctx_t *)ctx;
+
+    if (frame > dsf_ctx->total_frames) {
+        return DSDPIPE_ERROR_INVALID_ARG;
+    }
+
+    uint64_t position = frame * dsdpipe_dsd_frame_bytes(&dsf_ctx->format);
+    if (position > dsf_ctx->audio_bytes) {
+        position = dsf_ctx->audio_bytes;
+    }
+    if (dsf_seek_audio_data(dsf_ctx->dsf, (int64_t)position, DSF_SEEK_SET) != DSF_SUCCESS) {
+        return DSDPIPE_ERROR_READ;
+    }
+    dsf_ctx->audio_position = position;
+    return DSDPIPE_OK;
+}
+
 static int dsf_source_read_frame(void *ctx, dsdpipe_buffer_t *buffer)
 {
     dsdpipe_source_dsf_ctx_t *dsf_ctx = (dsdpipe_source_dsf_ctx_t *)ctx;
@@ -434,6 +453,7 @@ static const dsdpipe_source_ops_t s_dsf_source_ops = {
     .get_track_count = dsf_source_get_track_count,
     .get_format = dsf_source_get_format,
     .seek_track = dsf_source_seek_track,
+    .seek_frame = dsf_source_seek_frame,
     .read_frame = dsf_source_read_frame,
     .get_album_metadata = dsf_source_get_album_metadata,
     .get_track_metadata = dsf_source_get_track_metadata,

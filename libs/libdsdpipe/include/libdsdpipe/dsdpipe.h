@@ -922,6 +922,87 @@ void DSDPIPE_API dsdpipe_cancel(dsdpipe_t *pipe);
 bool DSDPIPE_API dsdpipe_is_cancelled(dsdpipe_t *pipe);
 
 /*============================================================================
+ * Playback
+ *
+ * Reads a source as PCM or DSD from any position, for players. Set the source and the
+ * PCM settings first, and add no sinks:
+ *
+ *     dsdpipe_play_start(pipe, &format);
+ *     dsdpipe_play_seek(pipe, 1, 0);
+ *     while (dsdpipe_play_read(pipe, &samples, &size) == DSDPIPE_OK && size > 0) {
+ *         play(samples, size);
+ *     }
+ *     dsdpipe_play_stop(pipe);
+ *
+ * The samples are those that a conversion with the same settings writes to a
+ * 32-bit WAV file, wherever reading starts. Tracks that follow each other on the
+ * disc join without a gap, if the pauses are kept (dsdpipe_set_keep_pauses()).
+ *
+ * Use a pipeline from one thread at a time; only dsdpipe_cancel() can be called
+ * from others.
+ *============================================================================*/
+
+/**
+ * @brief Prepare the source for playback
+ *
+ * Until dsdpipe_play_stop(), functions that need a pipeline that is not running
+ * fail with DSDPIPE_ERROR_ALREADY_RUNNING.
+ *
+ * @param pipe Pipeline handle
+ * @param format Receives the format of the samples: DSDPIPE_FORMAT_PCM_FLOAT32, or
+ *               DSDPIPE_FORMAT_PCM_FLOAT64 if double precision was chosen
+ * @return DSDPIPE_OK on success, DSDPIPE_ERROR_UNSUPPORTED if the source cannot be
+ *         converted to the rate of dsdpipe_set_pcm_sample_rate(), another error code otherwise
+ */
+int DSDPIPE_API dsdpipe_play_start(dsdpipe_t *pipe, dsdpipe_format_t *format);
+
+/**
+ * @brief Prepare the source for playback without conversion, for devices that play DSD
+ *
+ * Takes the place of dsdpipe_play_start(). DST is decompressed; the PCM settings have no
+ * effect. The samples are those that a conversion writes to a DSDIFF file: one byte for
+ * each channel in turn, with the first bit in the most significant place.
+ *
+ * @param pipe Pipeline handle
+ * @param format Receives the format of the samples: DSDPIPE_FORMAT_DSD_RAW
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_play_start_dsd(dsdpipe_t *pipe, dsdpipe_format_t *format);
+
+/**
+ * @brief Choose what dsdpipe_play_read() returns next
+ *
+ * In a DSDIFF file with DST but without an index, going back takes long.
+ *
+ * @param pipe Pipeline handle
+ * @param track_number Track number (1-based)
+ * @param frame Position in the track, in units of 1 / dsdpipe_format_t.frame_rate
+ *              seconds; 0 or less than the length of the track
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_play_seek(dsdpipe_t *pipe, uint8_t track_number, uint64_t frame);
+
+/**
+ * @brief Read and convert the next part of the track, a fraction of a second
+ *
+ * Damaged frames are silent. After an error, dsdpipe_play_seek() has to be
+ * called again.
+ *
+ * @param pipe Pipeline handle
+ * @param samples Receives the samples, channels interleaved; valid until the next call
+ * @param size Receives their size in bytes, 0 at the end of the track
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_play_read(dsdpipe_t *pipe, const void **samples, size_t *size);
+
+/**
+ * @brief End playback; does nothing if there is none
+ *
+ * @param pipe Pipeline handle (may be NULL)
+ */
+void DSDPIPE_API dsdpipe_play_stop(dsdpipe_t *pipe);
+
+/*============================================================================
  * Error Handling
  *============================================================================*/
 

@@ -165,7 +165,7 @@ void dsdpipe_buffer_unref(dsdpipe_buffer_t *buffer)
     }
 }
 
-static void dsdpipe_buffers_unref(dsdpipe_buffer_t *const *buffers, size_t count)
+void dsdpipe_buffers_unref(dsdpipe_buffer_t *const *buffers, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
         dsdpipe_buffer_unref(buffers[i]);
@@ -237,6 +237,7 @@ void dsdpipe_destroy(dsdpipe_t *pipe)
         return;
     }
 
+    dsdpipe_play_stop(pipe);
     dsdpipe_drop_source(pipe);
 
     dsdpipe_clear_sinks(pipe);
@@ -1140,10 +1141,7 @@ static dsdpipe_activity_t *dsdpipe_add_activity(dsdpipe_t *pipe, dsdpipe_activit
     return activity;
 }
 
-/**
- * @brief Start the progress of a run, after its transforms and sinks were set up
- */
-static void dsdpipe_init_progress(dsdpipe_t *pipe)
+void dsdpipe_init_progress(dsdpipe_t *pipe)
 {
     dsdpipe_progress_t *progress = &pipe->progress;
 
@@ -1232,10 +1230,7 @@ static const dsdpipe_format_t *dsdpipe_sink_format(const dsdpipe_t *pipe,
     return &pipe->source.format;
 }
 
-/**
- * @brief Release the transforms and pools of a run
- */
-static void dsdpipe_release_run(dsdpipe_t *pipe)
+void dsdpipe_release_run(dsdpipe_t *pipe)
 {
     dsdpipe_transform_destroy(pipe->dst_decoder);
     pipe->dst_decoder = NULL;
@@ -1302,10 +1297,7 @@ static int dsdpipe_setup_dsd2pcm(dsdpipe_t *pipe, int pcm_rate)
     return DSDPIPE_OK;
 }
 
-/**
- * @brief Choose where each sink taps the pipeline and create what that needs
- */
-static int dsdpipe_setup_run(dsdpipe_t *pipe)
+int dsdpipe_setup_run(dsdpipe_t *pipe)
 {
     const dsdpipe_format_t *source = &pipe->source.format;
     const bool source_is_dst = (source->type == DSDPIPE_FORMAT_DST);
@@ -1685,15 +1677,8 @@ static bool dsdpipe_advance_progress(dsdpipe_t *pipe, size_t frames)
     return dsdpipe_report_progress(pipe) == 0;
 }
 
-/**
- * @brief Decode a batch if needed and take it to the sinks in steps
- *
- * The frames around the track only go to the PCM converter.
- *
- * @param decoded Room for count buffers
- */
-static int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
-                                 dsdpipe_buffer_t **decoded, size_t count)
+int dsdpipe_process_batch(dsdpipe_t *pipe, dsdpipe_buffer_t *const *source,
+                          dsdpipe_buffer_t **decoded, size_t count)
 {
     dsdpipe_buffer_t *const *dsd = source;
     int result = DSDPIPE_OK;

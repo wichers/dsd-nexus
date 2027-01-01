@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nexus Player
+GenericName=DSD Audio Player
+Comment=Play SACD images, DSF and DSDIFF files
+Exec=nexus-player %F
+Icon=nexus-player
+Categories=AudioVideo;Audio;Player;Qt;
+MimeType=audio/x-dsf;audio/x-dff;
+Keywords=DSD;DSF;DSDIFF;SACD;Music;
+Terminal=false
