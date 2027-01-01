@@ -358,19 +358,22 @@ static const uint8_t *find_early_sectors(const sacd_copy_t *copy, uint32_t first
     return NULL;
 }
 
-/* With the mutex held. Returns whether the sectors before end can be read from the image. */
-static bool wait_for_sectors(copy_input_t *self, uint32_t end)
+/* With the mutex held, until the sectors before end can be read from the image */
+static int wait_for_sectors(copy_input_t *self, uint32_t end)
 {
     sacd_copy_t *copy = self->copy;
 
     while (copy->state == SACD_COPY_RUNNING && copy->sectors_done < end) {
-        if (atomic_load(&copy->cancelled) ||
-            (self->base.interrupted && self->base.interrupted(self->base.interrupt_arg))) {
-            return false;
+        if (atomic_load(&copy->cancelled)) {
+            return SACD_INPUT_ERR_LOST;
+        }
+        if (self->base.interrupted && self->base.interrupted(self->base.interrupt_arg)) {
+            return SACD_INPUT_ERR_INTERRUPTED;
         }
         wait_for_change(copy, WAIT_INTERVAL_MS);
     }
-    return copy->state == SACD_COPY_COMPLETE || copy->state == SACD_COPY_RUNNING;
+    return copy->state == SACD_COPY_COMPLETE || copy->state == SACD_COPY_RUNNING
+               ? SACD_INPUT_OK : SACD_INPUT_ERR_LOST;
 }
 
 static int copy_read_sectors(sacd_input_t *input, uint32_t sector_pos, uint32_t sector_count,
@@ -379,7 +382,7 @@ static int copy_read_sectors(sacd_input_t *input, uint32_t sector_pos, uint32_t 
     copy_input_t *self = (copy_input_t *)input;
     sacd_copy_t *copy = self->copy;
     const uint8_t *early;
-    int ret = SACD_INPUT_ERR_LOST;
+    int ret;
 
     if (sector_pos >= copy->total_sectors || sector_count > copy->total_sectors - sector_pos) {
         return SACD_INPUT_ERR_READ_FAILED;
@@ -393,11 +396,14 @@ static int copy_read_sectors(sacd_input_t *input, uint32_t sector_pos, uint32_t 
     }
 
     mtx_lock(&copy->mutex);
-    if (wait_for_sectors(self, sector_pos + sector_count)) {
+    ret = wait_for_sectors(self, sector_pos + sector_count);
+    if (ret == SACD_INPUT_OK) {
         if (!copy->file) {
             copy->file = sa_fopen(copy->iso_path, "rb");
         }
-        if (copy->file) {
+        if (!copy->file) {
+            ret = SACD_INPUT_ERR_LOST;
+        } else {
             if (sa_fseek64(copy->file, (int64_t)sector_pos * SACD_LSN_SIZE, SEEK_SET) == 0) {
                 *sectors_read = (uint32_t)fread(buffer, SACD_LSN_SIZE, sector_count, copy->file);
             }

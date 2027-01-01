@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- libsacd: a source of `sacd_copy_open_input()` can be read on after the function of `sacd_input_set_interrupt()` ended a
+  wait. Before, every later read failed. With libdsdpipe, the source of a pipe works again after `dsdpipe_cancel()` and
+  `dsdpipe_reset()`.
+
 ## 0.5.2
 
 ### Added

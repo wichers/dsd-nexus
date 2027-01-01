@@ -312,10 +312,15 @@ static void test_interrupted_read(void **state)
     start_player(&player, disc, MULTI_CHANNEL);
     gate_wait_for_read(gate);
     atomic_store(&stop, true);
-    end_player(&player);
+    thrd_join(player.thread, NULL);
     assert_int_equal(player.result, SACD_SOURCE_LOST);
 
+    /* The disc can be read on */
+    atomic_store(&stop, false);
     gate_open(gate);
+    start_player(&player, disc, MULTI_CHANNEL);
+    end_player(&player);
+    assert_int_equal(atomic_load(&player.frames), s_tracks[0].frames);
     assert_int_equal(sacd_copy_wait(copy, NO_TIMEOUT), SACD_COPY_COMPLETE);
     sacd_copy_destroy(copy);
     assert_image(ISO);
