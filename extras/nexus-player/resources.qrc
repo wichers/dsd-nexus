@@ -1,5 +1,8 @@
 <RCC>
     <qresource prefix="/">
-        <file>icons/nexus-player_128x128.png</file>
+        <file alias="icons/16.png">../nexus-forge/icons/nexus_forge_16x16.png</file>
+        <file alias="icons/32.png">../nexus-forge/icons/nexus_forge_32x32.png</file>
+        <file alias="icons/64.png">../nexus-forge/icons/nexus_forge_64x64.png</file>
+        <file alias="icons/128.png">../nexus-forge/icons/nexus_forge_128x128.png</file>
     </qresource>
 </RCC>

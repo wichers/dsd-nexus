@@ -70,10 +70,7 @@ public:
     bool hasMedia() const { return !m_albums.isEmpty(); }
     QAbstractItemModel *tracks() { return &m_tracks; }
     int currentTrack() const { return m_player.index(); }
-    /** @brief Number and title of the current track */
-    QString trackText() const;
     bool hasNext() const { return m_player.index() + 1 < m_player.items().size(); }
-    int albumCount() const { return static_cast<int>(m_albums.size()); }
     const AlbumDetails &album() const { return m_album; }
     QString output() const;
     bool hasAreaChoice() const;
@@ -129,7 +126,7 @@ private:
     void fillPlaylist(int index, double position);
     void updateAlbum();
     void updateDevices();
-    void updateActiveTrack();
+    void updateTrackState();
     const Area &areaOf(const Album &album) const { return album.area(m_area); }
 
     Player &m_player;

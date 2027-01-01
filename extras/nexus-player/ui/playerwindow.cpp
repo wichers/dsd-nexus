@@ -20,21 +20,21 @@
 #include "formatting.h"
 #include "icons.h"
 #include "playercontroller.h"
+#include "theme.h"
+#include "trackdelegate.h"
 #include "widgets.h"
 
 #include <QAction>
 #include <QActionGroup>
 #include <QDragEnterEvent>
 #include <QFileDialog>
-#include <QHeaderView>
-#include <QMenuBar>
+#include <QFontDatabase>
+#include <QLabel>
+#include <QListView>
+#include <QMenu>
 #include <QMimeData>
 #include <QShortcut>
-#include <QSplitter>
-#include <QStatusBar>
-#include <QToolBar>
 #include <QToolButton>
-#include <QTreeView>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -43,20 +43,64 @@ using Icons::Shape;
 
 namespace {
 
-const QColor GREEN(0x27, 0xae, 0x60);
-const QColor BLUE(0x34, 0x98, 0xdb);
-const QColor SLATE(0x56, 0x65, 0x79);
-
 constexpr int ERROR_MS = 6000;
 constexpr qint64 SEEK_STEP_MS = 5000;
 constexpr double VOLUME_STEP = 0.1;
 constexpr int VOLUME_RANGE = 100;
+constexpr int MENU_BAR_HEIGHT = 40;
+constexpr int SEEK_ROW_HEIGHT = 28;
+constexpr int CONTROLS_HEIGHT = 56;
 
-/** Texts that are there, in one line */
-QString separated(QStringList parts)
+QString createStyleSheet()
 {
-    parts.removeAll(QString());
-    return parts.join(QStringLiteral("   ·   "));
+    return QStringLiteral(R"(
+        #content { background: %5; }
+        #panel { background: %7; }
+        QLabel { color: %6; }
+        QToolButton { color: %1; background: transparent; border: none; border-radius: %2px; }
+        QToolButton:hover { background: rgba(255, 255, 255, 12); }
+        QToolButton:pressed, QToolButton:open { background: rgba(255, 255, 255, 20); }
+        QToolButton[popupMode="2"], #areaChoice QToolButton { padding: 6px 12px; font-size: 12px; }
+        QToolButton[popupMode="2"]:hover, QToolButton[popupMode="2"]:open, #areaChoice QToolButton:hover { color: %3; }
+        QToolButton::menu-indicator { image: none; }
+        #areaChoice QToolButton { border: 1px solid %4; }
+        #areaChoice QToolButton:checked { color: %5; background: %3; border-color: %3; }
+        QMenu { background: %7; border: 1px solid %3; padding: 4px 1px; }
+        QMenu::item { color: %1; padding: 7px 24px 7px 12px; min-width: 164px; font-size: 13px; }
+        QMenu::item:selected { color: %3; background: rgba(255, 255, 255, 15); }
+        QMenu::item:checked { color: %3; }
+        QMenu::indicator { width: 0; }
+        QMenu::separator { height: 1px; background: %4; margin: 4px 1px; }
+        QToolTip { color: %1; background: %7; border: 1px solid %4; }
+        QScrollBar:vertical { width: 8px; background: transparent; }
+        QScrollBar::handle:vertical { background: %4; border-radius: 4px; min-height: 32px; }
+        QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+        #error { color: white; background: %8; border-radius: %2px; }
+    )").arg(Theme::TEXT.name()).arg(Theme::RADIUS)
+        .arg(Theme::ACCENT.name(), Theme::LINE.name(), Theme::BACKGROUND.name(), Theme::MUTED.name(),
+             Theme::PANEL.name(), Theme::ERROR_BACKGROUND.name());
+}
+
+/** A strip over the whole width of the window */
+QWidget *createPanel(int height, int margin, int spacing)
+{
+    auto *panel = new QWidget;
+    panel->setFixedHeight(height);
+    panel->setObjectName(QStringLiteral("panel"));
+    auto *layout = new QHBoxLayout(panel);
+    layout->setContentsMargins(margin, 0, margin, 0);
+    layout->setSpacing(spacing);
+    return panel;
+}
+
+QToolButton *createButton(QAction *action)
+{
+    auto *button = new QToolButton;
+    button->setDefaultAction(action);
+    button->setAutoRaise(true);             /* For the colour of the icon under the mouse */
+    button->setFocusPolicy(Qt::NoFocus);    /* The keys are for the player */
+    return button;
 }
 
 /**
@@ -86,48 +130,47 @@ void fillMenu(QMenu *menu, const QString &firstText, const QStringList &names, i
 } // namespace
 
 PlayerWindow::PlayerWindow(PlayerController &controller, QWidget *parent)
-    : QMainWindow(parent)
+    : QWidget(parent)
     , m_controller(controller)
 {
-    resize(1080, 700);
-    setMinimumSize(640, 400);
+    resize(960, 600);
+    setMinimumSize(640, 420);
     setAcceptDrops(true);
-    setContextMenuPolicy(Qt::NoContextMenu);    /* It would hide the toolbar for good */
-
     createActions();
-    createMenus();
-    createToolBar();
-    createStatusBar();
     createShortcuts();
 
-    auto *splitter = new QSplitter(Qt::Vertical);
-    splitter->addWidget(createTrackList());
-    splitter->addWidget(createDetails());
-    splitter->setStretchFactor(0, 1);
-    splitter->setChildrenCollapsible(false);
-    splitter->setSizes({height() - 170, 170});
+    m_content = new QWidget;
+    m_content->setObjectName(QStringLiteral("content"));
+    m_content->setStyleSheet(createStyleSheet());
 
-    m_error = new QLabel;
+    m_hint = new HintButton;
+    m_hint->setFont(Theme::sized(font(), 14));
+    connect(m_hint, &QAbstractButton::clicked, this, &PlayerWindow::openFiles);
+
+    auto *content = new QVBoxLayout(m_content);
+    content->setContentsMargins(0, 0, 0, 0);
+    content->setSpacing(0);
+    content->addWidget(createMenuBar());
+    content->addWidget(m_hint, 1);
+    content->addWidget(createAlbum(), 1);
+    content->addWidget(createSeekRow());
+    content->addWidget(createControls());
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(m_content);
+
+    m_error = new QLabel(m_content);
     m_error->setObjectName(QStringLiteral("error"));
+    m_error->setFont(Theme::sized(font(), 13));
     m_error->setTextFormat(Qt::PlainText);
     m_error->setWordWrap(true);
     m_error->setAlignment(Qt::AlignCenter);
-    m_error->setMargin(8);
-    m_error->setAutoFillBackground(true);
-    m_error->setBackgroundRole(QPalette::ToolTipBase);
-    m_error->setForegroundRole(QPalette::ToolTipText);
+    m_error->setMargin(10);
     m_error->hide();
     m_errorTimer.setSingleShot(true);
     m_errorTimer.setInterval(ERROR_MS);
     connect(&m_errorTimer, &QTimer::timeout, m_error, &QWidget::hide);
-
-    auto *central = new QWidget;
-    auto *layout = new QVBoxLayout(central);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    layout->addWidget(splitter, 1);
-    layout->addWidget(m_error);
-    setCentralWidget(central);
 
     for (const auto changed : {&PlayerController::playingChanged, &PlayerController::loadingChanged,
                                &PlayerController::playlistChanged, &PlayerController::albumChanged,
@@ -144,28 +187,26 @@ PlayerWindow::PlayerWindow(PlayerController &controller, QWidget *parent)
 
 void PlayerWindow::createActions()
 {
-    const auto add = [this](const QString &text, const QIcon &icon, const QKeySequence &key, auto action) {
-        auto *created = new QAction(icon, text, this);
+    const auto add = [this](const QString &text, const QKeySequence &key, auto action) {
+        auto *created = new QAction(text, this);
         created->setShortcut(key);
         connect(created, &QAction::triggered, this, action);
+        addAction(created);
         return created;
     };
-    m_openFiles = add(tr("Open &Files..."), Icons::badge(Shape::Plus, GREEN), QKeySequence::Open,
-                      &PlayerWindow::openFiles);
-    m_openFolder = add(tr("Open F&older..."), Icons::plain(Shape::Folder, BLUE), {}, &PlayerWindow::openFolder);
-    m_play = add(tr("&Play"), Icons::badge(Shape::Play, BLUE), Qt::Key_Space, &PlayerWindow::togglePlaying);
-    m_stop = add(tr("&Stop"), Icons::badge(Shape::Stop, SLATE), {}, [this] { m_controller.stop(); });
-    m_previous = add(tr("P&revious Track"), Icons::badge(Shape::Previous, SLATE), Qt::CTRL | Qt::Key_Left,
-                     [this] { m_controller.previous(); });
-    m_previous->setIconText(tr("Previous"));
-    m_next = add(tr("&Next Track"), Icons::badge(Shape::Next, SLATE), Qt::CTRL | Qt::Key_Right,
-                 [this] { m_controller.next(); });
-    m_next->setIconText(tr("Next"));
+    m_openFiles = add(tr("Open Files..."), QKeySequence::Open, &PlayerWindow::openFiles);
+    m_openFolder = add(tr("Open Folder..."), {}, &PlayerWindow::openFolder);
+    m_quit = add(tr("Quit"), Qt::CTRL | Qt::Key_Q, &QWidget::close);
+    m_play = add(tr("Play"), Qt::Key_Space, &PlayerWindow::togglePlaying);
+    m_stop = add(tr("Stop"), {}, [this] { m_controller.stop(); });
+    m_previous = add(tr("Previous Track"), Qt::CTRL | Qt::Key_Left, [this] { m_controller.previous(); });
+    m_next = add(tr("Next Track"), Qt::CTRL | Qt::Key_Right, [this] { m_controller.next(); });
+    m_stop->setIcon(Icons::icon(Shape::Stop, Theme::BUTTON, Theme::TEXT));
+    m_previous->setIcon(Icons::icon(Shape::Previous, Theme::BUTTON, Theme::TEXT));
+    m_next->setIcon(Icons::icon(Shape::Next, Theme::BUTTON, Theme::TEXT));
 
-    m_stereo = add(tr("S&tereo"), Icons::badge(QStringLiteral("2ch"), SLATE), {},
-                   [this] { m_controller.setMultichannel(false); });
-    m_multichannel = add(tr("&Multichannel"), Icons::badge(QStringLiteral("Mch"), SLATE), {},
-                         [this] { m_controller.setMultichannel(true); });
+    m_stereo = add(tr("Stereo"), {}, [this] { m_controller.setMultichannel(false); });
+    m_multichannel = add(tr("Multichannel"), {}, [this] { m_controller.setMultichannel(true); });
     auto *areas = new QActionGroup(this);
     for (QAction *area : {m_stereo, m_multichannel}) {
         area->setCheckable(true);
@@ -173,80 +214,7 @@ void PlayerWindow::createActions()
     }
 }
 
-void PlayerWindow::createMenus()
-{
-    QMenu *file = menuBar()->addMenu(tr("&File"));
-    file->addActions({m_openFiles, m_openFolder});
-    file->addSeparator();
-    QAction *exit = file->addAction(tr("E&xit"));
-    exit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
-    exit->setMenuRole(QAction::QuitRole);
-    connect(exit, &QAction::triggered, this, &QWidget::close);
-
-    QMenu *playback = menuBar()->addMenu(tr("&Playback"));
-    playback->addActions({m_play, m_stop, m_previous, m_next});
-    playback->addSeparator();
-    playback->addActions({m_stereo, m_multichannel});
-
-    /* Filled from the start, because macOS does not open an empty menu */
-    m_deviceMenu = menuBar()->addMenu(tr("&Audio Device"));
-    fillDeviceMenu();
-    connect(m_deviceMenu, &QMenu::aboutToShow, this, &PlayerWindow::fillDeviceMenu);
-    /* Later, because the signal can come from an item of this menu */
-    connect(&m_controller, &PlayerController::audioDevicesChanged, this, &PlayerWindow::fillDeviceMenu,
-            Qt::QueuedConnection);
-
-    m_dsdMenu = menuBar()->addMenu(tr("&DSD Output"));
-    m_dsdMenu->setObjectName(QStringLiteral("dsdMenu"));
-    fillDsdMenu();
-    connect(m_dsdMenu, &QMenu::aboutToShow, this, [this] {
-        m_controller.updateDsdOutputs();
-        fillDsdMenu();
-    });
-}
-
-void PlayerWindow::createToolBar()
-{
-    QToolBar *bar = addToolBar(QString());
-    bar->setMovable(false);
-    bar->setIconSize(QSize(22, 22));
-    bar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    bar->addActions({m_openFiles, m_openFolder});
-    bar->addSeparator();
-    bar->addActions({m_previous, m_play, m_stop, m_next});
-    bar->addSeparator();
-    bar->addActions({m_stereo, m_multichannel});
-
-    /* The other buttons stay where they are when the text changes */
-    QWidget *play = bar->widgetForAction(m_play);
-    int width = 0;
-    for (const QString &text : {tr("&Play"), tr("&Pause")}) {
-        m_play->setText(text);
-        width = qMax(width, play->sizeHint().width());
-    }
-    play->setMinimumWidth(width);
-}
-
-void PlayerWindow::createStatusBar()
-{
-    m_output = new ElidedLabel;
-    m_speaker = new QLabel;
-    m_volume = new JumpSlider;
-    m_volume->setObjectName(QStringLiteral("volume"));
-    m_volume->setAccessibleName(tr("Volume"));
-    m_volume->setRange(0, VOLUME_RANGE);
-    m_volume->setSingleStep(2);
-    m_volume->setFixedWidth(130);
-    connect(m_volume, &JumpSlider::moved, this,
-            [this](int value) { m_controller.setVolume(double(value) / VOLUME_RANGE); });
-
-    statusBar()->setSizeGripEnabled(false);
-    statusBar()->addWidget(m_output, 1);
-    statusBar()->addPermanentWidget(m_speaker);
-    statusBar()->addPermanentWidget(m_volume);
-}
-
-/** Those that are not in a menu */
+/** Those without an action */
 void PlayerWindow::createShortcuts()
 {
     const auto add = [this](Qt::Key key, auto action) {
@@ -265,90 +233,153 @@ void PlayerWindow::createShortcuts()
     add(Qt::Key_Up, [changeVolume] { changeVolume(VOLUME_STEP); });
 }
 
-QWidget *PlayerWindow::createTrackList()
+QWidget *PlayerWindow::createMenuBar()
 {
-    m_tracks = new QTreeView;
+    QWidget *bar = createPanel(MENU_BAR_HEIGHT, 12, 2);
+    const auto add = [bar](const QString &text) {
+        auto *button = new QToolButton;
+        button->setText(text + QStringLiteral("  \u25be"));
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setPopupMode(QToolButton::InstantPopup);
+        auto *menu = new QMenu(button);
+        button->setMenu(menu);
+        bar->layout()->addWidget(button);
+        return menu;
+    };
+    QMenu *file = add(tr("File"));
+    file->addActions({m_openFiles, m_openFolder});
+    file->addSeparator();
+    file->addAction(m_quit);
+
+    m_deviceMenu = add(tr("Audio Device"));
+    connect(m_deviceMenu, &QMenu::aboutToShow, this, &PlayerWindow::fillDeviceMenu);
+    /* Later, because the signal can come from an item of this menu */
+    connect(&m_controller, &PlayerController::audioDevicesChanged, this, &PlayerWindow::fillDeviceMenu,
+            Qt::QueuedConnection);
+
+    m_dsdMenu = add(tr("DSD Output"));
+    m_dsdMenu->setObjectName(QStringLiteral("dsdMenu"));
+    connect(m_dsdMenu, &QMenu::aboutToShow, this, [this] {
+        m_controller.updateDsdOutputs();
+        fillDsdMenu();
+    });
+    static_cast<QHBoxLayout *>(bar->layout())->addStretch();
+    return bar;
+}
+
+QWidget *PlayerWindow::createAlbum()
+{
+    m_tracks = new QListView;
     m_tracks->setObjectName(QStringLiteral("tracks"));
+    m_tracks->setAccessibleName(tr("Tracks"));
     m_tracks->setModel(m_controller.tracks());
-    m_tracks->setRootIsDecorated(false);
-    m_tracks->setUniformRowHeights(true);
-    m_tracks->setAlternatingRowColors(true);
-    m_tracks->setIconSize(QSize(12, 12));
+    m_tracks->setItemDelegate(new TrackDelegate(m_tracks));
+    m_tracks->setFrameShape(QFrame::NoFrame);
+    m_tracks->viewport()->setAutoFillBackground(false);
+    m_tracks->viewport()->setAttribute(Qt::WA_Hover);
+    m_tracks->setSelectionMode(QAbstractItemView::NoSelection);
+    m_tracks->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tracks->setFocusPolicy(Qt::NoFocus);      /* The arrow keys are for the player */
-    m_tracks->setMinimumHeight(100);
-    connect(m_tracks, &QTreeView::doubleClicked, this,
+    m_tracks->setResizeMode(QListView::Adjust);
+    m_tracks->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_tracks->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    connect(m_tracks, &QListView::doubleClicked, this,
             [this](const QModelIndex &index) { m_controller.playTrack(index.row()); });
 
-    QHeaderView *header = m_tracks->header();
-    header->setSectionsMovable(false);
-    header->setStretchLastSection(false);
-    header->setSectionResizeMode(TrackModel::TitleColumn, QHeaderView::Stretch);
-    header->resizeSection(TrackModel::NumberColumn, 56);
-    header->resizeSection(TrackModel::PerformerColumn, 220);
-    header->resizeSection(TrackModel::AlbumColumn, 220);
-    header->resizeSection(TrackModel::DurationColumn, 80);
-
-    m_hint = new QToolButton;
-    m_hint->setAutoRaise(true);
-    m_hint->setFocusPolicy(Qt::NoFocus);
-    m_hint->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    m_hint->setIcon(Icons::plain(Shape::Play, SLATE));
-    m_hint->setIconSize(QSize(72, 72));
-    connect(m_hint, &QToolButton::clicked, this, &PlayerWindow::openFiles);
-    (new QVBoxLayout(m_tracks->viewport()))->addWidget(m_hint, 0, Qt::AlignCenter);
-    return m_tracks;
+    m_album = new QWidget;
+    auto *layout = new QHBoxLayout(m_album);
+    layout->setContentsMargins(20, 20, 20, 20);
+    layout->setSpacing(24);
+    layout->addWidget(createDetails());
+    layout->addWidget(m_tracks, 1);
+    return m_album;
 }
 
 QWidget *PlayerWindow::createDetails()
 {
+    m_details = new QWidget;
+    auto *layout = new QVBoxLayout(m_details);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(6);
+
     m_cover = new CoverView;
-    m_heading = new ElidedLabel;
-    QFont bold = m_heading->font();
-    bold.setBold(true);
-    m_heading->setFont(bold);
-    m_trackText = new ElidedLabel;
-    m_position = new QLabel;
-    m_duration = new QLabel;
-    m_seekBar = new JumpSlider;
+    layout->addWidget(m_cover, 1);          /* Smaller if the texts need the room */
+    layout->addSpacing(8);
+
+    const auto add = [this, layout](int pixels, bool isBold, int lines, const QColor &color) {
+        auto *label = new ElidedLabel(lines, color);
+        label->setFont(Theme::sized(font(), pixels, isBold));
+        layout->addWidget(label);
+        return label;
+    };
+    m_title = add(18, true, 3, Theme::TEXT);
+    m_artist = add(14, false, 2, Theme::TEXT);
+    m_published = add(12, false, 2, Theme::MUTED);
+    m_format = add(12, false, 2, Theme::MUTED);
+    m_output = add(12, false, 2, Theme::MUTED);
+
+    m_areaChoice = new QWidget;
+    m_areaChoice->setObjectName(QStringLiteral("areaChoice"));
+    auto *choice = new QHBoxLayout(m_areaChoice);
+    choice->setContentsMargins(0, 8, 0, 0);
+    choice->setSpacing(6);
+    choice->addWidget(createButton(m_stereo));
+    choice->addWidget(createButton(m_multichannel));
+    choice->addStretch();
+    layout->addWidget(m_areaChoice);
+    layout->addStretch();
+    return m_details;
+}
+
+QWidget *PlayerWindow::createSeekRow()
+{
+    const auto createTime = [] {
+        auto *label = new QLabel;
+        label->setFont(Theme::sized(QFontDatabase::systemFont(QFontDatabase::FixedFont), 11));
+        return label;
+    };
+    m_position = createTime();
+    m_duration = createTime();
+    m_seekBar = new JumpSlider(JumpSlider::Handle::UnderMouse);
     m_seekBar->setObjectName(QStringLiteral("seekBar"));
     m_seekBar->setAccessibleName(tr("Position"));
     m_seekBar->setSingleStep(2000);
     connect(m_seekBar, &JumpSlider::moved, this, [this](int value) { m_controller.seek(value); });
     connect(m_seekBar, &QSlider::sliderReleased, this, &PlayerWindow::showPosition);
-    m_albumText = new ElidedLabel;
-    m_albumText->setForegroundRole(QPalette::PlaceholderText);
 
-    auto *seekRow = new QHBoxLayout;
-    seekRow->addWidget(m_position);
-    seekRow->addWidget(m_seekBar, 1);
-    seekRow->addWidget(m_duration);
+    QWidget *row = createPanel(SEEK_ROW_HEIGHT, 12, 10);
+    auto *layout = static_cast<QHBoxLayout *>(row->layout());
+    layout->addWidget(m_position);
+    layout->addWidget(m_seekBar, 1);
+    layout->addWidget(m_duration);
+    return row;
+}
 
-    auto *texts = new QVBoxLayout;
-    texts->addWidget(m_heading);
-    texts->addWidget(m_trackText);
-    texts->addLayout(seekRow);
-    texts->addWidget(m_albumText);
-    texts->addStretch();
+QWidget *PlayerWindow::createControls()
+{
+    QWidget *row = createPanel(CONTROLS_HEIGHT, 16, 8);
+    auto *layout = static_cast<QHBoxLayout *>(row->layout());
+    for (QAction *action : {m_stop, m_previous, m_play, m_next}) {
+        QToolButton *button = createButton(action);
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        button->setFixedSize(38, 38);
+        button->setIconSize(action == m_play ? QSize(26, 26) : QSize(20, 20));
+        layout->addWidget(button);
+    }
+    layout->addStretch();
 
-    m_album = new QWidget;
-    auto *album = new QHBoxLayout(m_album);
-    album->setContentsMargins(0, 0, 0, 0);
-    album->setSpacing(14);
-    album->addWidget(m_cover);
-    album->addLayout(texts, 1);
-
-    m_noAlbum = new QLabel(tr("Open files, or drop files and folders on the window. "
-                              "The details of the album appear here."));
-    m_noAlbum->setFont(bold);
-    m_noAlbum->setWordWrap(true);
-    m_noAlbum->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-
-    auto *details = new QWidget;
-    details->setMinimumHeight(120);
-    auto *layout = new QVBoxLayout(details);
-    layout->addWidget(m_album);
-    layout->addWidget(m_noAlbum);
-    return details;
+    m_speaker = new QLabel;
+    m_volume = new JumpSlider(JumpSlider::Handle::Always);
+    m_volume->setObjectName(QStringLiteral("volume"));
+    m_volume->setAccessibleName(tr("Volume"));
+    m_volume->setRange(0, VOLUME_RANGE);
+    m_volume->setSingleStep(2);
+    m_volume->setFixedWidth(120);
+    connect(m_volume, &JumpSlider::moved, this,
+            [this](int value) { m_controller.setVolume(double(value) / VOLUME_RANGE); });
+    layout->addWidget(m_speaker);
+    layout->addWidget(m_volume);
+    return row;
 }
 
 /* === What the user does === */
@@ -399,25 +430,33 @@ void PlayerWindow::dropEvent(QDropEvent *event)
     event->acceptProposedAction();
 }
 
+void PlayerWindow::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    const int width = qMin(280, this->width() * 32 / 100);
+    const int middle = height() - MENU_BAR_HEIGHT - SEEK_ROW_HEIGHT - CONTROLS_HEIGHT;
+    m_details->setFixedWidth(width);
+    m_cover->setMaximumHeight(qMin(width, middle / 2));
+    placeError();
+}
+
 /* === What the player does === */
 
 void PlayerWindow::refresh()
 {
     const bool hasMedia = m_controller.hasMedia();
     const bool isPlaying = m_controller.isPlaying();
-    const bool isActive = m_controller.isActive();
 
-    m_play->setText(isPlaying ? tr("&Pause") : tr("&Play"));
-    m_play->setIcon(Icons::badge(isPlaying ? Shape::Pause : Shape::Play, BLUE));
+    m_play->setText(isPlaying ? tr("Pause") : tr("Play"));
+    m_play->setIcon(Icons::icon(isPlaying ? Shape::Pause : Shape::Play, Theme::ACCENT, Theme::ACCENT));
     m_play->setEnabled(hasMedia);
-    m_stop->setEnabled(isActive);
+    m_stop->setEnabled(m_controller.isActive());
     m_previous->setEnabled(hasMedia);
     m_next->setEnabled(m_controller.hasNext());
+    m_seekBar->setEnabled(hasMedia);
     (m_controller.isMultichannel() ? m_multichannel : m_stereo)->setChecked(true);
-    m_stereo->setEnabled(m_controller.hasAreaChoice());
-    m_multichannel->setEnabled(m_controller.hasAreaChoice());
+    m_areaChoice->setVisible(m_controller.hasAreaChoice());
 
-    m_tracks->setColumnHidden(TrackModel::AlbumColumn, m_controller.albumCount() < 2);
     m_hint->setVisible(!hasMedia);
     m_hint->setText(m_controller.isLoading()
                         ? tr("Reading files...")
@@ -426,24 +465,23 @@ void PlayerWindow::refresh()
     const PlayerController::AlbumDetails &album = m_controller.album();
     setWindowTitle(hasMedia ? tr("%1 – Nexus Player").arg(album.title) : tr("Nexus Player"));
     m_album->setVisible(hasMedia);
-    m_noAlbum->setVisible(!hasMedia);
     m_cover->setCover(album.cover);
-    m_heading->setText(separated({isPlaying ? tr("Playing") : isActive ? tr("Paused") : tr("Stopped"),
-                                  album.artist, album.title}));
-    m_albumText->setText(separated({album.format, album.published}));
-    m_albumText->setVisible(!m_albumText->text().isEmpty());
-
+    const auto show = [](ElidedLabel *label, const QString &text) {
+        label->setText(text);
+        label->setVisible(!text.isEmpty());
+    };
     const QString output = m_controller.output();
-    m_output->setText(m_controller.isLoading() ? tr("Reading files...")
-                      : output.isEmpty()       ? QString()
-                                               : tr("Plays at %1").arg(output));
+    show(m_title, album.title);
+    show(m_artist, album.artist);
+    show(m_published, album.published);
+    show(m_format, album.format);
+    show(m_output, output.isEmpty() ? QString() : tr("Plays at %1").arg(output));
     showVolume();
 }
 
 void PlayerWindow::showTrack()
 {
     refresh();
-    m_trackText->setText(m_controller.trackText());
     const QModelIndex track = m_controller.tracks()->index(m_controller.currentTrack(), 0);
     m_tracks->setCurrentIndex(track);
     m_tracks->scrollTo(track);
@@ -466,21 +504,25 @@ void PlayerWindow::showVolume()
     if (!m_volume->isSliderDown())
         m_volume->setValue(qRound(m_controller.volume() * VOLUME_RANGE));
     m_volume->setEnabled(!isFixed);
-    m_speaker->setPixmap(Icons::text(Shape::Speaker)
-                             .pixmap(QSize(16, 16), devicePixelRatio(),
+    m_speaker->setPixmap(Icons::icon(Shape::Speaker, Theme::TEXT, Theme::TEXT)
+                             .pixmap(QSize(20, 20), devicePixelRatio(),
                                      isFixed || m_controller.volume() <= 0.0 ? QIcon::Disabled : QIcon::Normal));
 }
 
 void PlayerWindow::showError(const QString &message)
 {
     m_error->setText(message);
+    placeError();
     m_error->show();
+    m_error->raise();
     m_errorTimer.start();
 }
 
-void PlayerWindow::changeEvent(QEvent *event)
+void PlayerWindow::placeError()
 {
-    QMainWindow::changeEvent(event);
-    if (event->type() == QEvent::PaletteChange && m_speaker)
-        showVolume();           /* The picture of the speaker has the colour of the text */
+    const int wanted = m_error->fontMetrics().horizontalAdvance(m_error->text()) + 2 * m_error->margin() + 12;
+    const int width = qMin(wanted, this->width() - 32);
+    const int height = m_error->heightForWidth(width);
+    m_error->setGeometry((this->width() - width) / 2,
+                         this->height() - CONTROLS_HEIGHT - SEEK_ROW_HEIGHT - 8 - height, width, height);
 }

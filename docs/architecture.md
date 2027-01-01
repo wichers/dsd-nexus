@@ -55,9 +55,9 @@ are not touched.
 | `player/` | Reading albums, decoding and sound, without windows |
 | `ui/` | `PlayerWindow` is the window; `PlayerController` is what it shows and can ask for |
 
-The window uses Qt Widgets and the Fusion style, as Nexus Forge does, and takes its colours from the palette. `Icons` draws the
-icons: those in the toolbar of Nexus Forge come from the Antu icon theme, which has a licence of its own, and need the SVG
-plugin of Qt.
+The window uses Qt Widgets and not Qt Quick, which would double the size of the installers. Its colours are in
+`ui/theme.h`. `TrackDelegate` draws the rows of the list, and `Icons` draws the icons of the buttons. The icon of the program
+is that of Nexus Forge, from `extras/nexus-forge/icons`.
 
 Based on [QtAVPlayer](https://github.com/valbok/QtAVPlayer). The files
 that come from it name its author, and `LICENSE.QtAVPlayer` has its licence.

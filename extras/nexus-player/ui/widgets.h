@@ -19,36 +19,61 @@
 #ifndef UI_WIDGETS_H
 #define UI_WIDGETS_H
 
+#include <QAbstractButton>
+#include <QColor>
 #include <QImage>
 #include <QLabel>
 #include <QSlider>
 
-/** @brief A line of plain text that ends in "..." if it does not fit */
+/** @brief Plain text of a few lines at most, which ends in "..." if it does not fit */
 class ElidedLabel : public QLabel
 {
     Q_OBJECT
 
 public:
-    explicit ElidedLabel(QWidget *parent = nullptr);
+    ElidedLabel(int maximumLines, const QColor &color, QWidget *parent = nullptr);
+
+    int heightForWidth(int width) const override;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    QStringList linesFor(int width) const;
+
+    int m_maximumLines;
+    QColor m_color;
+};
+
+/** @brief A large picture with a text below it, in the middle of a place that can be clicked everywhere */
+class HintButton : public QAbstractButton
+{
+    Q_OBJECT
+
+public:
+    explicit HintButton(QWidget *parent = nullptr);
+
+    QSize sizeHint() const override { return QSize(400, 200); }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
 };
 
-/** @brief A square with a picture, as high as the space that it gets */
+/** @brief The cover of an album, or a speaker if there is none */
 class CoverView : public QWidget
 {
     Q_OBJECT
 
 public:
-    explicit CoverView(QWidget *parent = nullptr);
+    using QWidget::QWidget;
 
-    /** @param file Contents of an image file; without a picture in it, the widget is hidden */
+    /** @param file Contents of an image file */
     void setCover(const QByteArray &file);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
 
 private:
     QByteArray m_file;
@@ -61,11 +86,19 @@ class JumpSlider : public QSlider
     Q_OBJECT
 
 public:
-    explicit JumpSlider(QWidget *parent = nullptr);
+    enum class Handle { Always, UnderMouse };
+
+    explicit JumpSlider(Handle handle, QWidget *parent = nullptr);
 
 signals:
     /** @brief The user moved it; setValue() does not send this */
     void moved(int value);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    Handle m_handle;
 };
 
 #endif // UI_WIDGETS_H

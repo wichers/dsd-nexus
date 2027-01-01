@@ -19,26 +19,20 @@
 #ifndef UI_ICONS_H
 #define UI_ICONS_H
 
-#include <QColor>
 #include <QIcon>
+#include <QRectF>
 
-/**
- * @brief The icons of the window, drawn by the program
- *
- * Those of Nexus Forge have a licence of their own and need the SVG plugin of Qt.
- */
+class QPainter;
+
+/** @brief Icons that are drawn by the program itself */
 namespace Icons {
 
-enum class Shape { Play, Pause, Stop, Previous, Next, Plus, Folder, Speaker };
+enum class Shape { Play, Pause, Stop, Previous, Next, Speaker };
 
-/** @brief A white shape on a round badge */
-QIcon badge(Shape shape, const QColor &color);
-/** @brief A few white letters on a square badge */
-QIcon badge(const QString &letters, const QColor &color);
-/** @brief Only the shape, in a colour of its own */
-QIcon plain(Shape shape, const QColor &color);
-/** @brief Only the shape, in the colour that text has in the palette of the program */
-QIcon text(Shape shape);
+/** @param hovered Colour under the mouse */
+QIcon icon(Shape shape, const QColor &color, const QColor &hovered);
+
+void draw(QPainter *painter, const QRectF &rect, Shape shape, const QColor &color);
 
 } // namespace Icons
 

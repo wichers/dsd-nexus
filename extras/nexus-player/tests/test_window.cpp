@@ -17,13 +17,11 @@
  */
 
 #include <QBuffer>
-#include <QHBoxLayout>
-#include <QHeaderView>
 #include <QLabel>
+#include <QListView>
 #include <QMenu>
 #include <QSettings>
 #include <QSlider>
-#include <QTreeView>
 #include <QtTest>
 
 #include "fixtures.h"
@@ -47,18 +45,19 @@ public:
         isReady = QTest::qWaitForWindowActive(&window);
     }
 
-    QTreeView *tracks() const { return window.findChild<QTreeView *>("tracks"); }
+    QListView *tracks() const { return window.findChild<QListView *>("tracks"); }
     QSlider *slider(const char *name) const { return window.findChild<QSlider *>(name); }
     QLabel *error() const { return window.findChild<QLabel *>("error"); }
     void press(Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
     {
         QTest::keyClick(&window, key, modifiers);
     }
-    /** An entry of a menu or a button of the toolbar */
+    bool hasAreaChoice() const { return window.findChild<QWidget *>("areaChoice")->isVisible(); }
+    /** An entry of a menu or a button */
     QAction *action(const QString &text) const
     {
         for (QAction *action : window.findChildren<QAction *>()) {
-            if (action->text().remove('&') == text)
+            if (action->text() == text)
                 return action;
         }
         return nullptr;
@@ -118,22 +117,19 @@ void TestWindow::discIsPlayed()
     QCOMPARE(window.tracks()->model()->rowCount(), 2);
     QCOMPARE(window.controller.album().title, QString("Test album"));
     QVERIFY(window.window.windowTitle().contains("Test album"));
-    QVERIFY(!window.action("Multichannel")->isEnabled());
+    QVERIFY(!window.hasAreaChoice());
 
     window.press(Qt::Key_Space);
     QVERIFY(!window.controller.isPlaying());
     window.press(Qt::Key_Right, Qt::ControlModifier);
     QCOMPARE(window.controller.currentTrack(), 1);
     QCOMPARE(window.tracks()->currentIndex().row(), 1);
-    QVERIFY(window.controller.trackText().contains("Track 2"));
+    QCOMPARE(window.tracks()->currentIndex().data(TrackModel::NumberRole).toInt(), 2);
+    QCOMPARE(window.tracks()->currentIndex().data(TrackModel::StateRole).toInt(), int(TrackModel::Paused));
     QVERIFY(!window.action("Next Track")->isEnabled());
 
-    /* Number and length are in the row, and a double click plays it */
-    const QAbstractItemModel *model = window.tracks()->model();
-    QCOMPARE(model->index(0, TrackModel::NumberColumn).data().toInt(), 1);
-    QCOMPARE(model->index(0, TrackModel::DurationColumn).data().toString(),
-             QString("0:0%1").arg(window.controller.duration() / 1000));
-    const QPoint row = window.tracks()->visualRect(model->index(0, TrackModel::TitleColumn)).center();
+    /* A double click plays a track */
+    const QPoint row = window.tracks()->visualRect(window.tracks()->model()->index(0, 0)).center();
     QTest::mouseClick(window.tracks()->viewport(), Qt::LeftButton, Qt::NoModifier, row);
     QCOMPARE(window.controller.currentTrack(), 1);
     QTest::mouseDClick(window.tracks()->viewport(), Qt::LeftButton, Qt::NoModifier, row);
@@ -151,7 +147,7 @@ void TestWindow::stereoOrMultichannel()
     QVERIFY(window.isReady);
     window.open(Fixtures::writeDisc(dir, "disc.iso", disc));
     QTRY_VERIFY(window.controller.hasMedia());
-    QVERIFY(window.action("Multichannel")->isEnabled());
+    QVERIFY(window.hasAreaChoice());
     QVERIFY(window.action("Stereo")->isChecked());
     QCOMPARE(window.tracks()->model()->rowCount(), 3);
 
@@ -188,9 +184,10 @@ void TestWindow::folder()
     QStringList titles;
     const QAbstractItemModel *tracks = window.tracks()->model();
     for (int i = 0; i < tracks->rowCount(); ++i)
-        titles << tracks->index(i, TrackModel::TitleColumn).data().toString();
+        titles << tracks->index(i, 0).data().toString();
     QCOMPARE(titles, QStringList({"1 First", "2 Second", "10 Last"}));
-    QVERIFY(!window.tracks()->isColumnHidden(TrackModel::AlbumColumn));
+    /* Each file is an album with its name above it */
+    QCOMPARE(tracks->index(1, 0).data(TrackModel::HeadingRole).toString(), tracks->index(1, 0).data().toString());
 }
 
 void TestWindow::unreadableFile()
@@ -211,7 +208,7 @@ void TestWindow::unreadableFile()
     QCOMPARE(window.tracks()->model()->rowCount(), 2);
 }
 
-/** It is a square as high as its place, and takes no room without a picture */
+/** The picture keeps its shape, and a file that is not a picture takes it away */
 void TestWindow::cover()
 {
     QImage image(40, 20, QImage::Format_RGB32);
@@ -220,20 +217,15 @@ void TestWindow::cover()
     QBuffer buffer(&file);
     QVERIFY(buffer.open(QIODevice::WriteOnly) && image.save(&buffer, "PNG"));
 
-    QWidget window;
-    auto *view = new CoverView;
-    (new QHBoxLayout(&window))->addWidget(view);
-    window.resize(400, 200);
-    window.show();
-    QVERIFY(!view->isVisible());
-    view->setCover(file);
-    QVERIFY(view->isVisible());
-    QTRY_VERIFY(view->height() > 100 && view->width() == view->height());
-    const QImage picture = view->grab().toImage();
+    CoverView view;
+    view.resize(200, 200);
+    view.setCover(file);
+    const QImage picture = view.grab().toImage();
     QCOMPARE(picture.pixelColor(picture.rect().center()), QColor(Qt::red));
     QVERIFY(picture.pixelColor(picture.width() / 2, 2) != QColor(Qt::red));
-    view->setCover("not an image");
-    QVERIFY(!view->isVisible());
+    view.setCover("not an image");
+    const QImage empty = view.grab().toImage();
+    QVERIFY(empty.pixelColor(empty.rect().center()) != QColor(Qt::red));
 }
 
 /** A click goes to that place, and not one step in its direction */

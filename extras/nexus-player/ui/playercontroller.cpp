@@ -105,7 +105,7 @@ PlayerController::PlayerController(Player &player, QSettings &settings, QObject 
     m_reader.setMaxThreadCount(1);
 
     connect(&m_player, &Player::stateChanged, this, [this] {
-        updateActiveTrack();
+        updateTrackState();
         emit playingChanged();
     });
     connect(&m_player, &Player::positionChanged, this, &PlayerController::positionChanged);
@@ -113,7 +113,7 @@ PlayerController::PlayerController(Player &player, QSettings &settings, QObject 
     connect(&m_player, &Player::stateChanged, this, &PlayerController::outputChanged);
     connect(&m_player, &Player::indexChanged, this, [this] {
         updateAlbum();
-        updateActiveTrack();
+        updateTrackState();
         emit trackChanged();
     });
     connect(&m_player, &Player::failed, this, [this](int index, const QString &message) {
@@ -215,7 +215,7 @@ void PlayerController::fillPlaylist(int index, double position)
     m_tracks.setRows(rows);
     m_player.setItems(items, qMin(index, static_cast<int>(items.size()) - 1), position);
     updateAlbum();
-    updateActiveTrack();
+    updateTrackState();
     emit trackChanged();
     emit playlistChanged();
 }
@@ -240,19 +240,11 @@ void PlayerController::updateAlbum()
     emit albumChanged();
 }
 
-void PlayerController::updateActiveTrack()
+void PlayerController::updateTrackState()
 {
-    m_tracks.setActive(isActive() ? currentTrack() : -1, isPlaying());
-}
-
-QString PlayerController::trackText() const
-{
-    const int index = m_player.index();
-    if (index < 0 || index >= m_entries.size())
-        return QString();
-    const Entry &entry = m_entries.at(index);
-    const QList<Track> &tracks = areaOf(m_albums.at(entry.album)).tracks;
-    return tr("Track %1 of %2: %3").arg(entry.track + 1).arg(tracks.size()).arg(tracks.at(entry.track).title);
+    m_tracks.setCurrent(currentTrack(), isPlaying()  ? TrackModel::Playing
+                                        : isActive() ? TrackModel::Paused
+                                                     : TrackModel::Stopped);
 }
 
 bool PlayerController::hasAreaChoice() const

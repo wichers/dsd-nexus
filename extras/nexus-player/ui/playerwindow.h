@@ -19,19 +19,21 @@
 #ifndef UI_PLAYERWINDOW_H
 #define UI_PLAYERWINDOW_H
 
-#include <QMainWindow>
 #include <QTimer>
+#include <QWidget>
 
 class CoverView;
 class ElidedLabel;
+class HintButton;
 class JumpSlider;
 class PlayerController;
+class QAction;
 class QLabel;
-class QToolButton;
-class QTreeView;
+class QListView;
+class QMenu;
 
-/** @brief The window, which looks like that of Nexus Forge */
-class PlayerWindow : public QMainWindow
+/** @brief The window: menus, the album with its tracks, the position and the buttons */
+class PlayerWindow : public QWidget
 {
     Q_OBJECT
 
@@ -41,16 +43,16 @@ public:
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
-    void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void createActions();
-    void createMenus();
-    void createToolBar();
-    void createStatusBar();
     void createShortcuts();
-    QWidget *createTrackList();
+    QWidget *createMenuBar();
+    QWidget *createAlbum();
     QWidget *createDetails();
+    QWidget *createSeekRow();
+    QWidget *createControls();
 
     void openFiles();
     void openFolder();
@@ -63,11 +65,13 @@ private:
     void showPosition();
     void showVolume();
     void showError(const QString &message);
+    void placeError();
 
     PlayerController &m_controller;
 
     QAction *m_openFiles;
     QAction *m_openFolder;
+    QAction *m_quit;
     QAction *m_play;
     QAction *m_stop;
     QAction *m_previous;
@@ -77,24 +81,27 @@ private:
     QMenu *m_deviceMenu;
     QMenu *m_dsdMenu;
 
-    QTreeView *m_tracks;
-    QToolButton *m_hint;            ///< In the empty list
-    QLabel *m_error;
-    QTimer m_errorTimer;
-
-    QWidget *m_album;               ///< Details of what plays
-    QLabel *m_noAlbum;              ///< Instead of them
+    QWidget *m_content;             ///< Everything; the file dialogs do not get its colours
+    HintButton *m_hint;             ///< Instead of the album
+    QWidget *m_album;
+    QWidget *m_details;
     CoverView *m_cover;
-    ElidedLabel *m_heading;
-    ElidedLabel *m_trackText;
+    ElidedLabel *m_title;
+    ElidedLabel *m_artist;
+    ElidedLabel *m_published;
+    ElidedLabel *m_format;
+    ElidedLabel *m_output;
+    QWidget *m_areaChoice;
+    QListView *m_tracks;
+
     QLabel *m_position;
     JumpSlider *m_seekBar;
     QLabel *m_duration;
-    ElidedLabel *m_albumText;
-
-    ElidedLabel *m_output;
-    QLabel *m_speaker = nullptr;
+    QLabel *m_speaker;
     JumpSlider *m_volume;
+
+    QLabel *m_error;                ///< Above the other parts
+    QTimer m_errorTimer;
 };
 
 #endif // UI_PLAYERWINDOW_H

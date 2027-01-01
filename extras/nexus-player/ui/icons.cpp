@@ -17,19 +17,17 @@
  */
 
 #include "icons.h"
+#include "theme.h"
 
-#include <QGuiApplication>
 #include <QIconEngine>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPalette>
 #include <QPixmap>
 #include <QPolygonF>
 
 namespace {
 
 constexpr double GRID = 24.0;       /* The shapes are drawn on a square of this size */
-const QColor DISABLED(0xa9, 0xa9, 0xa9);
 
 QPainterPath pathOf(Icons::Shape shape)
 {
@@ -58,14 +56,6 @@ QPainterPath pathOf(Icons::Shape shape)
         path.addRect(17, 5, 3, 14);
         add({{4, 5}, {16, 12}, {4, 19}});
         break;
-    case Shape::Plus:
-        path.addRect(10, 4, 4, 16);
-        path.addRect(4, 10, 6, 4);
-        path.addRect(14, 10, 6, 4);
-        break;
-    case Shape::Folder:
-        add({{1, 4}, {9, 4}, {11, 7}, {23, 7}, {23, 21}, {1, 21}});
-        break;
     case Shape::Speaker:
         add({{3, 9}, {7, 9}, {13, 4}, {13, 20}, {7, 15}, {3, 15}});
         break;
@@ -73,31 +63,23 @@ QPainterPath pathOf(Icons::Shape shape)
     return path;
 }
 
-void drawShape(QPainter *painter, const QRectF &rect, Icons::Shape shape, const QColor &color)
-{
-    painter->save();
-    painter->translate(rect.topLeft());
-    painter->scale(rect.width() / GRID, rect.height() / GRID);
-    painter->fillPath(pathOf(shape), color);
-    painter->restore();
-}
-
 /** Draws the icon in the size that is needed, so that it is sharp on every screen */
 class Engine : public QIconEngine
 {
 public:
-    void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) final
+    Engine(Icons::Shape shape, const QColor &color, const QColor &hovered)
+        : m_shape(shape), m_color(color), m_hovered(hovered) {}
+    QIconEngine *clone() const override { return new Engine(*this); }
+
+    void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State /*state*/) override
     {
         const int size = qMin(rect.width(), rect.height());
         QRectF square(0, 0, size, size);
         square.moveCenter(QRectF(rect).center());
-        painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-        draw(painter, square, mode);
-        painter->restore();
-        Q_UNUSED(state);
+        Icons::draw(painter, square, m_shape,
+                    mode == QIcon::Disabled ? Theme::DISABLED : mode == QIcon::Active ? m_hovered : m_color);
     }
-    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) final
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
     {
         QPixmap pixmap(size);
         pixmap.fill(Qt::transparent);
@@ -106,92 +88,25 @@ public:
         return pixmap;
     }
 
-protected:
-    virtual void draw(QPainter *painter, const QRectF &square, QIcon::Mode mode) const = 0;
-};
-
-class BadgeEngine : public Engine
-{
-public:
-    BadgeEngine(Icons::Shape shape, const QColor &color) : m_shape(shape), m_color(color) {}
-    BadgeEngine(const QString &letters, const QColor &color) : m_letters(letters), m_color(color) {}
-    QIconEngine *clone() const override { return new BadgeEngine(*this); }
-
-protected:
-    void draw(QPainter *painter, const QRectF &square, QIcon::Mode mode) const override
-    {
-        const double size = square.width();
-        const QColor color = mode == QIcon::Disabled ? DISABLED : m_color;
-        QLinearGradient gradient(square.topLeft(), square.bottomLeft());
-        gradient.setColorAt(0, color.lighter(115));
-        gradient.setColorAt(1, color);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(gradient);
-        if (m_letters.isEmpty()) {
-            painter->drawEllipse(square);
-            const double margin = size * 0.23;
-            drawShape(painter, square.adjusted(margin, margin, -margin, -margin), m_shape, Qt::white);
-            return;
-        }
-        painter->drawRoundedRect(square, size * 0.19, size * 0.19);
-        QFont font = QGuiApplication::font();
-        font.setPixelSize(qMax(1, qRound(size * 0.4)));
-        font.setBold(true);
-        painter->setFont(font);
-        painter->setPen(Qt::white);
-        painter->drawText(square, Qt::AlignCenter, m_letters);
-    }
-
 private:
-    Icons::Shape m_shape = Icons::Shape::Play;
-    QString m_letters;              ///< Instead of the shape
-    QColor m_color;
-};
-
-class PlainEngine : public Engine
-{
-public:
-    /** @param color Invalid for that of text */
-    PlainEngine(Icons::Shape shape, const QColor &color) : m_shape(shape), m_color(color) {}
-    QIconEngine *clone() const override { return new PlainEngine(*this); }
-
-protected:
-    void draw(QPainter *painter, const QRectF &square, QIcon::Mode mode) const override
-    {
-        drawShape(painter, square, m_shape, m_color.isValid() ? m_color : textColor(mode));
-    }
-
-private:
-    static QColor textColor(QIcon::Mode mode)
-    {
-        const QPalette palette = QGuiApplication::palette();
-        if (mode == QIcon::Disabled)
-            return palette.color(QPalette::Disabled, QPalette::Text);
-        return palette.color(mode == QIcon::Selected ? QPalette::HighlightedText : QPalette::Text);
-    }
-
     Icons::Shape m_shape;
     QColor m_color;
+    QColor m_hovered;
 };
 
 } // namespace
 
-QIcon Icons::badge(Shape shape, const QColor &color)
+QIcon Icons::icon(Shape shape, const QColor &color, const QColor &hovered)
 {
-    return QIcon(new BadgeEngine(shape, color));
+    return QIcon(new Engine(shape, color, hovered));
 }
 
-QIcon Icons::badge(const QString &letters, const QColor &color)
+void Icons::draw(QPainter *painter, const QRectF &rect, Shape shape, const QColor &color)
 {
-    return QIcon(new BadgeEngine(letters, color));
-}
-
-QIcon Icons::plain(Shape shape, const QColor &color)
-{
-    return QIcon(new PlainEngine(shape, color));
-}
-
-QIcon Icons::text(Shape shape)
-{
-    return QIcon(new PlainEngine(shape, QColor()));
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->translate(rect.topLeft());
+    painter->scale(rect.width() / GRID, rect.height() / GRID);
+    painter->fillPath(pathOf(shape), color);
+    painter->restore();
 }

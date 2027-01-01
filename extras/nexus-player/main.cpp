@@ -41,12 +41,15 @@ int main(int argc, char *argv[])
     qputenv("QT_MEDIA_BACKEND", "none");
 
     QApplication app(argc, argv);
-    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));    /* As Nexus Forge */
+    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));    /* Others do not take the colours of the window */
     app.setApplicationName(QStringLiteral("nexus-player"));
     app.setApplicationDisplayName(QStringLiteral("Nexus Player"));
     app.setApplicationVersion(QStringLiteral(NEXUS_PLAYER_VERSION_STRING));
     app.setDesktopFileName(QStringLiteral("nexus-player"));
-    app.setWindowIcon(QIcon(QStringLiteral(":/icons/nexus-player_128x128.png")));
+    QIcon icon;
+    for (const int size : {16, 32, 64, 128})
+        icon.addFile(QStringLiteral(":/icons/%1.png").arg(size));
+    app.setWindowIcon(icon);
 
     /* Qt takes over the number format of the system, but the libraries read numbers with a
        decimal point */

@@ -8,8 +8,7 @@
 
 ### Changed
 
-- **Nexus Player** looks like Nexus Forge, with a menu, a toolbar, a list with columns and a panel with details. It
-  follows the colours of the system.
+- **Nexus Player** has the same icon as Nexus Forge.
 - **Nexus Player** is built with the same parts of Qt as Nexus Forge. The installers are smaller, and the Linux packages
   need no QML modules.
 - The Windows installers no longer contain `dxcompiler.dll` and `dxil.dll`, which no program used.
@@ -23,6 +22,7 @@
   message tells what is wrong. Before, they were missing.
 - **Nexus Player:** on macOS, *DSD Output* waits a moment after a change of the sample rate, so that a DAC that is silent
   then does not miss the start of a track. The playing time takes all delays of the device into account.
+- **Nexus Forge** and the installer have their icon on macOS too.
 - **Nexus Forge:** *Extract SACD* could say "Cancelled" for a complete ISO file, if *Cancel* was clicked at the moment
   the copy ended.
 
