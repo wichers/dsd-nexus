@@ -220,7 +220,7 @@ if(UNIX AND NOT APPLE)
     set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
         /usr/lib/systemd /usr/lib/systemd/system
         /usr/share/applications /usr/share/icons /usr/share/icons/hicolor)
-    foreach(_size 16x16 32x32 64x64 128x128)
+    foreach(_size 16x16 24x24 32x32 48x48 64x64 128x128 256x256)
         list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
             /usr/share/icons/hicolor/${_size} /usr/share/icons/hicolor/${_size}/apps)
     endforeach()

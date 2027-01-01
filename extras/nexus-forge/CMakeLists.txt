@@ -210,7 +210,7 @@ if(UNIX AND NOT APPLE)
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
         COMPONENT dsd_application
     )
-    foreach(_size 16x16 32x32 64x64 128x128)
+    foreach(_size 16x16 24x24 32x32 48x48 64x64 128x128 256x256)
         install(FILES icons/nexus_forge_${_size}.png
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_size}/apps
             RENAME nexus-forge.png
