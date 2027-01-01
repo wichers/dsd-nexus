@@ -23,6 +23,7 @@
 #define PLAYER_AUDIOOUTPUT_H
 
 #include <QAudioDevice>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QThread>
 
@@ -109,6 +110,8 @@ private:
     QAudioDevice device() const;
     void startPcm(quint64 stream, const StreamFormat &format, const QAudioDevice &device);
     void startDsd(quint64 stream, const StreamFormat &format, const DsdOutputInfo &output);
+    void openDsd();
+    void resetDsd();
     void dropSink();
 
     QAudioDevice m_device;
@@ -123,6 +126,10 @@ private:
     DsdOutputInfo m_usedOutput;             ///< Of m_dsd
     StreamFormat m_usedFormat;              ///< Of m_dsd
     std::atomic<quint64> m_dsdStream{0};
+    quint64 m_dsdNumber = 0;                ///< Counts the devices that were opened
+    QElapsedTimer m_dsdAge;                 ///< Since m_dsd was opened
+    int m_quickResets = 0;                  ///< In a row
+    bool m_isSuspended = false;             ///< Only for the thread
 };
 
 #endif // PLAYER_AUDIOOUTPUT_H

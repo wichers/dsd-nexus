@@ -159,20 +159,16 @@ HRESULT chooseFormat(IAudioClient *client, int dsdRate, int channels, Format *ch
 
 DsdSupport supportOf(IAudioClient *client)
 {
-    DsdSupport support;
-    Format format;
-    HRESULT result = AUDCLNT_E_UNSUPPORTED_FORMAT;
-    for (const int rate : DsdDevice::sampleRates()) {
-        const HRESULT rateResult = chooseFormat(client, rate, 2, &format);
-        if (rateResult == S_OK)
-            support.sampleRates << rate;
-        else if (rateResult != AUDCLNT_E_UNSUPPORTED_FORMAT)
-            result = rateResult;
-    }
+    HRESULT problem = AUDCLNT_E_UNSUPPORTED_FORMAT;
+    DsdSupport support = DsdDevice::supportOf([&](int rate, int channels) {
+        Format format;
+        const HRESULT result = chooseFormat(client, rate, channels, &format);
+        if (result != S_OK && result != AUDCLNT_E_UNSUPPORTED_FORMAT)
+            problem = result;
+        return result == S_OK;
+    });
     if (support.sampleRates.isEmpty())
-        support.error = textOf(result);
-    else
-        support.channels = chooseFormat(client, support.sampleRates.first(), 6, &format) == S_OK ? 6 : 2;
+        support.error = textOf(problem);
     return support;
 }
 
@@ -327,7 +323,9 @@ QList<DsdOutputInfo> list()
         Format format;
         for (const int rate : DsdDevice::sampleRates()) {
             const HRESULT result = chooseFormat(client.Get(), rate, 2, &format);
-            if (result == S_OK || result == AUDCLNT_E_DEVICE_IN_USE) {
+            /* For the last two, playing on it tells what is in the way */
+            if (result == S_OK || result == AUDCLNT_E_DEVICE_IN_USE
+                || result == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED) {
                 outputs << DsdOutputInfo{&wasapiBackend, QString::fromWCharArray(id),
                                          nameOf(device.Get()), DsdTransport::Dop};
                 break;
@@ -345,7 +343,7 @@ DsdSupport probe(const DsdOutputInfo &output)
     ComPtr<IAudioClient> client;
     const HRESULT result = openDevice(output.id, device, client);
     if (FAILED(result))
-        return {{}, 0, textOf(result)};
+        return {{}, {}, textOf(result)};
     return supportOf(client.Get());
 }
 
@@ -356,4 +354,4 @@ std::unique_ptr<DsdDevice> create(const DsdOutputInfo &output)
 
 } // namespace
 
-const DsdBackend wasapiBackend{list, probe, create};
+const DsdBackend wasapiBackend{"wasapi", list, probe, create};

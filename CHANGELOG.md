@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.2
+
+### Added
+
+- **Nexus Player** remembers the *DSD Output*.
+
+### Changed
+
+- **Nexus Player** has the same icon as Nexus Forge.
+- **Nexus Player** is built with the same parts of Qt as Nexus Forge. The installers are smaller, and the Linux packages
+  need no QML modules.
+- The Windows installers no longer contain `dxcompiler.dll` and `dxil.dll`, which no program used.
+
+### Fixed
+
+- **Nexus Player:** a multichannel file is converted to PCM if the DAC can play its DSD rate only in stereo. Before, it did
+  not play.
+- **Nexus Player:** a change in the control panel of an ASIO driver no longer ends playback.
+- **Nexus Player:** sound devices for which Windows does not allow exclusive control are in the list of *DSD Output*, and a
+  message tells what is wrong. Before, they were missing.
+- **Nexus Player:** on macOS, *DSD Output* waits a moment after a change of the sample rate, so that a DAC that is silent
+  then does not miss the start of a track. The playing time takes all delays of the device into account.
+- **Nexus Forge** and the installer have their icon on macOS too.
+- **Nexus Forge:** *Extract SACD* could say "Cancelled" for a complete ISO file, if *Cancel* was clicked at the moment
+  the copy ended.
+
 ## 0.5.0
 
 ### Added

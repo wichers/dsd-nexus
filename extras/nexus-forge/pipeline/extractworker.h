@@ -71,6 +71,7 @@ private:
     QString extract(const QString &inputPath, const QString &outputPath);
 
     std::atomic<bool> m_cancelled;
+    bool m_isCopyComplete;
 };
 
 #endif // EXTRACTWORKER_H

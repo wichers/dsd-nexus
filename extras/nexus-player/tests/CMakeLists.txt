@@ -1,5 +1,5 @@
 # Tests of Nexus Player, run without a screen and without a sound device
-find_package(Qt6 QUIET COMPONENTS Core Gui Multimedia Quick Test)
+find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Multimedia Test)
 if(NOT TARGET Qt6::Test)
     message(STATUS "Qt6 Test not found -- the tests of Nexus Player are not built")
     return()
@@ -31,7 +31,7 @@ function(add_player_test name)
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests
     )
     add_test(NAME ${name} COMMAND ${name})
-    set(_env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software)
+    set(_env QT_QPA_PLATFORM=offscreen)
     if(ENABLE_ASAN)
         # See the tests of libdsdpipe. Qt and its libraries keep memory until the end.
         list(APPEND _env "ASAN_OPTIONS=detect_stack_use_after_return=0:detect_leaks=0")
@@ -44,10 +44,11 @@ function(add_player_test name)
 endfunction()
 
 add_player_test(test_album)
+add_player_test(test_audiooutput)
 add_player_test(test_audioqueue)
 add_player_test(test_dsdfeed)
 add_player_test(test_player)
-add_player_test(test_window ${CMAKE_SOURCE_DIR}/extras/nexus-player/qml.qrc)
+add_player_test(test_window)
 if(WIN32)
     add_player_test(test_asio)
 elseif(NOT APPLE)

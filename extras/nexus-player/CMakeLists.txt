@@ -26,16 +26,20 @@ add_library(nexus-player-objects OBJECT
     player/dsdfeed.cpp
     player/player.cpp
     player/source.cpp
-    ui/coverprovider.cpp
+    ui/formatting.cpp
+    ui/icons.cpp
     ui/playercontroller.cpp
+    ui/playerwindow.cpp
+    ui/trackdelegate.cpp
     ui/trackmodel.cpp
+    ui/widgets.cpp
 )
 target_include_directories(nexus-player-objects PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(nexus-player-objects PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Multimedia
-    Qt6::Quick
+    Qt6::Widgets
     libdsd
 )
 
@@ -51,7 +55,7 @@ else()
     target_link_libraries(nexus-player-objects PUBLIC ALSA::ALSA Qt6::DBus)
 endif()
 
-add_executable(nexus-player main.cpp qml.qrc)
+add_executable(nexus-player main.cpp resources.qrc)
 target_link_libraries(nexus-player PRIVATE nexus-player-objects)
 
 configure_version_header(
@@ -63,12 +67,15 @@ configure_version_header(
     OUTPUT_DIR  ${CMAKE_CURRENT_BINARY_DIR}/nexus-player
 )
 
+# Both programs have the same icon
+set(_icons "${CMAKE_CURRENT_SOURCE_DIR}/../nexus-forge/icons")
+
 if(WIN32)
     target_sources(nexus-player PRIVATE nexus-player.rc)
     # No console window for release builds
     set_target_properties(nexus-player PROPERTIES WIN32_EXECUTABLE $<CONFIG:Release>)
 elseif(APPLE)
-    set(_icon "${CMAKE_CURRENT_SOURCE_DIR}/icons/nexus-player.icns")
+    set(_icon "${_icons}/appicon.icns")
     set_source_files_properties("${_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     target_sources(nexus-player PRIVATE "${_icon}")
     set_target_properties(nexus-player PROPERTIES
@@ -77,7 +84,7 @@ elseif(APPLE)
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.nexusplayer.app"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_ICON_FILE "nexus-player.icns"
+        MACOSX_BUNDLE_ICON_FILE "appicon.icns"
         # As for nexus-forge: macdeployqt rewrites the paths of the frameworks
         INSTALL_RPATH "@executable_path/../Frameworks"
         BUILD_WITH_INSTALL_RPATH FALSE
@@ -108,7 +115,7 @@ else()
         COMPONENT dsd_player
     )
     foreach(_size 16x16 32x32 64x64 128x128)
-        install(FILES icons/nexus-player_${_size}.png
+        install(FILES "${_icons}/nexus_forge_${_size}.png"
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_size}/apps
             RENAME nexus-player.png
             COMPONENT dsd_player
@@ -139,10 +146,10 @@ if(WIN32)
         add_custom_command(TARGET nexus-player POST_BUILD
             COMMAND "${WINDEPLOYQT_EXECUTABLE}"
                 --dir "${CMAKE_BINARY_DIR}/qt_deploy"
-                --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/ui"
                 --no-translations
                 --no-compiler-runtime
                 --no-system-d3d-compiler
+                --no-system-dxc-compiler
                 --no-opengl-sw
                 --exclude-plugins ffmpegmediaplugin
                 $<TARGET_FILE:nexus-player>
@@ -156,7 +163,6 @@ elseif(APPLE)
         add_custom_command(TARGET nexus-player POST_BUILD
             COMMAND "${MACDEPLOYQT_EXECUTABLE}"
                 "$<TARGET_BUNDLE_DIR:nexus-player>"
-                "-qmldir=${CMAKE_CURRENT_SOURCE_DIR}/ui"
                 -always-overwrite
             # It has no option to leave out the plugin for media files, which brings FFmpeg
             COMMAND /bin/sh -c "cd \"$1/Contents\" && rm -rf PlugIns/multimedia Frameworks/libav* Frameworks/libsw*"

@@ -16,44 +16,61 @@
  * License along with DSD-Nexus; if not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <QQmlApplicationEngine>
-#include <QQmlContext>
-#include <QQuickItem>
-#include <QQuickWindow>
+#include <QBuffer>
+#include <QLabel>
+#include <QListView>
+#include <QMenu>
+#include <QSettings>
+#include <QSlider>
 #include <QtTest>
 
 #include "fixtures.h"
-#include "ui/coverprovider.h"
 #include "ui/playercontroller.h"
+#include "ui/playerwindow.h"
+#include "ui/widgets.h"
 
 /** The window with a player whose output is not a sound device */
 class Window
 {
 public:
-    Window()
-        : player(output)
-        , covers(new CoverProvider)
-        , controller(player, *covers)
+    /** @param settingsFile Those of an earlier start; others begin without */
+    explicit Window(const QString &settingsFile = QString())
+        : settings(settingsFile.isEmpty() ? dir.filePath("settings.ini") : settingsFile, QSettings::IniFormat)
+        , player(output)
+        , controller(player, settings)
+        , window(controller)
     {
-        engine.addImageProvider("cover", covers);
-        engine.rootContext()->setContextProperty("playerController", &controller);
-        QObject::connect(&engine, &QQmlEngine::warnings, [this](const QList<QQmlError> &errors) {
-            for (const QQmlError &error : errors)
-                warnings << error.toString();
-        });
-        engine.load(QUrl("qrc:/main.qml"));
+        window.show();
+        window.activateWindow();
+        isReady = QTest::qWaitForWindowActive(&window);
     }
 
-    QQuickWindow *window() { return qobject_cast<QQuickWindow *>(engine.rootObjects().value(0)); }
-    QQuickItem *item(const char *name) { return window()->findChild<QQuickItem *>(name); }
+    QListView *tracks() const { return window.findChild<QListView *>("tracks"); }
+    QSlider *slider(const char *name) const { return window.findChild<QSlider *>(name); }
+    QLabel *error() const { return window.findChild<QLabel *>("error"); }
+    void press(Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+    {
+        QTest::keyClick(&window, key, modifiers);
+    }
+    bool hasAreaChoice() const { return window.findChild<QWidget *>("areaChoice")->isVisible(); }
+    /** An entry of a menu or a button */
+    QAction *action(const QString &text) const
+    {
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->text() == text)
+                return action;
+        }
+        return nullptr;
+    }
     void open(const QString &path) { controller.openFiles({QUrl::fromLocalFile(path)}); }
 
+    QTemporaryDir dir;
+    QSettings settings;
     FakeOutput output;
     Player player;
-    CoverProvider *covers;          ///< Owned by the engine
     PlayerController controller;
-    QStringList warnings;
-    QQmlApplicationEngine engine;
+    PlayerWindow window;
+    bool isReady = false;
 };
 
 class TestWindow : public QObject
@@ -67,8 +84,11 @@ private slots:
     void stereoOrMultichannel();
     void folder();
     void unreadableFile();
+    void cover();
+    void seekBar();
     void volume();
     void dsdOutput();
+    void dsdOutputIsKept();
 };
 
 void TestWindow::initTestCase()
@@ -80,34 +100,41 @@ void TestWindow::initTestCase()
 void TestWindow::opensWithoutFiles()
 {
     Window window;
-    QVERIFY2(window.window(), qPrintable(window.warnings.join('\n')));
+    QVERIFY(window.isReady);
     QVERIFY(!window.controller.hasMedia());
-    QTest::keyClick(window.window(), Qt::Key_Space);
-    QTest::keyClick(window.window(), Qt::Key_Right);
+    window.press(Qt::Key_Space);
+    window.press(Qt::Key_Right);
     QVERIFY(!window.controller.isPlaying());
-    QCOMPARE(window.warnings, QStringList());
 }
 
 void TestWindow::discIsPlayed()
 {
     QTemporaryDir dir;
     Window window;
-    QVERIFY(window.window());
+    QVERIFY(window.isReady);
     window.open(Fixtures::writeDisc(dir, "disc.iso"));
     QTRY_VERIFY(window.controller.isPlaying());
-    QCOMPARE(window.item("trackList")->property("count").toInt(), 2);
-    QCOMPARE(window.controller.album().value("title").toString(), QString("Test album"));
-    QCOMPARE(window.item("trackList")->isVisible(), true);
-    QCOMPARE(window.item("areaChoice")->isVisible(), false);
+    QCOMPARE(window.tracks()->model()->rowCount(), 2);
+    QCOMPARE(window.controller.album().title, QString("Test album"));
+    QVERIFY(window.window.windowTitle().contains("Test album"));
+    QVERIFY(!window.hasAreaChoice());
 
-    QTest::keyClick(window.window(), Qt::Key_Space);
+    window.press(Qt::Key_Space);
     QVERIFY(!window.controller.isPlaying());
-    QTest::keyClick(window.window(), Qt::Key_Right, Qt::ControlModifier);
+    window.press(Qt::Key_Right, Qt::ControlModifier);
     QCOMPARE(window.controller.currentTrack(), 1);
-    QVERIFY(!window.controller.hasNext());
-    window.controller.playTrack(0);
+    QCOMPARE(window.tracks()->currentIndex().row(), 1);
+    QCOMPARE(window.tracks()->currentIndex().data(TrackModel::NumberRole).toInt(), 2);
+    QCOMPARE(window.tracks()->currentIndex().data(TrackModel::StateRole).toInt(), int(TrackModel::Paused));
+    QVERIFY(!window.action("Next Track")->isEnabled());
+
+    /* A double click plays a track */
+    const QPoint row = window.tracks()->visualRect(window.tracks()->model()->index(0, 0)).center();
+    QTest::mouseClick(window.tracks()->viewport(), Qt::LeftButton, Qt::NoModifier, row);
+    QCOMPARE(window.controller.currentTrack(), 1);
+    QTest::mouseDClick(window.tracks()->viewport(), Qt::LeftButton, Qt::NoModifier, row);
+    QCOMPARE(window.controller.currentTrack(), 0);
     QVERIFY(window.controller.isPlaying());
-    QCOMPARE(window.warnings, QStringList());
 }
 
 void TestWindow::stereoOrMultichannel()
@@ -117,19 +144,20 @@ void TestWindow::stereoOrMultichannel()
     disc.stereoTracks = 3;
     disc.multichannelTracks = 2;
     Window window;
-    QVERIFY(window.window());
+    QVERIFY(window.isReady);
     window.open(Fixtures::writeDisc(dir, "disc.iso", disc));
     QTRY_VERIFY(window.controller.hasMedia());
-    QVERIFY(window.item("areaChoice")->isVisible());
-    QCOMPARE(window.item("trackList")->property("count").toInt(), 3);
+    QVERIFY(window.hasAreaChoice());
+    QVERIFY(window.action("Stereo")->isChecked());
+    QCOMPARE(window.tracks()->model()->rowCount(), 3);
 
     /* The same track goes on at the same place */
     window.controller.pause();
     window.controller.playTrack(1);
     window.controller.pause();
     window.controller.seek(400);
-    window.controller.setMultichannel(true);
-    QCOMPARE(window.item("trackList")->property("count").toInt(), 2);
+    window.action("Multichannel")->trigger();
+    QCOMPARE(window.tracks()->model()->rowCount(), 2);
     QCOMPARE(window.controller.currentTrack(), 1);
     QCOMPARE(window.controller.position(), 400);
 
@@ -139,7 +167,6 @@ void TestWindow::stereoOrMultichannel()
     window.controller.setMultichannel(true);
     QCOMPARE(window.controller.currentTrack(), 0);
     QVERIFY(window.controller.isPlaying());
-    QCOMPARE(window.warnings, QStringList());
 }
 
 /** The files of a folder are one list, in the order of their numbers */
@@ -150,24 +177,24 @@ void TestWindow::folder()
         Fixtures::writeDsf(dir, name, 0.5);
     Fixtures::writeGarbage(dir, "notes.txt");
     Window window;
-    QVERIFY(window.window());
+    QVERIFY(window.isReady);
     window.open(dir.path());
     QTRY_VERIFY(window.controller.hasMedia());
 
     QStringList titles;
-    const QAbstractItemModel *tracks = window.controller.tracks();
-    const int titleRole = tracks->roleNames().key("title");
+    const QAbstractItemModel *tracks = window.tracks()->model();
     for (int i = 0; i < tracks->rowCount(); ++i)
-        titles << tracks->index(i, 0).data(titleRole).toString();
+        titles << tracks->index(i, 0).data().toString();
     QCOMPARE(titles, QStringList({"1 First", "2 Second", "10 Last"}));
-    QCOMPARE(window.warnings, QStringList());
+    /* Each file is an album with its name above it */
+    QCOMPARE(tracks->index(1, 0).data(TrackModel::HeadingRole).toString(), tracks->index(1, 0).data().toString());
 }
 
 void TestWindow::unreadableFile()
 {
     QTemporaryDir dir;
     Window window;
-    QVERIFY(window.window());
+    QVERIFY(window.isReady);
     window.open(Fixtures::writeDisc(dir, "disc.iso"));
     QTRY_VERIFY(window.controller.isPlaying());
 
@@ -175,20 +202,59 @@ void TestWindow::unreadableFile()
     window.open(Fixtures::writeGarbage(dir, "garbage.iso"));
     QTRY_COMPARE(errors.size(), 1);
     QVERIFY(errors.first().first().toString().contains("garbage.iso"));
-    QTRY_VERIFY(window.item("errorBar")->isVisible());
+    QVERIFY(window.error()->isVisible());
     /* What was playing goes on */
     QVERIFY(window.controller.isPlaying());
-    QCOMPARE(window.item("trackList")->property("count").toInt(), 2);
+    QCOMPARE(window.tracks()->model()->rowCount(), 2);
+}
+
+/** The picture keeps its shape, and a file that is not a picture takes it away */
+void TestWindow::cover()
+{
+    QImage image(40, 20, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QByteArray file;
+    QBuffer buffer(&file);
+    QVERIFY(buffer.open(QIODevice::WriteOnly) && image.save(&buffer, "PNG"));
+
+    CoverView view;
+    view.resize(200, 200);
+    view.setCover(file);
+    const QImage picture = view.grab().toImage();
+    QCOMPARE(picture.pixelColor(picture.rect().center()), QColor(Qt::red));
+    QVERIFY(picture.pixelColor(picture.width() / 2, 2) != QColor(Qt::red));
+    view.setCover("not an image");
+    const QImage empty = view.grab().toImage();
+    QVERIFY(empty.pixelColor(empty.rect().center()) != QColor(Qt::red));
+}
+
+/** A click goes to that place, and not one step in its direction */
+void TestWindow::seekBar()
+{
+    QTemporaryDir dir;
+    Window window;
+    QVERIFY(window.isReady);
+    window.open(Fixtures::writeDsf(dir, "long.dsf", 20.0));
+    QTRY_VERIFY(window.controller.isPlaying());
+    window.press(Qt::Key_Space);
+    window.press(Qt::Key_Right);
+    QCOMPARE(window.controller.position(), 5000);
+
+    QSlider *bar = window.slider("seekBar");
+    QCOMPARE(bar->value(), 5000);
+    QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, QPoint(bar->width() * 3 / 4, bar->height() / 2));
+    QVERIFY(qAbs(window.controller.position() - 15000) < 500);
+    QCOMPARE(bar->value(), window.controller.position());
 }
 
 void TestWindow::volume()
 {
     Window window;
-    QVERIFY(window.window());
+    QVERIFY(window.isReady);
     window.controller.setVolume(0.5);
     QVERIFY(window.output.volume > 0.0 && window.output.volume < 1.0);
     for (int i = 0; i < 6; ++i)
-        QTest::keyClick(window.window(), Qt::Key_Down);
+        window.press(Qt::Key_Down);
     QCOMPARE(window.controller.volume(), 0.0);
     QCOMPARE(window.output.volume, 0.0);
 }
@@ -197,25 +263,29 @@ void TestWindow::dsdOutput()
 {
     QTemporaryDir dir;
     Window window;
-    QVERIFY(window.window());
-    window.output.device.dsd = {{2822400}, 2, QString()};
+    QVERIFY(window.isReady);
+    window.output.device.dsd = {{2822400}, {}, QString()};
     const DsdOutputInfo native = Fixtures::dsdOutput("DAC", DsdTransport::Native);
     const DsdOutputInfo dop = Fixtures::dsdOutput("DAC", DsdTransport::Dop);
     window.output.dsdDevices = {native, dop};
 
     /* The outputs are looked up each time the menu opens */
-    QObject *menu = window.window()->findChild<QObject *>("dsdMenu");
-    QVERIFY(QMetaObject::invokeMethod(menu, "open"));
-    QTRY_COMPARE(menu->property("count").toInt(), 4);
+    auto *menu = window.window.findChild<QMenu *>("dsdMenu");
+    const auto click = [menu](int index) {
+        menu->popup(QPoint(0, 0));
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                          menu->actionGeometry(menu->actions().at(index)).center());
+    };
+    click(0);
+    QCOMPARE(menu->actions().size(), 4);        /* With a separator */
     QCOMPARE(window.controller.dsdOutputIndex(), -1);
-    window.controller.setDsdOutput(1);
+    click(3);
     QCOMPARE(window.output.dsdOutput, dop);
-    QMetaObject::invokeMethod(menu, "close");
 
     window.open(Fixtures::writeDisc(dir, "disc.iso"));
     QTRY_VERIFY(window.output.isPlaying);
     QVERIFY(window.output.format.isDsd());
-    QVERIFY(!window.item("volumeSlider")->isEnabled());
+    QVERIFY(!window.slider("volume")->isEnabled());
 
     /* The choice stays while the device is away */
     window.output.dsdDevices.clear();
@@ -223,11 +293,42 @@ void TestWindow::dsdOutput()
     QCOMPARE(window.controller.dsdOutputs().size(), 1);
     QCOMPARE(window.controller.dsdOutputIndex(), 0);
 
-    window.controller.setDsdOutput(-1);
+    /* The tick stays when the item that is chosen already is clicked */
+    for (int i = 0; i < 2; ++i) {
+        click(0);
+        QVERIFY(!menu->isVisible());
+        QCOMPARE(window.controller.dsdOutputIndex(), -1);
+        QVERIFY(menu->actions().first()->isChecked());
+    }
     QTRY_VERIFY(window.output.isPlaying);
     QVERIFY(!window.output.format.isDsd());
-    QVERIFY(window.item("volumeSlider")->isEnabled());
-    QCOMPARE(window.warnings, QStringList());
+    QVERIFY(window.slider("volume")->isEnabled());
+}
+
+/** Also when the DAC is switched off at the next start */
+void TestWindow::dsdOutputIsKept()
+{
+    if (DsdBackend::all().isEmpty())
+        QSKIP("This system has no outputs for DSD");
+    QTemporaryDir dir;
+    const QString file = dir.filePath("settings.ini");
+    const DsdOutputInfo dac{DsdBackend::all().first(), "hw:CARD=DAC,DEV=0", "My DAC", DsdTransport::Dop};
+    {
+        Window window(file);
+        window.output.dsdDevices = {dac};
+        window.controller.updateDsdOutputs();
+        window.controller.setDsdOutput(0);
+    }
+    {
+        Window window(file);
+        QCOMPARE(window.output.dsdOutput, dac);
+        QCOMPARE(window.controller.dsdOutputIndex(), 0);
+        QVERIFY(window.controller.dsdOutputs().first().contains("My DAC"));
+        window.controller.setDsdOutput(-1);
+    }
+    Window window(file);
+    QVERIFY(window.output.dsdOutput.isNull());
+    QCOMPARE(window.controller.dsdOutputIndex(), -1);
 }
 
 QTEST_MAIN(TestWindow)

@@ -67,8 +67,7 @@ bool Decoder::openItem(int index, QString *error)
     const bool isOpen = m_pipe && m_path == item.path && m_area == item.area
         && m_output.sampleRates == m_request.output.sampleRates
         && m_output.channels == m_request.output.channels
-        && m_output.dsd.sampleRates == m_request.output.dsd.sampleRates
-        && m_output.dsd.channels == m_request.output.dsd.channels;
+        && m_output.dsd == m_request.output.dsd;
     if (isOpen)
         return true;
 
@@ -85,8 +84,8 @@ bool Decoder::startPipe(QString *error)
 {
     dsdpipe_format_t format = {};
     int result = dsdpipe_get_source_format(m_pipe.get(), &format);
-    const bool isDsd = result == DSDPIPE_OK && format.channel_count <= m_output.dsd.channels
-        && m_output.dsd.sampleRates.contains(static_cast<int>(format.sample_rate));
+    const bool isDsd = result == DSDPIPE_OK
+        && m_output.dsd.canPlay(static_cast<int>(format.sample_rate), format.channel_count);
     if (result == DSDPIPE_OK)
         result = isDsd ? dsdpipe_play_start_dsd(m_pipe.get(), &format) : startPcm(&format);
     if (result == DSDPIPE_ERROR_UNSUPPORTED) {

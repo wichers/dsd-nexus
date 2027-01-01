@@ -214,12 +214,6 @@ if(UNIX AND NOT APPLE)
     # Nothing links to the plugin that draws the icons
     string(APPEND CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_DEPENDS ", qt6-svg-plugins | libqt6svg6")
     string(APPEND CPACK_RPM_DSD_APPLICATION_PACKAGE_REQUIRES ", qt6-qtsvg")
-    # Nor to the QML modules that main.qml imports, and those that they import themselves
-    foreach(_module qtqml-workerscript qtquick qtquick-controls qtquick-dialogs qtquick-layouts
-            qtquick-shapes qtquick-templates qtquick-window qt-labs-folderlistmodel)
-        string(APPEND CPACK_DEBIAN_DSD_PLAYER_PACKAGE_DEPENDS ", qml6-module-${_module}")
-    endforeach()
-    string(APPEND CPACK_RPM_DSD_PLAYER_PACKAGE_REQUIRES ", qt6-qtdeclarative")
 
     set(CPACK_DEBIAN_DSD_APPLICATION_PACKAGE_SECTION "sound")
     set(CPACK_DEBIAN_DSD_PLAYER_PACKAGE_SECTION "sound")

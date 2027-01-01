@@ -348,7 +348,7 @@ void TestPlayer::dsdWithoutConversion()
     disc.multichannelTracks = 2;
     const QString path = Fixtures::writeDisc(dir, "disc.iso", disc);
     FakeOutput output;
-    output.device.dsd = {{2822400}, 6, QString()};
+    output.device.dsd = {{2822400}, {2822400}, QString()};
     Player player(output);
     player.setDsdOutput(Fixtures::dsdOutput("DAC", DsdTransport::Native));
 
@@ -367,35 +367,38 @@ void TestPlayer::dsdWithoutConversion()
     }
 }
 
-/** It is converted, and the next file that fits is not */
+/** It is converted, and the next file that fits is not. The DAC has too few bits a second for 6 channels of DSD128. */
 void TestPlayer::dsdThatTheDeviceCannotPlay()
 {
     QTemporaryDir dir;
     FakeOutput output;
-    output.device.dsd = {{2822400}, 2, QString()};
+    output.device.dsd = DsdDevice::supportOf([](int rate, int channels) {
+        return rate * channels <= 2822400 * 6 && rate <= 5644800;
+    });
     Player player(output);
     player.setDsdOutput(Fixtures::dsdOutput("DAC", DsdTransport::Dop));
     const auto item = [&dir](const QString &name, int rate, int channels) {
         return PlaylistItem{Fixtures::writeDsf(dir, name, 1.0, rate, channels),
                             channels > 2 ? DSDPIPE_CHANNEL_MULTICHANNEL : DSDPIPE_CHANNEL_STEREO, 1, 1.0, 75};
     };
-    player.setItems({item("1.dsf", 5644800, 2), item("2.dsf", 2822400, 2), item("3.dsf", 2822400, 6)}, 0, 0.0);
+    player.setItems({item("1.dsf", 11289600, 2), item("2.dsf", 5644800, 2), item("3.dsf", 5644800, 6),
+                     item("4.dsf", 2822400, 6)}, 0, 0.0);
     player.play();
-    for (const bool isDsd : {false, true, false}) {
+    for (const bool isDsd : {false, true, false, true}) {
         QTRY_VERIFY(output.isPlaying && output.format.isDsd() == isDsd);
         WAIT_FOR_QUEUE(output, 1.0);
         output.play(1.0);
         output.play(0.1);
     }
     QTRY_COMPARE(player.state(), Player::State::Stopped);
-    QCOMPARE(output.starts, 3);
+    QCOMPARE(output.starts, 4);
 }
 
 void TestPlayer::dsdDeviceStaysOpen()
 {
     QTemporaryDir dir;
     FakeOutput output;
-    output.device.dsd = {{2822400}, 2, QString()};
+    output.device.dsd = {{2822400}, {}, QString()};
     Player player(output);
     player.setDsdOutput(Fixtures::dsdOutput("DAC", DsdTransport::Dop));
     player.setItems(trackItems(Fixtures::writeDisc(dir, "disc.iso"), 2, 1.0), 0, 0.0);
@@ -420,7 +423,7 @@ void TestPlayer::problemsWithTheDsdDevice()
 {
     QTemporaryDir dir;
     FakeOutput output;
-    output.device.dsd = {{}, 0, "in use"};
+    output.device.dsd = {{}, {}, "in use"};
     Player player(output);
     QSignalSpy failures(&player, &Player::failed);
     player.setItems(trackItems(Fixtures::writeDisc(dir, "disc.iso"), 2, 1.0), 0, 0.0);
@@ -431,7 +434,7 @@ void TestPlayer::problemsWithTheDsdDevice()
     QCOMPARE(player.state(), Player::State::Stopped);
 
     /* A system without another sound device */
-    output.device = {{}, 0, {{2822400}, 2, QString()}};
+    output.device = {{}, 0, {{2822400}, {}, QString()}};
     player.play();
     WAIT_FOR_QUEUE(output, 2.0);
     QVERIFY(output.format.isDsd());

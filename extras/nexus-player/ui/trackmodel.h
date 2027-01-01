@@ -23,14 +23,23 @@
 #include <QList>
 #include <QString>
 
-/** @brief The tracks in the list of the window */
+/** @brief The tracks in the list of the window. The title is the text of an item. */
 class TrackModel : public QAbstractListModel
 {
     Q_OBJECT
 
 public:
+    enum Role {
+        NumberRole = Qt::UserRole,
+        PerformerRole,
+        DurationRole,               ///< In milliseconds
+        HeadingRole,                ///< Album that starts with this track, if the list has several
+        StateRole
+    };
+    enum State { NotCurrent, Stopped, Paused, Playing };
+
     struct Row {
-        QString album;              ///< Heading above the tracks of an album
+        QString album;
         int number = 0;
         QString title;
         QString performer;
@@ -40,15 +49,17 @@ public:
     using QAbstractListModel::QAbstractListModel;
 
     void setRows(const QList<Row> &rows);
+    void setCurrent(int row, State state);
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
-    QHash<int, QByteArray> roleNames() const override;
 
 private:
-    enum Role { AlbumRole = Qt::UserRole, NumberRole, TitleRole, PerformerRole, DurationRole };
+    QString headingOf(int row) const;
 
     QList<Row> m_rows;
+    int m_currentRow = -1;
+    State m_state = Stopped;
 };
 
 #endif // UI_TRACKMODEL_H

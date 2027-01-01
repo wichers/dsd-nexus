@@ -35,6 +35,7 @@ namespace {
 
 constexpr int TIMEOUT_MS = 3000;            /* A DAC takes a while to change its sample rate */
 constexpr int RETRY_MS = 20;
+constexpr int SETTLE_MS = 300;              /* Some DACs are silent for a moment after the change */
 constexpr UInt32 BUFFER_FRAMES = 4096;
 
 AudioObjectPropertyAddress addressOf(AudioObjectPropertySelector selector,
@@ -200,10 +201,11 @@ bool CoreAudioDevice::takeDevice()
 {
     const AudioObjectPropertyAddress hogMode = addressOf(kAudioDevicePropertyHogMode);
     pid_t owner = -1;
-    if (get(m_device, hogMode, &owner) && owner != -1 && owner != getpid())
-        return false;
-    /* The answer tells who has it now */
-    m_isTaken = set(m_device, hogMode, getpid()) && get(m_device, hogMode, &owner) && owner == getpid();
+    get(m_device, hogMode, &owner);
+    /* The system ignores the value: asking for a device that this program has already would release it */
+    if (owner == -1 && set(m_device, hogMode, getpid()))
+        get(m_device, hogMode, &owner);
+    m_isTaken = owner == getpid();
     if (m_isTaken)
         set(m_device, addressOf(kAudioDevicePropertySupportsMixing), UInt32(0));    /* Not all have it */
     return m_isTaken;
@@ -225,6 +227,8 @@ bool CoreAudioDevice::setPhysicalFormat(const AudioStreamBasicDescription &forma
             return false;
         QThread::msleep(RETRY_MS);
     }
+    if (format.mSampleRate != m_oldFormat.mSampleRate)
+        QThread::msleep(SETTLE_MS);
     return true;
 }
 
@@ -286,11 +290,13 @@ void CoreAudioDevice::setDelay()
 {
     UInt32 buffer = BUFFER_FRAMES;
     UInt32 latency = 0;
+    UInt32 streamLatency = 0;
     UInt32 safetyOffset = 0;
     get(m_device, addressOf(kAudioDevicePropertyBufferFrameSize), &buffer);
     get(m_device, addressOf(kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput), &latency);
+    get(m_stream, addressOf(kAudioStreamPropertyLatency), &streamLatency);
     get(m_device, addressOf(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput), &safetyOffset);
-    m_feed->setDelay(static_cast<qint64>(buffer) + latency + safetyOffset);
+    m_feed->setDelay(static_cast<qint64>(buffer) + latency + streamLatency + safetyOffset);
 }
 
 OSStatus CoreAudioDevice::fill(AudioObjectID /*device*/, const AudioTimeStamp * /*now*/,
@@ -319,17 +325,10 @@ OSStatus CoreAudioDevice::deviceChanged(AudioObjectID device, UInt32 /*count*/,
 
 DsdSupport supportOf(AudioStreamID stream)
 {
-    AudioStreamBasicDescription format;
-    DsdSupport support;
-    for (const int rate : DsdDevice::sampleRates()) {
-        if (chooseFormat(stream, rate, 2, &format))
-            support.sampleRates << rate;
-    }
-    if (support.sampleRates.isEmpty())
-        support.error = DsdDevice::noDsdText();
-    else
-        support.channels = chooseFormat(stream, support.sampleRates.first(), 6, &format) ? 6 : 2;
-    return support;
+    return DsdDevice::supportOf([&](int rate, int channels) {
+        AudioStreamBasicDescription format;
+        return chooseFormat(stream, rate, channels, &format);
+    });
 }
 
 QList<DsdOutputInfo> list()
@@ -350,7 +349,7 @@ DsdSupport probe(const DsdOutputInfo &output)
     const AudioObjectID device = findDevice(output.id);
     const AudioStreamID stream = device ? streamOf(device) : 0;
     if (!stream)
-        return {{}, 0, DsdDevice::missingText()};
+        return {{}, {}, DsdDevice::missingText()};
     return supportOf(stream);
 }
 
@@ -361,4 +360,4 @@ std::unique_ptr<DsdDevice> create(const DsdOutputInfo &output)
 
 } // namespace
 
-const DsdBackend coreAudioBackend{list, probe, create};
+const DsdBackend coreAudioBackend{"coreaudio", list, probe, create};

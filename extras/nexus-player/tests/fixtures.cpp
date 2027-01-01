@@ -120,7 +120,7 @@ QString Fixtures::writeGarbage(const QTemporaryDir &dir, const QString &name)
 
 DsdOutputInfo Fixtures::dsdOutput(const QString &name, DsdTransport transport)
 {
-    static const DsdBackend backend{};
+    static const DsdBackend backend{"fixture", nullptr, nullptr, nullptr};
     return {&backend, name, name, transport};
 }
 

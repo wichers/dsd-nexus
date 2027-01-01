@@ -18,11 +18,27 @@
 
 #include "trackmodel.h"
 
+#include <algorithm>
+
 void TrackModel::setRows(const QList<Row> &rows)
 {
     beginResetModel();
     m_rows = rows;
+    m_currentRow = -1;
     endResetModel();
+}
+
+void TrackModel::setCurrent(int row, State state)
+{
+    if (row == m_currentRow && state == m_state)
+        return;
+    const int oldRow = m_currentRow;
+    m_currentRow = row;
+    m_state = state;
+    for (const int changed : {oldRow, row}) {
+        if (changed >= 0 && changed < m_rows.size())
+            emit dataChanged(index(changed), index(changed));
+    }
 }
 
 int TrackModel::rowCount(const QModelIndex &parent) const
@@ -36,17 +52,22 @@ QVariant TrackModel::data(const QModelIndex &index, int role) const
         return QVariant();
     const Row &row = m_rows.at(index.row());
     switch (role) {
-    case AlbumRole:     return row.album;
-    case NumberRole:    return row.number;
-    case TitleRole:     return row.title;
-    case PerformerRole: return row.performer;
-    case DurationRole:  return row.duration;
-    default:            return QVariant();
+    case Qt::DisplayRole: return row.title;
+    case NumberRole:      return row.number;
+    case PerformerRole:   return row.performer;
+    case DurationRole:    return row.duration;
+    case HeadingRole:     return headingOf(index.row());
+    case StateRole:       return index.row() == m_currentRow ? m_state : NotCurrent;
+    default:              return QVariant();
     }
 }
 
-QHash<int, QByteArray> TrackModel::roleNames() const
+QString TrackModel::headingOf(int row) const
 {
-    return {{AlbumRole, "album"}, {NumberRole, "number"}, {TitleRole, "title"},
-            {PerformerRole, "performer"}, {DurationRole, "duration"}};
+    const QString &album = m_rows.at(row).album;
+    if (row > 0)
+        return album == m_rows.at(row - 1).album ? QString() : album;
+    const bool hasOthers = std::any_of(m_rows.begin(), m_rows.end(),
+                                       [&album](const Row &other) { return other.album != album; });
+    return hasOthers ? album : QString();
 }

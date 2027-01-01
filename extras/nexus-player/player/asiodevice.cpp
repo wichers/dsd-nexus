@@ -260,7 +260,7 @@ long AsioDevice::message(long selector, long value, void * /*data*/, double * /*
         return 2;
     case Asio::RESET_REQUEST:   /* After a change of its settings, or without the DAC */
         if (AsioDevice *device = s_device)
-            device->onFailure(stoppedText());
+            device->onReset();
         return 1;
     default:
         return 0;
@@ -289,14 +289,10 @@ DsdSupport probe(const DsdOutputInfo &output)
     Driver driver(output);
     if (!driver.open(&support.error))
         return support;
-    for (const int rate : DsdDevice::sampleRates()) {
-        if (driver->canSampleRate(driverRate(output.transport, rate)) == Asio::OK)
-            support.sampleRates << rate;
-    }
-    support.channels = driver.outputs() >= 6 ? 6 : 2;
-    if (support.sampleRates.isEmpty() || driver.outputs() < 2)
-        return {{}, 0, DsdDevice::noDsdText()};
-    return support;
+    const int outputs = driver.outputs();
+    return DsdDevice::supportOf([&](int rate, int channels) {
+        return channels <= outputs && driver->canSampleRate(driverRate(output.transport, rate)) == Asio::OK;
+    });
 }
 
 std::unique_ptr<DsdDevice> create(const DsdOutputInfo &output)
@@ -306,4 +302,4 @@ std::unique_ptr<DsdDevice> create(const DsdOutputInfo &output)
 
 } // namespace
 
-const DsdBackend asioBackend{list, probe, create};
+const DsdBackend asioBackend{"asio", list, probe, create};
