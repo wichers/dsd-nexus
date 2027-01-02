@@ -32,6 +32,7 @@ struct TrackInfo {
     QString title;
     QString performer;
     QString composer;
+    QString songwriter;
     QString isrc;
     double seconds = 0.0;
     double playSeconds = 0.0;   ///< With the pause behind it, which is heard when it is played

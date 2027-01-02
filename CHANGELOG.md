@@ -2,8 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- The names of folders and files can be made from variables, such as `%albumartist%/%album% (%year%)`. **Nexus Forge** has them
+  in *Output Settings*, with an example of each name. **dsdctl** has `--album-format`, `--track-format` and `--em-format`; the
+  short formats of `--track-format` still work.
+- **libdsdpipe** makes these names, see `dsdpipe_make_name()`.
+
 ### Changed
 
+- **Nexus Forge** and **dsdctl:** a disc of a set goes to the folder `Artist - Title (disc 1-2)`, without a folder `Disc 1` in
+  it. With the mask `%albumartist% - %album%/Disc %disc%`, each disc has its folder in the folder of the album.
+- **Nexus Forge:** the CUE sheet, the XML file and the disc log have the name of the Edit Master. If the album folder was *Title
+  only*, they now have the artist too.
 - **Nexus Forge** has a new program icon, which is also sharp in small sizes and on screens with a high resolution.
 
 ## 0.5.4

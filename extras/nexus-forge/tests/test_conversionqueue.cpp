@@ -60,6 +60,11 @@ private slots:
     void convertsToPcmAsChosen();
     void writesReplayGain();
     void namesTracksAsChosen();
+    void namesEditMasterAsChosen();
+    void makesFoldersInFolders();
+    void makesOneFolderPerDiscOfASet();
+    void makesOneFolderPerAreaIfTheMaskHasIt();
+    void failsWithAWrongMask();
     void namesDamagedTracks();
     void namesLoudTracks();
     void convertsWhileCopying();
@@ -292,20 +297,94 @@ void TestConversionQueue::writesReplayGain()
 void TestConversionQueue::namesTracksAsChosen()
 {
     const QString path = writeDisc(*m_dir, "a.iso");
-    const QStringList names{"01.dsf", "01 - Track 1.dsf", "01 - Test artist - Track 1.dsf"};
-    for (int format = 0; format < names.size(); format++) {
-        const QString folder = QString::number(format);
-        DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF | DSD_FORMAT_CUE, folder);
-        param.trackFormat = format;
-        sizesWithSavedOptions(param);
+    DsdPipeParameters param = task(*m_dir, path, DSD_FORMAT_DSF | DSD_FORMAT_CUE);
+    param.trackMask = "%title% [%track% of %totaltracks%, %area%]";
+    sizesWithSavedOptions(param);
 
-        const QStringList tracks = filesIn(m_dir->filePath(folder), "dsf");
-        QCOMPARE(tracks.size(), 2);
-        QCOMPARE(QFileInfo(tracks.first()).fileName(), names.at(format));
-        const QStringList cues = filesIn(m_dir->filePath(folder), "cue");
-        QCOMPARE(cues.size(), 1);
-        QVERIFY(contents(cues.first()).contains(names.at(format).toUtf8()));
+    const QString name = "Track 1 [01 of 2, Stereo].dsf";
+    const QStringList tracks = filesIn(param.outputDir, "dsf");
+    QCOMPARE(tracks.size(), 2);
+    QCOMPARE(QFileInfo(tracks.first()).fileName(), name);
+    const QStringList cues = filesIn(param.outputDir, "cue");
+    QCOMPARE(cues.size(), 1);
+    QVERIFY(contents(cues.first()).contains(name.toUtf8()));
+}
+
+void TestConversionQueue::namesEditMasterAsChosen()
+{
+    DsdPipeParameters param = task(*m_dir, writeDisc(*m_dir, "a.iso"),
+                                   DSD_FORMAT_EDIT_MASTER | DSD_FORMAT_CUE | DSD_FORMAT_XML);
+    param.discLog = true;
+    param.editMasterMask = "%album% by %albumartist%";
+    sizesWithSavedOptions(param);
+
+    for (const char *extension : {"dff", "cue", "xml", "log"}) {
+        const QStringList files = filesIn(param.outputDir, extension);
+        QCOMPARE(files.size(), 1);
+        QCOMPARE(QFileInfo(files.first()).completeBaseName(), QString("Test album by Test artist"));
     }
+    QVERIFY(contents(filesIn(param.outputDir, "cue").first()).contains("Test album by Test artist.dff"));
+}
+
+/** Albums share the folder of their artist, and only their own gets a number */
+void TestConversionQueue::makesFoldersInFolders()
+{
+    DsdPipeParameters param = task(*m_dir, writeDisc(*m_dir, "a.iso"), DSD_FORMAT_DSF);
+    param.albumMask = "%albumartist%/%album%";
+    ConversionQueue queue;
+    queue.add({param, param});
+    QVERIFY(convertAll(queue));
+    QCOMPARE(queue.at(0).outputPath, param.outputDir + "/Test artist/Test album");
+    QCOMPARE(queue.at(1).outputPath, param.outputDir + "/Test artist/Test album (1)");
+}
+
+void TestConversionQueue::makesOneFolderPerDiscOfASet()
+{
+    Disc second;
+    second.number = 2;
+    second.count = 3;
+    DsdPipeParameters standard = task(*m_dir, writeDisc(*m_dir, "a.iso", second), DSD_FORMAT_DSF);
+    DsdPipeParameters own = standard;
+    own.albumMask = "%album%/Disc %disc%";
+    ConversionQueue queue;
+    queue.add({standard, own});
+    QVERIFY(convertAll(queue));
+    QCOMPARE(queue.at(0).outputPath, standard.outputDir + "/Test artist - Test album (disc 2-3)");
+    QCOMPARE(queue.at(1).outputPath, standard.outputDir + "/Test album/Disc 2");
+}
+
+/** The mask decides, so there are no more folders for the areas in that of the album */
+void TestConversionQueue::makesOneFolderPerAreaIfTheMaskHasIt()
+{
+    Disc disc;
+    disc.multichannelTracks = 1;
+    DsdPipeParameters stereo = task(*m_dir, writeDisc(*m_dir, "a.iso", disc), DSD_FORMAT_DSF);
+    stereo.albumMask = "%album% [%area%]";
+    stereo.albumFolder = std::make_shared<AlbumFolder>(true, false);
+    DsdPipeParameters multichannel = stereo;
+    multichannel.channelType = DSDPIPE_CHANNEL_MULTICHANNEL;
+    ConversionQueue queue;
+    queue.add({stereo, multichannel, multichannel});
+    QVERIFY(convertAll(queue));
+    QCOMPARE(queue.at(0).outputPath, stereo.outputDir + "/Test album [Stereo]");
+    QCOMPARE(queue.at(1).outputPath, stereo.outputDir + "/Test album [Multi-channel]");
+    QCOMPARE(queue.at(2).outputPath, stereo.outputDir + "/Test album [Multi-channel] (1)");
+}
+
+/** The settings can be changed outside the program */
+void TestConversionQueue::failsWithAWrongMask()
+{
+    const DsdPipeParameters good = task(*m_dir, writeDisc(*m_dir, "a.iso"), DSD_FORMAT_DSF);
+    ConversionQueue queue;
+    for (QString DsdPipeParameters::*mask : {&DsdPipeParameters::albumMask, &DsdPipeParameters::trackMask,
+                                             &DsdPipeParameters::editMasterMask}) {
+        DsdPipeParameters param = good;
+        param.*mask = "%nothing%";
+        queue.add({param});
+    }
+    QVERIFY(convertAll(queue));
+    QCOMPARE(queue.countOf(ConversionTask::Failed), 3);
+    QVERIFY(!QFile::exists(good.outputDir));
 }
 
 /** The end of the image is missing, so the end of the last track is silent */

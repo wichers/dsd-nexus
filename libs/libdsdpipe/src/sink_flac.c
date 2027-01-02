@@ -75,7 +75,7 @@ typedef struct dsdpipe_sink_flac_ctx_s {
     char *base_path;            /**< Base output path (without extension) */
     int bit_depth;              /**< Requested output bit depth (16, 24) */
     int compression;            /**< FLAC compression level (0-8) */
-    dsdpipe_track_format_t track_filename_format; /**< Track filename format */
+    dsdpipe_sink_names_t names; /**< Of the files */
 
     dsdpipe_format_t format;   /**< Format of the PCM frames to write */
 
@@ -112,32 +112,6 @@ typedef struct dsdpipe_sink_flac_ctx_s {
 } dsdpipe_sink_flac_ctx_t;
 
 #ifdef HAVE_LIBFLAC
-
-/*============================================================================
- * Helper: Generate unique track filename
- *============================================================================*/
-
-static char *generate_track_filename(const char *base_path,
-                                     const dsdpipe_metadata_t *metadata,
-                                     dsdpipe_track_format_t format)
-{
-    if (!base_path) {
-        return NULL;
-    }
-
-    char *track_name = dsdpipe_get_track_filename(metadata, format);
-    if (!track_name) {
-        uint8_t track_num = metadata ? metadata->track_number : 0;
-        track_name = sa_asprintf("%02u", track_num);
-        if (!track_name) {
-            return NULL;
-        }
-    }
-
-    char *full_path = sa_make_path(base_path, NULL, track_name, "flac");
-    sa_free(track_name);
-    return full_path;
-}
 
 /*============================================================================
  * Helper: Ensure conversion buffer is large enough
@@ -621,8 +595,8 @@ static int flac_sink_track_start(void *ctx, uint8_t track_number,
     flac_ctx->dither = (dsdpipe_dither_t){0};
 
     /* Generate unique output filename for this track */
-    char *output_path = generate_track_filename(flac_ctx->base_path, metadata,
-                                                flac_ctx->track_filename_format);
+    char *output_path = dsdpipe_make_sink_path(flac_ctx->base_path, &flac_ctx->names, metadata,
+                                               "flac");
     if (!output_path) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
@@ -861,7 +835,7 @@ int dsdpipe_sink_flac_create(dsdpipe_sink_t **sink,
 
     ctx->bit_depth = config->opts.flac.bit_depth;
     ctx->compression = config->opts.flac.compression;
-    ctx->track_filename_format = config->track_filename_format;
+    ctx->names = config->names;
 
     /* Set defaults if not specified */
     if (ctx->bit_depth != 16 && ctx->bit_depth != 24) {

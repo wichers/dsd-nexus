@@ -61,8 +61,12 @@ extern "C" {
  * Metadata:
  *   -i, --id3               Enable ID3v2 tags (default)
  *   -n, --no-id3            Disable ID3v2 tags
- *   -A, --artist            Include artist in output directory
- *   --track-format <fmt>    number, title, artist (default: artist)
+ *
+ * Names (see dsdpipe_make_name()):
+ *   --album-format <mask>   Album folder
+ *   -A, --artist            The default album folder again
+ *   --track-format <mask>   Tracks; also number, title or artist
+ *   --em-format <mask>      Edit Master, CUE sheet, XML file and disc log
  *
  * Other:
  *   -l, --list              List tracks only

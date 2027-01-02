@@ -20,6 +20,7 @@ set(DSDPIPE_SOURCES
     src/track_select.c
     src/metadata.c
     src/metadata_tags.c
+    src/names.c
     src/cover_file.c
     src/disc_log.c
     src/id3_parser.c

@@ -149,6 +149,19 @@ sa_warn_unused_result
 SACD_API char * sa_unique_path(const char *dir, const char *filename, const char *extension);
 
 /**
+ * Generate a unique path for a folder that can be inside other folders.
+ *
+ * Only the last folder gets a number if it exists, as with sa_unique_path(). The ones above it
+ * are used as they are, and nothing is created.
+ *
+ * @param dir    Directory path
+ * @param folder One or more folder names with "/" between them
+ * @return Newly allocated unique path, or NULL as sa_unique_path(). Caller must free with sa_free().
+ */
+sa_warn_unused_result
+SACD_API char * sa_unique_folder(const char *dir, const char *folder);
+
+/**
  * Sanitize a file path by replacing invalid characters.
  *
  * Replaces characters that are invalid in file paths on common filesystems

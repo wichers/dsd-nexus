@@ -132,19 +132,21 @@ int cli_parse_volume(const char *str, double min, double max, double *volume);
 const char *cli_pcm_quality_name(dsdpipe_pcm_quality_t quality);
 
 /* ==========================================================================
- * Track filename format
+ * Masks for names
  * ========================================================================== */
 
 /**
- * Parse track format string.
- * @return 0 on success, -1 if unknown
+ * Get the mask for the names of tracks from the value of an option.
+ * @return The mask that "number", "title" or "artist" is short for, or the value itself
  */
-int cli_parse_track_format(const char *str, dsdpipe_track_format_t *format);
+const char *cli_get_track_mask(const char *value);
 
 /**
- * Get display name for track format.
+ * Check a mask, and print what is wrong with it.
+ * @param option Name of the option for the message
+ * @return true if it can be used
  */
-const char *cli_track_format_name(dsdpipe_track_format_t format);
+bool cli_check_name_mask(dsdpipe_name_type_t type, const char *option, const char *mask);
 
 /* ==========================================================================
  * Input source detection

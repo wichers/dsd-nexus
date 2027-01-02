@@ -50,7 +50,7 @@ typedef struct dsdpipe_sink_dsdiff_ctx_s {
     bool edit_master;                   /**< Create edit master */
     int id3_version;                     /**< Of the ID3 tags, 0 for none */
     uint8_t track_selection_count;      /**< Track count for edit master renumbering */
-    dsdpipe_track_format_t track_filename_format; /**< Track filename format */
+    dsdpipe_sink_names_t names;         /**< Of the files */
 
     /* Current state */
     dsdiff_t *dsdiff_handle;            /**< File being written, NULL if none */
@@ -128,66 +128,6 @@ static dsdiff_audio_type_t get_audio_type(const dsdpipe_format_t *format, bool w
         return DSDIFF_AUDIO_DST;
     }
     return DSDIFF_AUDIO_DSD;
-}
-
-/**
- * @brief Generate output filename for a track (per-track mode)
- *
- * Uses dsdpipe_get_track_filename() for the name and sa_make_path()
- * to construct the filesystem path.
- *
- * @param base_path Base output directory
- * @param metadata Track metadata (may be NULL)
- * @param format Track filename format
- * @return Allocated filename string, or NULL on error
- */
-static char *generate_track_filename(const char *base_path,
-                                     const dsdpipe_metadata_t *metadata,
-                                     dsdpipe_track_format_t format)
-{
-    if (!base_path) {
-        return NULL;
-    }
-
-    char *track_name = dsdpipe_get_track_filename(metadata, format);
-    if (!track_name) {
-        uint8_t track_num = metadata ? metadata->track_number : 0;
-        track_name = sa_asprintf("%02u", track_num);
-        if (!track_name) {
-            return NULL;
-        }
-    }
-
-    char *full_path = sa_make_path(base_path, NULL, track_name, "dff");
-    sa_free(track_name);
-    return full_path;
-}
-
-/**
- * @brief Generate output filename for edit master
- *
- * Uses dsdpipe_get_album_dir() to produce "Artist - Album" format
- * (matching CUE/XML naming), with "edit_master" as fallback.
- */
-static char *generate_edit_master_filename(const char *base_path,
-                                           const dsdpipe_metadata_t *metadata)
-{
-    if (!base_path) {
-        return NULL;
-    }
-
-    const char *name = "edit_master";
-    char *album_name = NULL;
-
-    if (metadata) {
-        album_name = dsdpipe_get_album_dir(metadata,
-                                            DSDPIPE_ALBUM_ARTIST_TITLE);
-    }
-
-    char *result = sa_make_path(base_path, NULL,
-                                album_name ? album_name : name, "dff");
-    sa_free(album_name);
-    return result;
 }
 
 /**
@@ -522,8 +462,8 @@ static int dsdiff_sink_open(void *ctx, const char *path,
 
     /* In edit master mode, create the single output file now */
     if (dsdiff_ctx->edit_master) {
-        char *filename = generate_edit_master_filename(path,
-            dsdiff_ctx->have_album_metadata ? &dsdiff_ctx->album_metadata : metadata);
+        char *filename = dsdpipe_make_sink_path(path, &dsdiff_ctx->names,
+            dsdiff_ctx->have_album_metadata ? &dsdiff_ctx->album_metadata : metadata, "dff");
         if (!filename) {
             return DSDPIPE_ERROR_OUT_OF_MEMORY;
         }
@@ -608,8 +548,8 @@ static int dsdiff_sink_track_start(void *ctx, uint8_t track_number,
         /* Per-track mode: create new file */
         close_file(dsdiff_ctx);
 
-        char *filename = generate_track_filename(dsdiff_ctx->base_path, metadata,
-                                                 dsdiff_ctx->track_filename_format);
+        char *filename = dsdpipe_make_sink_path(dsdiff_ctx->base_path, &dsdiff_ctx->names,
+                                                metadata, "dff");
         if (!filename) {
             return DSDPIPE_ERROR_OUT_OF_MEMORY;
         }
@@ -823,7 +763,7 @@ int dsdpipe_sink_dsdiff_create(dsdpipe_sink_t **sink,
     ctx->write_dst = config->opts.dsdiff.write_dst;
     ctx->edit_master = config->opts.dsdiff.edit_master;
     ctx->id3_version = config->opts.dsdiff.id3_version;
-    ctx->track_filename_format = config->track_filename_format;
+    ctx->names = config->names;
 
     /* Initialize metadata structures */
     dsdpipe_metadata_init(&ctx->album_metadata);

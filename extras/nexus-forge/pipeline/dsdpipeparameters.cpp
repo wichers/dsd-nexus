@@ -37,8 +37,9 @@ DsdPipeParameters::DsdPipeParameters()
     , writeDst(false)
     , writeId3(true)
     , id3Version(DSDPIPE_DEFAULT_ID3_VERSION)
-    , trackFormat(2)         // DSDPIPE_TRACK_NUM_ARTIST_TITLE
-    , albumFormat(1)         // DSDPIPE_ALBUM_ARTIST_TITLE
+    , albumMask(QStringLiteral(DSDPIPE_DEFAULT_ALBUM_MASK))
+    , trackMask(QStringLiteral(DSDPIPE_DEFAULT_TRACK_MASK))
+    , editMasterMask(QStringLiteral(DSDPIPE_DEFAULT_EDIT_MASTER_MASK))
     , discLog(false)
 {
 }
@@ -59,8 +60,9 @@ void DsdPipeParameters::copyConfigurationFrom(const DsdPipeParameters &other)
     writeDst = other.writeDst;
     writeId3 = other.writeId3;
     id3Version = other.id3Version;
-    trackFormat = other.trackFormat;
-    albumFormat = other.albumFormat;
+    albumMask = other.albumMask;
+    trackMask = other.trackMask;
+    editMasterMask = other.editMasterMask;
     discLog = other.discLog;
     outputDir = other.outputDir;
 }

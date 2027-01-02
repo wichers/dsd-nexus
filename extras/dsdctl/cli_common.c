@@ -230,34 +230,52 @@ const char *cli_pcm_quality_name(dsdpipe_pcm_quality_t quality)
 }
 
 /* ==========================================================================
- * Track filename format
+ * Masks for names
  * ========================================================================== */
 
-int cli_parse_track_format(const char *str, dsdpipe_track_format_t *format)
+const char *cli_get_track_mask(const char *value)
 {
-    if (sa_strcasecmp(str, "number") == 0 || sa_strcasecmp(str, "num") == 0) {
-        *format = DSDPIPE_TRACK_NUM_ONLY;
-        return 0;
+    if (sa_strcasecmp(value, "number") == 0 || sa_strcasecmp(value, "num") == 0) {
+        return "%track%";
     }
-    if (sa_strcasecmp(str, "title") == 0 || sa_strcasecmp(str, "num-title") == 0) {
-        *format = DSDPIPE_TRACK_NUM_TITLE;
-        return 0;
+    if (sa_strcasecmp(value, "title") == 0 || sa_strcasecmp(value, "num-title") == 0) {
+        return "%track% - %title%";
     }
-    if (sa_strcasecmp(str, "artist") == 0 || sa_strcasecmp(str, "num-artist-title") == 0) {
-        *format = DSDPIPE_TRACK_NUM_ARTIST_TITLE;
-        return 0;
+    if (sa_strcasecmp(value, "artist") == 0 || sa_strcasecmp(value, "num-artist-title") == 0) {
+        return DSDPIPE_DEFAULT_TRACK_MASK;
     }
-    return -1;
+    return value;
 }
 
-const char *cli_track_format_name(dsdpipe_track_format_t format)
+bool cli_check_name_mask(dsdpipe_name_type_t type, const char *option, const char *mask)
 {
-    switch (format) {
-    case DSDPIPE_TRACK_NUM_ONLY:         return "number";
-    case DSDPIPE_TRACK_NUM_TITLE:        return "title";
-    case DSDPIPE_TRACK_NUM_ARTIST_TITLE: return "artist";
-    default:                              return "unknown";
+    char variable[64];
+
+    switch (dsdpipe_check_name_mask(type, mask, variable, sizeof(variable))) {
+    case DSDPIPE_MASK_OK:
+        return true;
+    case DSDPIPE_MASK_EMPTY:
+        cli_error("%s needs a name", option);
+        break;
+    case DSDPIPE_MASK_TOO_LONG:
+        cli_error("%s can have %d characters at most", option, DSDPIPE_MAX_NAME_MASK);
+        break;
+    case DSDPIPE_MASK_UNKNOWN_VARIABLE:
+        cli_error("%s does not know %%%s%%. 'dsdctl convert --help' lists all variables.",
+                  option, variable);
+        break;
+    case DSDPIPE_MASK_TRACK_VARIABLE:
+        cli_error("%s cannot have %%%s%%, which is only for the names of tracks", option,
+                  variable);
+        break;
+    case DSDPIPE_MASK_NO_TRACK:
+        cli_error("%s needs %%track%%, or tracks could get the same name: %s", option, mask);
+        break;
+    case DSDPIPE_MASK_HAS_FOLDER:
+        cli_error("%s cannot make folders, only --album-format can: %s", option, mask);
+        break;
     }
+    return false;
 }
 
 /* ==========================================================================

@@ -70,7 +70,7 @@ Players use these values to play all tracks or all albums equally loud. The audi
 
 ## Disc log
 
-`dsdctl convert --disc-log` and *Write a disc log* in Nexus Forge write `<album>.log` in the album
+`dsdctl convert --disc-log` and *Write a disc log* in Nexus Forge write a `.log` file in the album
 folder, next to the tracks. It tells for each track whether it is complete:
 
 ```
@@ -109,6 +109,42 @@ For bug reports: what a program did, with date and time, down to messages that a
 | Nexus Forge | `nexus-forge.log` in the folder of the settings; *Help > Open Log File* shows it. If it is larger than 1 MB at the start of the program, it becomes `nexus-forge.old.log`. |
 
 It contains paths of files and addresses of servers, so look through it before you share it.
+
+## Names of folders and files
+
+A mask is text with variables. `%albumartist%/%album% (%year%)` makes a folder for the artist, and a folder such as
+`Title (2004)` in it. In Nexus Forge the masks are in *Output Settings*, where each has an example, and buttons that add a
+variable at the cursor.
+
+| Mask | `dsdctl convert` | Standard |
+|---|---|---|
+| Album folder | `--album-format <mask>` | `%albumartist% - %album%` |
+| Track names | `--track-format <mask>` | `%track% - %artist% - %title%` |
+| Edit Master, which also names the CUE sheet, the XML file and the disc log | `--em-format <mask>` | `%albumartist% - %album%` |
+
+| Variable | Value | In |
+|---|---|---|
+| `%albumartist%`, `%album%` | Artist and title of the album | All masks |
+| `%year%` | Year of the tags; for an SACD, of the date on the disc | All masks |
+| `%catalog%`, `%genre%`, `%publisher%` | Catalogue number, genre, publisher | All masks |
+| `%disc%` | Number of the disc in a set. Empty for an album of one disc. | All masks |
+| `%area%` | `Stereo` or `Multi-channel`. Empty for mono. | All masks |
+| `%track%`, `%totaltracks%` | Track number, with two digits, and the number of tracks | Track names |
+| `%title%`, `%artist%`, `%composer%`, `%lyricist%`, `%isrc%` | Texts of the track. Without a performer, `%artist%` is the artist of the album. | Track names |
+
+- **Empty variables:** a folder, a pair of brackets, or a piece between ` - ` with nothing but empty variables is left out.
+  `%album% (%year%)` is just the title if there is no year.
+- **Folders:** `/` or `\` makes a folder in a folder, only in the mask of the album folder. In a title, these and other characters
+  that a file name cannot have become `_`.
+- **`%track%`** has to be in the mask for tracks, so that tracks with the same title do not replace each other.
+- **Several artists:** only the first one is used. The same goes for composers and lyricists.
+- **Disc of a set:** its album folder and Edit Master get an addition such as ` (disc 1-2)`, unless the mask has `%disc%`. For
+  one folder for all discs, use a mask such as `%albumartist% - %album%/Disc %disc%`.
+- **Both areas:** they go to the folders `Stereo` and `Multi-channel` in the album folder, unless its mask has `%area%`.
+- **Folder that exists:** the album folder gets a number, such as `Artist/Title (1)`. The folders above it are shared.
+- Long texts are shortened. A percent sign that belongs to no variable is ordinary text.
+- `dsdctl` also takes `number`, `title` (number and title) and `artist` (the standard) as `--track-format`. Put a mask in quotes.
+  In a Windows batch file, write `%%` for each `%`.
 
 ## Nexus Forge
 
@@ -236,6 +272,9 @@ On a Mac, use Cmd instead of Ctrl.
 apply to everything that is converted from then on. Tasks in the queue keep the settings that they have; select them on the
 queue page to change those.
 
+- **Album folder**, **Track names** and **Edit Master** are [masks with variables](#names-of-folders-and-files). The example
+  below each of them is the selected disc, or the first of the selected tasks. An empty field is the standard mask. A mistake is
+  shown at the bottom, and has to be corrected before *OK*.
 - **Keep pauses between tracks** adds the pause after a track to its end.
 - **No padding between DSF tracks** is for players that click between tracks. The last milliseconds of
   a track move to the start of the next one. The last track, and one whose next track is not chosen,
@@ -250,12 +289,13 @@ queue page to change those.
 
 #### Album folder
 
-Each album gets a new folder in the output folder, which is named after its tags. If the name is taken, a number follows it, such
-as `Artist - Title (1)`. This is also the case for an album that is converted again.
+Each album gets a new folder in the output folder, with a [name that is made from its tags](#names-of-folders-and-files). If the
+name is taken, a number follows it, such as `Artist - Title (1)`. This is also the case for an album that is converted again.
 
 | Case | Folder of the files |
 |---|---|
-| Both areas | `Stereo` and `Multi-channel` in one album folder, each with its own CUE sheet, XML file and disc log |
+| Both areas | `Stereo` and `Multi-channel` in one album folder, each with its own CUE sheet, XML file and disc log. With `%area%` in the mask of the album folder, each area has its own album folder. |
+| Discs of a set | One album folder for each disc |
 | One area, or a disc that has only one | The album folder itself |
 | Loose files of an album | One album folder for all. Each has its own CUE sheet, XML file and disc log, with the name of the track |
 

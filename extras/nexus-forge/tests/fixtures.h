@@ -48,6 +48,8 @@ struct Disc {
     unsigned framesPerTrack = 75;   ///< 75 frames are one second
     unsigned pauseFrames = 0;       ///< Before every track
     unsigned dstFrameSize = 0;      ///< Bytes of unreadable DST frames, 0 for DSD
+    int number = 1;                 ///< In a set
+    int count = 1;                  ///< Discs in the set
     bool loud = false;              ///< The largest signal that DSD can hold, and not LEVEL
 };
 

@@ -38,6 +38,8 @@ const FormatSetting FORMAT_SETTINGS[] = {
 };
 
 const QString AREA_KEY = QStringLiteral("options/default_channel_type");
+const char *const ALBUM_MASK_KEY = "options/default_album_mask";
+const char *const TRACK_MASK_KEY = "options/default_track_mask";
 
 /** Calls visit(key, value) for every setting except the formats */
 template<typename Parameters, typename Visitor>
@@ -57,12 +59,36 @@ void visitSettings(Parameters &param, Visitor visit)
     visit("options/default_keep_pauses", param.keepPauses);
     visit("options/default_dsf_no_padding", param.dsfNoPadding);
     visit("options/default_disc_log", param.discLog);
-    visit("options/default_track_format", param.trackFormat);
-    visit("options/default_album_format", param.albumFormat);
+    visit(ALBUM_MASK_KEY, param.albumMask);
+    visit(TRACK_MASK_KEY, param.trackMask);
+    visit("options/default_edit_master_mask", param.editMasterMask);
     visit("options/default_output_dir", param.outputDir);
 }
 
+/** @param masks In the order of the numbers that the format had */
+void migrateFormat(QSettings &settings, const QString &formatKey, const char *maskKey,
+                   const QStringList &masks)
+{
+    if (!settings.contains(formatKey))
+        return;
+    bool isNumber = false;
+    const int format = settings.value(formatKey).toInt(&isNumber);
+    if (isNumber && format >= 0 && format < masks.size() && !settings.contains(maskKey))
+        settings.setValue(maskKey, masks.at(format));
+    settings.remove(formatKey);
+}
+
 } // namespace
+
+void OutputSettings::migrate()
+{
+    QSettings settings;
+    migrateFormat(settings, QStringLiteral("options/default_album_format"), ALBUM_MASK_KEY,
+                  {QStringLiteral("%album%"), QStringLiteral(DSDPIPE_DEFAULT_ALBUM_MASK)});
+    migrateFormat(settings, QStringLiteral("options/default_track_format"), TRACK_MASK_KEY,
+                  {QStringLiteral("%track%"), QStringLiteral("%track% - %title%"),
+                   QStringLiteral(DSDPIPE_DEFAULT_TRACK_MASK)});
+}
 
 DsdPipeParameters OutputSettings::load()
 {

@@ -28,6 +28,9 @@ namespace OutputSettings {
 DsdPipeParameters load();
 void save(const DsdPipeParameters &param);
 
+/** @brief Replace the formats of names that older versions saved by masks. Once, when the program starts. */
+void migrate();
+
 /** @brief In place of a channel type: convert the stereo and the multichannel area */
 constexpr int BOTH_AREAS = -1;
 
