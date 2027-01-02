@@ -1,6 +1,6 @@
 # Maintainer: Alexander Wichers
 pkgname=sacd-vfs
-pkgver=0.5.6
+pkgver=0.5.7
 pkgrel=1
 pkgdesc='SACD Virtual Filesystem - mount SACD ISOs as directories with DSF files'
 arch=('x86_64' 'aarch64')
