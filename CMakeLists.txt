@@ -93,6 +93,10 @@ FetchContent_MakeAvailable(id3v2lib)
 set(BUILD_SHARED_LIBS ${_saved_BUILD_SHARED_LIBS})
 # Its internal names have no prefix, so keep them out of the symbols of libdsd
 set_target_properties(id3v2lib PROPERTIES C_VISIBILITY_PRESET hidden)
+# Its interface for old programs has functions with the names of some in WavPack, which the linker can mix up
+get_target_property(_id3v2lib_sources id3v2lib SOURCES)
+list(FILTER _id3v2lib_sources EXCLUDE REGEX "/id3v2lib\\.compat\\.c$")
+set_target_properties(id3v2lib PROPERTIES SOURCES "${_id3v2lib_sources}")
 get_target_property(_id3v2lib_include id3v2lib INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(id3v2lib SYSTEM INTERFACE ${_id3v2lib_include})
 if(MSVC)
