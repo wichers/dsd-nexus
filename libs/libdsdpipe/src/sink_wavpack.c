@@ -23,6 +23,7 @@
 #include "track_texts.h"
 
 #include <libsautil/compat.h>
+#include <libsautil/cpu.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
 #include <libsautil/sa_path.h>
@@ -35,14 +36,11 @@
 
 #include <wavpack.h>
 
-/** Not the number of processors, because files with and without threads differ a little */
-#define WAVPACK_SINK_THREADS 4
+/** The most that libwavpack starts */
+#define WAVPACK_SINK_MAX_WORKERS 15
 
-/**
- * Samples of each channel that are encoded at once. The threads only share stereo audio if
- * they get several blocks at a time, which have at most 48000 samples.
- */
-#define WAVPACK_SINK_BATCH ((WAVPACK_SINK_THREADS + 1) * 48000)
+/** The most samples of a channel that libwavpack puts in a block of stereo audio */
+#define WAVPACK_SINK_BLOCK 48000
 
 /** Exponent of floating point samples whose full scale is 1.0 */
 #define WAVPACK_SINK_FLOAT_EXPONENT 127
@@ -54,6 +52,7 @@ typedef struct dsdpipe_sink_wavpack_ctx_s {
 
     char *base_path;
     dsdpipe_format_t format;        /**< Of the frames to write */
+    int worker_count;               /**< Threads that encode together with the calling one */
 
     /* Current track */
     WavpackContext *encoder;        /**< NULL without a track */
@@ -64,6 +63,7 @@ typedef struct dsdpipe_sink_wavpack_ctx_s {
 
     int32_t *samples;               /**< Of all channels, not encoded yet */
     size_t sample_count;
+    size_t sample_capacity;
 } dsdpipe_sink_wavpack_ctx_t;
 
 /*============================================================================
@@ -96,6 +96,16 @@ static uint32_t get_channel_mask(uint16_t channels)
     }
 }
 
+static int get_worker_count(void)
+{
+    const int count = sa_cpu_count() - 1;
+
+    if (count < 0) {
+        return 0;
+    }
+    return count < WAVPACK_SINK_MAX_WORKERS ? count : WAVPACK_SINK_MAX_WORKERS;
+}
+
 static bool configure_encoder(const dsdpipe_sink_wavpack_ctx_t *ctx)
 {
     const bool is_float = ctx->audio == DSDPIPE_WAVPACK_FLOAT;
@@ -103,7 +113,7 @@ static bool configure_encoder(const dsdpipe_sink_wavpack_ctx_t *ctx)
 
     config.num_channels = ctx->format.channel_count;
     config.channel_mask = (int32_t)get_channel_mask(ctx->format.channel_count);
-    config.worker_threads = WAVPACK_SINK_THREADS;
+    config.worker_threads = ctx->worker_count;
     if (is_float) {
         config.bytes_per_sample = 4;
         config.bits_per_sample = 32;
@@ -290,8 +300,11 @@ static int wavpack_sink_open(void *ctx, const char *path, const dsdpipe_format_t
     }
     wavpack_ctx->format = *format;
     wavpack_ctx->base_path = dsdpipe_strdup(path);
-    wavpack_ctx->samples = (int32_t *)sa_malloc(sizeof(int32_t) * WAVPACK_SINK_BATCH *
-                                                format->channel_count);
+    wavpack_ctx->worker_count = get_worker_count();
+    /* The threads only share mono and stereo audio if they get several blocks at a time */
+    wavpack_ctx->sample_capacity = (size_t)(wavpack_ctx->worker_count + 1) * WAVPACK_SINK_BLOCK *
+                                   format->channel_count;
+    wavpack_ctx->samples = (int32_t *)sa_malloc(sizeof(int32_t) * wavpack_ctx->sample_capacity);
     if (!wavpack_ctx->base_path || !wavpack_ctx->samples) {
         return DSDPIPE_ERROR_OUT_OF_MEMORY;
     }
@@ -387,19 +400,19 @@ static int wavpack_sink_write_frame(void *ctx, const dsdpipe_buffer_t *buffer)
         return DSDPIPE_ERROR_INVALID_STATE;
     }
 
-    const size_t capacity = (size_t)WAVPACK_SINK_BATCH * wavpack_ctx->format.channel_count;
     const size_t size = wavpack_ctx->audio == DSDPIPE_WAVPACK_FLOAT
                             ? dsdpipe_pcm_sample_count(buffer) : buffer->size;
     size_t done = 0;
 
     while (done < size) {
-        const size_t room = capacity - wavpack_ctx->sample_count;
+        const size_t room = wavpack_ctx->sample_capacity - wavpack_ctx->sample_count;
         const size_t count = size - done < room ? size - done : room;
 
         copy_samples(wavpack_ctx->samples + wavpack_ctx->sample_count, buffer, done, count);
         wavpack_ctx->sample_count += count;
         done += count;
-        if (wavpack_ctx->sample_count == capacity && !encode_samples(wavpack_ctx)) {
+        if (wavpack_ctx->sample_count == wavpack_ctx->sample_capacity &&
+            !encode_samples(wavpack_ctx)) {
             return DSDPIPE_ERROR_FILE_WRITE;
         }
     }

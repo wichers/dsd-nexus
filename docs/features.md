@@ -82,7 +82,7 @@ under *More options*, or `--wavpack-audio`:
 | DSD, faster | `dsd-fast` | The same in larger files, which take a player less work |
 | 32-bit float PCM | `float` | The samples of a 32-bit WAV file, in a smaller file with tags. Nothing is cut off, however loud it is. |
 
-- **The player has to support DSD in WavPack.** MPD does. Others can play such a file as PCM, or not at all.
+- **The player has to support DSD in WavPack.** MPD and foobar2000 do. Others can play such a file as PCM, or not at all.
 - All files have tags (APEv2) and the cover. *Write ID3 tags* does not apply to them.
 - Files with PCM have no [ReplayGain values](#replaygain).
 - DST is decoded first. A DSDIFF file with DST is a little smaller, but fewer players can play it.

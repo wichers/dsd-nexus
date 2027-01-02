@@ -280,7 +280,8 @@ The times in a CUE sheet are positions in a file with the selected tracks one af
 `dsdpipe_add_sink_wavpack()` writes files with libwavpack (`sink_wavpack.c`). `dsdpipe_wavpack_audio_t` chooses between DSD, in the high or the fast mode of WavPack, and floating point PCM. `dsdpipe_has_wavpack_support()` tells whether the library was built with it.
 
 - A WavPack sample of DSD is one byte with 8 DSD samples of a channel, the first one in the highest bit.
-- The encoder has `WAVPACK_SINK_THREADS` threads. For mono and stereo they only share the work if they get several blocks at once, so the sink collects `WAVPACK_SINK_BATCH` samples.
+- The encoder uses a thread for each processor, up to `WAVPACK_SINK_MAX_WORKERS` besides the calling one. The size of a file, but not its audio, depends a little on the number.
+- For mono and stereo the threads only share the work if they get several blocks at once, so the sink collects a block for each of them. With more channels, libwavpack uses at most one thread for each pair or single channel.
 - The encoder starts with the first audio. `WavpackCloseFile()` can wait forever for threads that never got any. A track without audio becomes a file with only a tag, which players refuse.
 - The length is written into the first block when the track ends.
 - The texts are those of a FLAC file (`track_texts.c`), with the names that APEv2 has for them (`get_ape_name()`).
