@@ -38,6 +38,7 @@ constexpr int BUTTONS_PER_ROW = 5;
 
 const struct { uint32_t format; const char *extension; } TRACK_FILES[] = {
     {DSD_FORMAT_DSF, ".dsf"}, {DSD_FORMAT_DSDIFF, ".dff"}, {DSD_FORMAT_WAV, ".wav"}, {DSD_FORMAT_FLAC, ".flac"},
+    {DSD_FORMAT_WAVPACK, ".wv"},
 };
 
 /** Only for variables whose name does not tell enough */

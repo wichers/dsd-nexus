@@ -7,5 +7,5 @@ Exec=nexus-forge %F
 Icon=nexus-forge
 Categories=AudioVideo;Audio;Player;AudioVideoEditing;Qt;
 MimeType=audio/x-dsf;audio/x-dff;
-Keywords=DSD;DSF;DSDIFF;SACD;FLAC;Music;
+Keywords=DSD;DSF;DSDIFF;SACD;FLAC;WavPack;Music;
 Terminal=false

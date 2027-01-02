@@ -34,6 +34,7 @@
 
 #include "dsdpipe_internal.h"
 #include "pcm_samples.h"
+#include "track_texts.h"
 
 #include <math.h>
 #include <string.h>
@@ -41,7 +42,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include <libdsdpipe/metadata_tags.h>
 #include <libsautil/compat.h>
 #include <libsautil/log.h>
 #include <libsautil/mem.h>
@@ -174,24 +174,20 @@ static bool add_vorbis_comment(FLAC__StreamMetadata *vc, const char *name,
 typedef struct {
     FLAC__StreamMetadata *comments;
     bool complete;
-} user_texts_t;
+} track_texts_t;
 
 /**
- * @brief Add a user-defined text of an ID3 tag, unless there is a comment with its name
- *
  * ReplayGain values of the source are wrong for a file with another volume.
  */
-static int add_user_text(void *ctx, const char *key, const char *value)
+static void add_track_text(void *ctx, const char *name, const char *value)
 {
-    user_texts_t *texts = (user_texts_t *)ctx;
-    const char *name = key + 5;
+    track_texts_t *texts = (track_texts_t *)ctx;
 
-    if (strncmp(key, "TXXX:", 5) == 0 && name[0] && !sa_stristart(name, "REPLAYGAIN_", NULL) &&
+    if (!sa_stristart(name, "REPLAYGAIN_", NULL) &&
         FLAC__format_vorbiscomment_entry_name_is_legal(name) &&
         FLAC__metadata_object_vorbiscomment_find_entry_from(texts->comments, 0, name) < 0) {
         texts->complete &= add_vorbis_comment(texts->comments, name, value);
     }
-    return 0;
 }
 
 /*============================================================================
@@ -202,77 +198,16 @@ static FLAC__StreamMetadata *build_vorbis_comments(
     const dsdpipe_metadata_t *metadata,
     uint8_t track_number)
 {
-    FLAC__StreamMetadata *vc = FLAC__metadata_object_new(
-        FLAC__METADATA_TYPE_VORBIS_COMMENT);
-    if (!vc) {
+    track_texts_t texts = {FLAC__metadata_object_new(FLAC__METADATA_TYPE_VORBIS_COMMENT), true};
+
+    if (texts.comments && metadata) {
+        dsdpipe_enumerate_track_texts(metadata, track_number, &texts, add_track_text);
+    }
+    if (texts.comments && !texts.complete) {
+        FLAC__metadata_object_delete(texts.comments);
         return NULL;
     }
-
-    if (!metadata) {
-        return vc;
-    }
-
-    bool complete = true;
-
-    /* Album-level tags */
-    complete &= add_vorbis_comment(vc, "ALBUM", metadata->album_title);
-    complete &= add_vorbis_comment(vc, "ALBUMARTIST", metadata->album_artist);
-    complete &= add_vorbis_comment(vc, "GENRE", metadata->genre);
-    complete &= add_vorbis_comment(vc, "PUBLISHER", metadata->album_publisher);
-    complete &= add_vorbis_comment(vc, "COPYRIGHT", metadata->album_copyright);
-
-    /* Year */
-    if (metadata->year > 0) {
-        char year_str[8];
-        snprintf(year_str, sizeof(year_str), "%u", metadata->year);
-        complete &= add_vorbis_comment(vc, "DATE", year_str);
-    }
-
-    /* Track-level tags */
-    complete &= add_vorbis_comment(vc, "TITLE", metadata->track_title);
-    complete &= add_vorbis_comment(vc, "ARTIST", metadata->track_performer);
-    complete &= add_vorbis_comment(vc, "COMPOSER", metadata->track_composer);
-    complete &= add_vorbis_comment(vc, "ARRANGER", metadata->track_arranger);
-    complete &= add_vorbis_comment(vc, "LYRICIST", metadata->track_songwriter);
-    complete &= add_vorbis_comment(vc, "COMMENT", metadata->track_message);
-
-    /* ISRC */
-    if (metadata->isrc[0] != '\0') {
-        complete &= add_vorbis_comment(vc, "ISRC", metadata->isrc);
-    }
-
-    /* Track number */
-    uint8_t tn = dsdpipe_number_in_album(metadata, track_number);
-    if (tn > 0) {
-        char track_str[16];
-        if (metadata->track_total > 0) {
-            snprintf(track_str, sizeof(track_str), "%u/%u", tn, metadata->track_total);
-        } else {
-            snprintf(track_str, sizeof(track_str), "%u", tn);
-        }
-        complete &= add_vorbis_comment(vc, "TRACKNUMBER", track_str);
-    }
-
-    /* Disc number */
-    if (metadata->disc_number > 0) {
-        char disc_str[16];
-        if (metadata->disc_total > 0) {
-            snprintf(disc_str, sizeof(disc_str), "%u/%u",
-                     metadata->disc_number, metadata->disc_total);
-        } else {
-            snprintf(disc_str, sizeof(disc_str), "%u", metadata->disc_number);
-        }
-        complete &= add_vorbis_comment(vc, "DISCNUMBER", disc_str);
-    }
-
-    user_texts_t texts = {vc, true};
-    metadata_tags_enumerate(metadata->tags, &texts, add_user_text);
-
-    if (!complete || !texts.complete) {
-        FLAC__metadata_object_delete(vc);
-        return NULL;
-    }
-    return vc;
+    return texts.comments;
 }
 
 /**

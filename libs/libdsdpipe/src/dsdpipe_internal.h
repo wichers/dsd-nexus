@@ -35,7 +35,7 @@ extern "C" {
  * Constants
  *============================================================================*/
 
-#define DSDPIPE_MAX_SINKS          8       /**< Maximum simultaneous sinks */
+#define DSDPIPE_MAX_SINKS          16      /**< Maximum simultaneous sinks */
 #define DSDPIPE_MAX_ACTIVITIES     (3 + DSDPIPE_MAX_SINKS) /**< Source, DST, PCM and sinks */
 #define DSDPIPE_MAX_TRACKS         255     /**< Maximum tracks to select */
 #define DSDPIPE_MAX_CHANNELS       6       /**< Maximum audio channels */
@@ -415,6 +415,9 @@ typedef struct dsdpipe_sink_config_s {
             int bit_depth;          /**< PCM bit depth */
             int compression;        /**< FLAC compression level */
         } flac;
+        struct {
+            dsdpipe_wavpack_audio_t audio;
+        } wavpack;
     } opts;
 } dsdpipe_sink_config_t;
 
@@ -762,6 +765,12 @@ int dsdpipe_sink_flac_create(dsdpipe_sink_t **sink,
  * @brief Tell a FLAC sink before it is opened whether write_gains will be called
  */
 void dsdpipe_sink_flac_expect_gains(void *ctx, bool expect);
+
+/**
+ * @brief Create WavPack sink
+ */
+int dsdpipe_sink_wavpack_create(dsdpipe_sink_t **sink,
+                                 const dsdpipe_sink_config_t *config);
 
 /**
  * @brief Create Print (text metadata) sink

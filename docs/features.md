@@ -38,6 +38,8 @@ Both programs convert DSD to PCM with the same settings, which are in *File > Ou
 - A track is the same whether it is converted alone or with the whole album, and tracks that follow each
   other play without a gap.
 - A WAV file with more than two channels names the speaker of each channel.
+- All settings except the bit depth, ReplayGain and the FLAC compression also apply to
+  [WavPack with PCM](#wavpack).
 
 ### Your own filter
 
@@ -65,8 +67,27 @@ Players use these values to play all tracks or all albums equally loud. The audi
   is one track, so it gets track values only.
 - They are written when the last track is done. If a conversion fails or is stopped, the files have none.
 - Silent tracks, and those shorter than 0.4 seconds, have none either.
-- WAV, DSF and DSDIFF files do not get any. Values in the tags of a DSF or DSDIFF source are copied to DSF and
-  DSDIFF files, but not to FLAC, which has another volume.
+- Other files do not get any. Values in the tags of a DSF or DSDIFF source are copied to files with DSD, but
+  not to files with PCM, which have another volume.
+
+## WavPack
+
+WavPack files (`.wv`) hold DSD as it is in the source, without conversion, in about half the space of a DSF
+file. Choose *WavPack* in Nexus Forge, or `dsdctl convert --wavpack`. What the files contain is *WavPack audio*
+under *More options*, or `--wavpack-audio`:
+
+| Audio | `--wavpack-audio` | Contents |
+|---|---|---|
+| DSD | `dsd` (default) | The DSD of the source, bit for bit |
+| DSD, faster | `dsd-fast` | The same in larger files, which take a player less work |
+| 32-bit float PCM | `float` | The samples of a 32-bit WAV file, in a smaller file with tags. Nothing is cut off, however loud it is. |
+
+- **The player has to support DSD in WavPack.** MPD does. Others can play such a file as PCM, or not at all.
+- All files have tags (APEv2) and the cover. *Write ID3 tags* does not apply to them.
+- Files with PCM have no [ReplayGain values](#replaygain).
+- DST is decoded first. A DSDIFF file with DST is a little smaller, but fewer players can play it.
+- A run makes one kind of WavPack files, because all have the same extension.
+- The programs cannot read WavPack files.
 
 ## Disc log
 
@@ -90,7 +111,7 @@ Result: finished, 2 of 3 tracks with silent spots, 1 of 3 tracks too loud
 
 - A frame is 1/75 second. The times are the places in the track where a silent spot starts; after the
   first few only their number is given.
-- The peak is there if there are WAV or FLAC files. 0 dB is full scale. The line *PCM* also names a change of
+- The peak is there if there are PCM files. 0 dB is full scale. The line *PCM* also names a change of
   the subwoofer channel and your own filter.
 - The log is also written when a conversion fails or is stopped. Tracks are then *incomplete* or *not
   converted*.
@@ -262,8 +283,8 @@ On a Mac, use Cmd instead of Ctrl.
 - **Convert** adds the selected discs to the queue and starts it. **Add to Queue** only adds them.
 - Several discs at once: open or select them together (Ctrl or Shift, *Edit > Select All Discs*). The ones that cannot be read
   are left out, and the ticks and areas of each disc stay as they are.
-- The line next to the buttons says what is missing, or how large the output becomes. With FLAC that is an upper limit, and
-  the pauses are not counted.
+- The line next to the buttons says what is missing, or how large the output becomes. With FLAC and WavPack that is an upper limit,
+  and the pauses are not counted.
 - If a disc is already in the queue and is not converted yet, the program asks what to do.
 
 #### Output settings
@@ -348,8 +369,8 @@ Steps of the Conversion* hides them.
 |---|---|
 | Waiting for the source | Reading from the disk or network. A large part means that the source is the limit. |
 | DST decoding | Decompressing the audio of the SACD |
-| DSD to PCM | Converting for WAV and FLAC |
-| Writing ..., FLAC encoding | One for each output |
+| DSD to PCM | Converting for WAV, FLAC and WavPack with PCM |
+| Writing ..., FLAC encoding, WavPack encoding | One for each output |
 
 ### Copying a disc
 

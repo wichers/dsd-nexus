@@ -104,6 +104,11 @@ void TestProgressStats::sharesTheTime()
     QCOMPARE(work.at(1).speed, 50.0);
     QCOMPARE(work.at(2).speed, 100.0);
     QVERIFY(work.at(1).name != work.at(2).name);
+
+    const QString flac = work.at(2).name;
+    progress.activities.last().sinkType = DSDPIPE_SINK_WAVPACK;
+    stats.update(progress);
+    QVERIFY(stats.work().at(2).name != flac);
 }
 
 void TestProgressStats::resets()

@@ -13,22 +13,24 @@ How to build DSD Nexus from source and make its packages. To install a ready-mad
 
 ### Optional System Dependencies (Linux)
 
-The build system will automatically fetch and compile external libraries (FLAC, mbedTLS) if they are not found on your system. However, using system packages is **recommended** to avoid compilation overhead and reduce build times.
+The build system will automatically fetch and compile external libraries (FLAC, WavPack, mbedTLS) if they are not found on your system. However, using system packages is **recommended** to avoid compilation overhead and reduce build times.
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install pkg-config libflac-dev libmbedtls-dev libfuse3-dev
+sudo apt install pkg-config libflac-dev libwavpack-dev libmbedtls-dev libfuse3-dev
 ```
 
 **Fedora/RHEL:**
 ```bash
-sudo dnf install pkgconfig flac-devel mbedtls-devel fuse3-devel
+sudo dnf install pkgconfig flac-devel wavpack-devel mbedtls-devel fuse3-devel
 ```
 
 **Arch Linux:**
 ```bash
-sudo pacman -S pkgconf flac mbedtls fuse3
+sudo pacman -S pkgconf flac wavpack mbedtls fuse3
 ```
+
+An installed WavPack that is older than the version in `libs/libdsdpipe/CMakeLists.txt` is not used.
 
 When these packages are installed, CMake will automatically detect and use them instead of fetching from GitHub. Note: `libfuse3-dev` is required for building the `sacd-vfs` FUSE filesystem tool.
 

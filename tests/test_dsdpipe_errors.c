@@ -81,6 +81,16 @@ static int add_flac(dsdpipe_t *pipe, const char *path)
     return dsdpipe_add_sink_flac(pipe, path, 24, 0);
 }
 
+static int add_wavpack(dsdpipe_t *pipe, const char *path)
+{
+    return dsdpipe_add_sink_wavpack(pipe, path, DSDPIPE_WAVPACK_DSD);
+}
+
+static int add_wavpack_float(dsdpipe_t *pipe, const char *path)
+{
+    return dsdpipe_add_sink_wavpack(pipe, path, DSDPIPE_WAVPACK_FLOAT);
+}
+
 static int add_dsf(dsdpipe_t *pipe, const char *path)
 {
     return dsdpipe_add_sink_dsf(pipe, path, true);
@@ -107,6 +117,8 @@ static const struct {
 } s_sinks[] = {
     {"01.wav", add_wav},
     {"01.flac", add_flac},
+    {"01.wv", add_wavpack},
+    {"01.wv", add_wavpack_float},
     {"01.dsf", add_dsf},
     {"01.dff", add_dsdiff},
     {NULL, dsdpipe_add_sink_print},
@@ -118,6 +130,9 @@ static const struct {
 
 static bool sink_available(size_t i)
 {
+    if (s_sinks[i].add == add_wavpack || s_sinks[i].add == add_wavpack_float) {
+        return dsdpipe_has_wavpack_support();
+    }
     return s_sinks[i].add != add_flac || dsdpipe_has_flac_support();
 }
 
@@ -883,7 +898,9 @@ static void test_long_title(void **state)
 
     for (size_t i = 0; i < SINK_COUNT; i++) {
         if (sink_available(i)) {
-            assert_int_equal(s_sinks[i].add(pipe, s_sinks[i].track_file ? "out" : "text"),
+            /* Both kinds of WavPack files have the same name */
+            const char *folder = s_sinks[i].add == add_wavpack_float ? "float" : "out";
+            assert_int_equal(s_sinks[i].add(pipe, s_sinks[i].track_file ? folder : "text"),
                              DSDPIPE_OK);
         }
     }

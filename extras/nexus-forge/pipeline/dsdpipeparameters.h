@@ -42,6 +42,7 @@ enum DsdOutputFormat : uint32_t {
     DSD_FORMAT_FLAC       = (1 << 4),
     DSD_FORMAT_XML        = (1 << 5),
     DSD_FORMAT_CUE        = (1 << 6),
+    DSD_FORMAT_WAVPACK    = (1 << 7),
 };
 
 /**
@@ -71,7 +72,7 @@ struct DsdPipeParameters {
 
     bool dsfNoPadding;          ///< Move the end of a track that does not fill a block to the next
 
-    // PCM options (WAV/FLAC)
+    // PCM options (WAV, FLAC and WavPack with PCM)
     int pcmBitDepth;            ///< 16, 24, or 32
     int pcmSampleRate;          ///< 0 = auto
     int pcmQuality;             ///< DSDPIPE_PCM_QUALITY_FAST/NORMAL/HIGH
@@ -80,6 +81,8 @@ struct DsdPipeParameters {
     QString pcmFilter;          ///< File with a low-pass filter, empty for the built-in ones
     int flacCompression;        ///< 0-8
     bool replayGain;            ///< Write ReplayGain values into FLAC files
+
+    int wavpackAudio;           ///< dsdpipe_wavpack_audio_t
 
     // DSD options
     bool writeDst;              ///< Preserve DST compression (DSDIFF output)
@@ -105,6 +108,9 @@ struct DsdPipeParameters {
 
     /** @brief Bit depth of FLAC files, which cannot hold floating point */
     int flacBitDepth() const { return qMin(pcmBitDepth, 24); }
+
+    /** @brief Whether an output needs the conversion to PCM */
+    bool hasPcm() const;
 
     /** @brief Whether an output cuts off what is too loud; 32-bit files keep it */
     bool cutsOffLoudAudio() const;

@@ -93,6 +93,10 @@ FetchContent_MakeAvailable(id3v2lib)
 set(BUILD_SHARED_LIBS ${_saved_BUILD_SHARED_LIBS})
 # Its internal names have no prefix, so keep them out of the symbols of libdsd
 set_target_properties(id3v2lib PROPERTIES C_VISIBILITY_PRESET hidden)
+# Its interface for old programs has functions with the names of some in WavPack, which the linker can mix up
+get_target_property(_id3v2lib_sources id3v2lib SOURCES)
+list(FILTER _id3v2lib_sources EXCLUDE REGEX "/id3v2lib\\.compat\\.c$")
+set_target_properties(id3v2lib PROPERTIES SOURCES "${_id3v2lib_sources}")
 get_target_property(_id3v2lib_include id3v2lib INTERFACE_INCLUDE_DIRECTORIES)
 target_include_directories(id3v2lib SYSTEM INTERFACE ${_id3v2lib_include})
 if(MSVC)
@@ -335,6 +339,9 @@ if(TARGET FLAC::FLAC)
 elseif(TARGET FLAC)
     target_link_libraries(libdsd PRIVATE FLAC)
 endif()
+if(TARGET wavpack)
+    target_link_libraries(libdsd PRIVATE wavpack)
+endif()
 if(APPLE)
     target_link_libraries(libdsd PRIVATE iconv)
 endif()
@@ -411,6 +418,15 @@ install(TARGETS libdsd
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT ${_library_component}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT dsd_application
 )
+if(TARGET wavpack)
+    # The library contains WavPack, whose licence asks for its notice in binary packages
+    get_target_property(_wavpack_source_dir wavpack SOURCE_DIR)
+    install(FILES "${_wavpack_source_dir}/COPYING"
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/libdsd
+        RENAME LICENSE.WavPack
+        COMPONENT ${_library_component}
+    )
+endif()
 
 # Install all public headers from libs/ (those with include/ subdirectories)
 set(_install_libs libsautil libdsdiff libdsf libdst libdsdpcm libsacd libsacdvfs libdsdpipe)
@@ -489,6 +505,9 @@ if(TARGET FLAC::FLAC)
     target_link_libraries(libdsd_static PRIVATE FLAC::FLAC)
 elseif(TARGET FLAC)
     target_link_libraries(libdsd_static PRIVATE FLAC)
+endif()
+if(TARGET wavpack)
+    target_link_libraries(libdsd_static PRIVATE wavpack)
 endif()
 if(APPLE)
     target_link_libraries(libdsd_static PRIVATE iconv)

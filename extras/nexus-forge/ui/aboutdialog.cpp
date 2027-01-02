@@ -58,8 +58,8 @@ AboutDialog::AboutDialog(QWidget *parent)
     name->setFont(bigText(name->font(), 1.5));
     name->setTextInteractionFlags(Qt::TextSelectableByMouse);
     auto *text = new QLabel(
-        tr("Plays SACD images, DSF and DSDIFF files, converts them to DSF, DSDIFF, WAV and FLAC, and copies "
-           "SACDs to ISO files. Part of <a href=\"%1\">DSD Nexus</a>.")
+        tr("Plays SACD images, DSF and DSDIFF files, converts them to DSF, DSDIFF, WAV, FLAC and WavPack, "
+           "and copies SACDs to ISO files. Part of <a href=\"%1\">DSD Nexus</a>.")
             .arg(QStringLiteral("https://github.com/wichers/dsd-nexus")), this);
     text->setWordWrap(true);
     text->setOpenExternalLinks(true);

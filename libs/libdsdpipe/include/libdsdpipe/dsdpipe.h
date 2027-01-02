@@ -80,7 +80,8 @@ typedef enum dsdpipe_error_e {
     DSDPIPE_ERROR_PATH_TOO_LONG    = -19,  /**< Output path exceeds maximum length */
     DSDPIPE_ERROR_FILE_CREATE      = -20,  /**< Failed to create output file */
     DSDPIPE_ERROR_FILE_WRITE       = -21,  /**< Failed to write to output file */
-    DSDPIPE_ERROR_INVALID_STATE    = -22   /**< Invalid operation for current state */
+    DSDPIPE_ERROR_INVALID_STATE    = -22,  /**< Invalid operation for current state */
+    DSDPIPE_ERROR_WAVPACK_UNAVAILABLE = -23 /**< WavPack support not compiled in */
 } dsdpipe_error_t;
 
 /*============================================================================
@@ -123,8 +124,18 @@ typedef enum dsdpipe_sink_type_e {
     DSDPIPE_SINK_PRINT,            /**< Human-readable text output */
     DSDPIPE_SINK_XML,              /**< XML metadata export */
     DSDPIPE_SINK_CUE,              /**< CUE sheet generation */
-    DSDPIPE_SINK_ID3               /**< ID3 tag file */
+    DSDPIPE_SINK_ID3,              /**< ID3 tag file */
+    DSDPIPE_SINK_WAVPACK           /**< WavPack format, with DSD or PCM */
 } dsdpipe_sink_type_t;
+
+/**
+ * @brief What a WavPack file contains; all of it is lossless
+ */
+typedef enum dsdpipe_wavpack_audio_e {
+    DSDPIPE_WAVPACK_DSD = 0,       /**< DSD without conversion, in the smallest files */
+    DSDPIPE_WAVPACK_DSD_FAST,      /**< The same in larger files, which are faster to write and play */
+    DSDPIPE_WAVPACK_FLOAT          /**< 32-bit floating point PCM (requires DSD-to-PCM conversion) */
+} dsdpipe_wavpack_audio_t;
 
 /**
  * @brief Channel type for SACD source selection
@@ -590,6 +601,21 @@ int DSDPIPE_API dsdpipe_add_sink_flac(dsdpipe_t *pipe,
                            const char *output_path,
                            int bit_depth,
                            int compression);
+
+/**
+ * @brief Add WavPack output sink
+ *
+ * All WavPack files have the same extension, so a second sink needs another path.
+ * See dsdpipe_set_pcm_sample_rate() for the sample rate of PCM.
+ *
+ * @param pipe Pipeline handle
+ * @param output_path Output path
+ * @param audio What the files contain
+ * @return DSDPIPE_OK on success, error code otherwise
+ */
+int DSDPIPE_API dsdpipe_add_sink_wavpack(dsdpipe_t *pipe,
+                              const char *output_path,
+                              dsdpipe_wavpack_audio_t audio);
 
 /**
  * @brief Add a human-readable text metadata sink
@@ -1377,6 +1403,13 @@ DSDPIPE_API const char *dsdpipe_get_frame_format_string(const dsdpipe_format_t *
  * @return true if FLAC support was compiled in
  */
 bool DSDPIPE_API dsdpipe_has_flac_support(void);
+
+/**
+ * @brief Check if WavPack sink support is available
+ *
+ * @return true if WavPack support was compiled in
+ */
+bool DSDPIPE_API dsdpipe_has_wavpack_support(void);
 
 /**
  * @brief Get library version string

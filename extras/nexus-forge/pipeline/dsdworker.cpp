@@ -327,6 +327,12 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param, AlbumFolder &al
         if (rc != DSDPIPE_OK) return rc;
     }
 
+    if (param.outputFormats & DSD_FORMAT_WAVPACK) {
+        rc = dsdpipe_add_sink_wavpack(m_pipe, outDir.constData(),
+                                      static_cast<dsdpipe_wavpack_audio_t>(param.wavpackAudio));
+        if (rc != DSDPIPE_OK) return rc;
+    }
+
     if (param.outputFormats & DSD_FORMAT_XML) {
         char *xmlPath = sa_make_path(outDir.constData(), nullptr,
                                      destination.textFile.constData(), "xml");
@@ -347,6 +353,8 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param, AlbumFolder &al
                 trackExtension = "wav";
             else if (param.outputFormats & DSD_FORMAT_FLAC)
                 trackExtension = "flac";
+            else if (param.outputFormats & DSD_FORMAT_WAVPACK)
+                trackExtension = "wv";
         }
 
         char *cuePath = sa_make_path(outDir.constData(), nullptr,
@@ -387,7 +395,7 @@ int DsdWorker::configurePipeline(const DsdPipeParameters &param, AlbumFolder &al
     rc = dsdpipe_set_pcm_lfe_volume(m_pipe, param.pcmLfeVolume);
     if (rc != DSDPIPE_OK) return rc;
 
-    if ((param.outputFormats & (DSD_FORMAT_WAV | DSD_FORMAT_FLAC)) && !param.pcmFilter.isEmpty()) {
+    if (param.hasPcm() && !param.pcmFilter.isEmpty()) {
         rc = dsdpipe_set_pcm_filter(m_pipe, param.pcmFilter.toUtf8().constData());
         if (rc != DSDPIPE_OK) return rc;
     }

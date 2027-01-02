@@ -76,17 +76,21 @@ typedef enum {
     CLI_FORMAT_FLAC       = (1 << 4),
     CLI_FORMAT_XML        = (1 << 5),
     CLI_FORMAT_CUE        = (1 << 6),
-    CLI_FORMAT_PRINT      = (1 << 7)
+    CLI_FORMAT_PRINT      = (1 << 7),
+    CLI_FORMAT_WAVPACK    = (1 << 8),   /* With DSD */
+    CLI_FORMAT_WAVPACK_PCM = (1 << 9)   /* Instead of CLI_FORMAT_WAVPACK, never both */
 } cli_format_flags_t;
 
-#define CLI_FORMAT_DSD_MASK   (CLI_FORMAT_DSF | CLI_FORMAT_DSDIFF | CLI_FORMAT_DSDIFF_EM)
-#define CLI_FORMAT_PCM_MASK   (CLI_FORMAT_WAV | CLI_FORMAT_FLAC)
+#define CLI_FORMAT_DSD_MASK   (CLI_FORMAT_DSF | CLI_FORMAT_DSDIFF | CLI_FORMAT_DSDIFF_EM | \
+                               CLI_FORMAT_WAVPACK)
+#define CLI_FORMAT_PCM_MASK   (CLI_FORMAT_WAV | CLI_FORMAT_FLAC | CLI_FORMAT_WAVPACK_PCM)
 #define CLI_FORMAT_META_MASK  (CLI_FORMAT_XML | CLI_FORMAT_CUE | CLI_FORMAT_PRINT)
 #define CLI_FORMAT_AUDIO_MASK (CLI_FORMAT_DSD_MASK | CLI_FORMAT_PCM_MASK)
 
 /**
  * Parse format string to flags.
- * @param format  Format string (e.g., "dsf", "dsdiff", "em", "wav", "flac", "xml", "cue", "print")
+ * @param format  Format string (e.g., "dsf", "dsdiff", "em", "wav", "flac", "wavpack", "xml", "cue",
+ *                "print")
  * @return Format flag or CLI_FORMAT_NONE if invalid
  */
 uint32_t cli_parse_format(const char *format);

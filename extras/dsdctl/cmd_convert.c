@@ -64,6 +64,7 @@ typedef struct {
     int replaygain;
     dsdpipe_pcm_quality_t pcm_quality;
     int flac_compression;
+    dsdpipe_wavpack_audio_t wavpack_audio;
     int write_dst;
     int write_id3;
     int id3_version;            /* 3 for ID3v2.3 or 4 for ID3v2.4 */
@@ -90,6 +91,8 @@ enum {
     OPT_EM,
     OPT_WAV,
     OPT_FLAC,
+    OPT_WAVPACK,
+    OPT_WAVPACK_AUDIO,
     OPT_VOLUME,
     OPT_LFE,
     OPT_FILTER,
@@ -124,6 +127,8 @@ static struct option long_options[] = {
     {"em",          no_argument,       NULL, OPT_EM},
     {"wav",         no_argument,       NULL, OPT_WAV},
     {"flac",        no_argument,       NULL, OPT_FLAC},
+    {"wavpack",     no_argument,       NULL, OPT_WAVPACK},
+    {"wv",          no_argument,       NULL, OPT_WAVPACK},
     /* Metadata formats */
     {"xml",         no_argument,       NULL, OPT_XML},
     {"cue",         no_argument,       NULL, OPT_CUE},
@@ -140,6 +145,8 @@ static struct option long_options[] = {
     {"lfe",         required_argument, NULL, OPT_LFE},
     {"filter",      required_argument, NULL, OPT_FILTER},
     {"replaygain",  no_argument,       NULL, OPT_REPLAYGAIN},
+    /* WavPack options */
+    {"wavpack-audio", required_argument, NULL, OPT_WAVPACK_AUDIO},
     /* DST options */
     {"dst",         no_argument,       NULL, OPT_DST},
     {"decode-dst",  no_argument,       NULL, OPT_DECODE_DST},
@@ -201,12 +208,14 @@ static void print_convert_help(void)
 
     printf("Output Format Options (can specify multiple for simultaneous output):\n");
     printf("  -f, --format <fmt>      Add output format (can be repeated)\n");
-    printf("                          Formats: dsf, dsdiff, dff, em, wav, flac, xml, cue, print\n");
+    printf("                          Formats: dsf, dsdiff, dff, em, wav, flac, wavpack, xml,\n"
+           "                          cue, print\n");
     printf("  --dsf                   Output as DSF files\n");
     printf("  --dsdiff, --dff         Output as DSDIFF files\n");
     printf("  --edit-master, --em     Output as single DSDIFF Edit Master\n");
     printf("  --wav                   Output as WAV (DSD-to-PCM conversion)\n");
     printf("  --flac                  Output as FLAC (DSD-to-PCM conversion)\n");
+    printf("  --wavpack, --wv         Output as WavPack, which makes DSD smaller without loss\n");
     printf("  --xml                   Export XML metadata\n");
     printf("  --cue, --cuesheet       Generate CUE sheet\n");
     printf("  --print                 Print metadata to stdout\n");
@@ -215,6 +224,7 @@ static void print_convert_help(void)
     printf("        Example: --dsf --wav outputs both formats simultaneously.\n\n");
 
     printf("WAV/FLAC Options (PCM formats):\n");
+    printf("  The others than --bits also apply to WavPack with floating point PCM.\n");
     printf("  -b, --bits <depth>      PCM bit depth: 16, 24, 32 (default: 24)\n");
     printf("  -r, --rate <Hz>         PCM sample rate (default: auto from DSD rate)\n"
            "                          44100, 48000, 88200, 96000, 176400, 192000 or 352800\n");
@@ -229,6 +239,11 @@ static void print_convert_help(void)
            "                          FIR coefficient per line\n");
     printf("  --replaygain            Write ReplayGain values for players into FLAC files\n");
     printf("  -c, --compression <0-8> FLAC compression level (default: 5)\n\n");
+
+    printf("WavPack Options:\n");
+    printf("  --wavpack-audio <type>  dsd       DSD as in the source (default)\n"
+           "                          dsd-fast  The same in larger files, for slow players\n"
+           "                          float     32-bit floating point PCM\n\n");
 
     printf("DST Options:\n");
     printf("  --dst                   Keep DST compression (DSDIFF only)\n");
@@ -287,6 +302,7 @@ static void print_convert_help(void)
     printf("  dsdctl convert --dsdiff album.iso ./output\n");
     printf("  dsdctl convert --flac -b 24 -q high album.iso ./output\n");
     printf("  dsdctl convert --dsf --wav --flac album.iso ./output\n");
+    printf("  dsdctl convert --wavpack album.iso ./output\n");
     printf("  dsdctl convert --edit-master --cue --xml album.iso ./output\n");
     printf("  dsdctl convert -a multichannel --dsf album.iso ./output\n");
     printf("  dsdctl convert -a both --dsf album.iso ./output\n");
@@ -657,6 +673,21 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
                       dsdpipe_get_error_message(pipe));
     }
 
+    /* WavPack sink */
+    if ((opts->out_formats & (CLI_FORMAT_WAVPACK | CLI_FORMAT_WAVPACK_PCM)) &&
+        result == DSDPIPE_OK) {
+        static const char *const names[] = {
+            [DSDPIPE_WAVPACK_DSD] = "DSD",
+            [DSDPIPE_WAVPACK_DSD_FAST] = "DSD, fast",
+            [DSDPIPE_WAVPACK_FLOAT] = "32-bit float",
+        };
+        printf("\n[Sink %d] WavPack (%s)\n", ++sink_count, names[opts->wavpack_audio]);
+        result = dsdpipe_add_sink_wavpack(pipe, final_output, opts->wavpack_audio);
+        if (result != DSDPIPE_OK)
+            cli_error("Failed to configure WavPack output: %s",
+                      dsdpipe_get_error_message(pipe));
+    }
+
     /* XML metadata sink */
     if ((opts->out_formats & CLI_FORMAT_XML) && result == DSDPIPE_OK) {
         char *xml_path = sa_make_path(final_output, NULL, album_base_name, "xml");
@@ -685,6 +716,8 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
                 track_extension = "wav";
             else if (opts->out_formats & CLI_FORMAT_FLAC)
                 track_extension = "flac";
+            else if (opts->out_formats & (CLI_FORMAT_WAVPACK | CLI_FORMAT_WAVPACK_PCM))
+                track_extension = "wv";
         }
 
         char *cue_path = sa_make_path(final_output, NULL, album_base_name, "cue");
@@ -731,7 +764,7 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
         dsdpipe_get_selected_tracks(pipe, selected, 256, &sel_count);
 
         int has_per_track = opts->out_formats &
-            (CLI_FORMAT_DSF | CLI_FORMAT_DSDIFF | CLI_FORMAT_WAV | CLI_FORMAT_FLAC);
+            (CLI_FORMAT_AUDIO_MASK & ~(uint32_t)CLI_FORMAT_DSDIFF_EM);
         if (has_per_track && sel_count > 0) {
             printf("\nFiles:\n");
             for (size_t i = 0; i < sel_count; i++) {
@@ -751,6 +784,8 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
                     printf("  %s.wav\n", trk_name);
                 if (opts->out_formats & CLI_FORMAT_FLAC)
                     printf("  %s.flac\n", trk_name);
+                if (opts->out_formats & (CLI_FORMAT_WAVPACK | CLI_FORMAT_WAVPACK_PCM))
+                    printf("  %s.wv\n", trk_name);
 
                 sa_free(trk_name);
                 dsdpipe_metadata_free(&trk_meta);
@@ -793,7 +828,7 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
                 else
                     printf("\nNote: DST source. Decoding to DSD.\n");
             } else if (needs_pcm) {
-                printf("\nNote: DSD-to-PCM conversion for WAV/FLAC output.\n");
+                printf("\nNote: DSD-to-PCM conversion for the PCM output.\n");
             }
         }
     }
@@ -805,7 +840,8 @@ static int convert_area(const convert_opts_t *opts, sacd_copy_t *copy,
         static const struct { uint32_t flag; const char *name; } fmts[] = {
             {CLI_FORMAT_DSF, "DSF"}, {CLI_FORMAT_DSDIFF, "DSDIFF"},
             {CLI_FORMAT_DSDIFF_EM, "Edit Master"}, {CLI_FORMAT_WAV, "WAV"},
-            {CLI_FORMAT_FLAC, "FLAC"}, {CLI_FORMAT_XML, "XML"},
+            {CLI_FORMAT_FLAC, "FLAC"}, {CLI_FORMAT_WAVPACK, "WavPack"},
+            {CLI_FORMAT_WAVPACK_PCM, "WavPack"}, {CLI_FORMAT_XML, "XML"},
             {CLI_FORMAT_CUE, "CUE"}, {CLI_FORMAT_PRINT, "TEXT"},
         };
         for (int i = 0; i < (int)(sizeof(fmts) / sizeof(fmts[0])); i++) {
@@ -883,6 +919,8 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
         (opts->out_formats & ~(CLI_FORMAT_DSDIFF | CLI_FORMAT_DSDIFF_EM))) {
         if (opts->out_formats & CLI_FORMAT_DSF)
             cli_warning("DSF does not support DST passthrough. DST will be decoded.");
+        if (opts->out_formats & CLI_FORMAT_WAVPACK)
+            cli_warning("WavPack does not support DST passthrough. DST will be decoded.");
         if (opts->out_formats & CLI_FORMAT_PCM_MASK)
             cli_warning("PCM formats do not support DST passthrough. DST will be decoded.");
     }
@@ -897,6 +935,12 @@ static int do_convert(const convert_opts_t *opts, sacd_copy_t *copy, bool *has_r
 
     if ((opts->out_formats & CLI_FORMAT_FLAC) && !dsdpipe_has_flac_support()) {
         cli_error("FLAC support not available (libFLAC not compiled in).");
+        return 1;
+    }
+
+    if ((opts->out_formats & (CLI_FORMAT_WAVPACK | CLI_FORMAT_WAVPACK_PCM)) &&
+        !dsdpipe_has_wavpack_support()) {
+        cli_error("WavPack support not available (libwavpack not compiled in).");
         return 1;
     }
 
@@ -979,6 +1023,7 @@ int cmd_convert(int argc, char *argv[])
         .pcm_quality = DSDPIPE_PCM_QUALITY_NORMAL,
         .pcm_volume = DSDPIPE_PCM_DEFAULT_VOLUME,
         .flac_compression = 5,
+        .wavpack_audio = DSDPIPE_WAVPACK_DSD,
         .write_dst = 0,
         .write_id3 = 1,
         .id3_version = DSDPIPE_DEFAULT_ID3_VERSION,
@@ -1017,6 +1062,9 @@ int cmd_convert(int argc, char *argv[])
         case OPT_FLAC:
             opts.out_formats |= CLI_FORMAT_FLAC;
             break;
+        case OPT_WAVPACK:
+            opts.out_formats |= CLI_FORMAT_WAVPACK;
+            break;
         case OPT_XML:
             opts.out_formats |= CLI_FORMAT_XML;
             break;
@@ -1033,7 +1081,7 @@ int cmd_convert(int argc, char *argv[])
             fmt = cli_parse_format(optarg);
             if (fmt == 0) {
                 cli_error("Unknown output format: %s", optarg);
-                fprintf(stderr, "  Use: dsf, dsdiff, dff, em, wav, flac, xml, cue, print\n");
+                fprintf(stderr, "  Use: dsf, dsdiff, dff, em, wav, flac, wavpack, xml, cue, print\n");
                 return 1;
             }
             opts.out_formats |= fmt;
@@ -1091,6 +1139,20 @@ int cmd_convert(int argc, char *argv[])
             break;
         case OPT_REPLAYGAIN:
             opts.replaygain = 1;
+            break;
+
+        /* WavPack options */
+        case OPT_WAVPACK_AUDIO:
+            if (strcmp(optarg, "dsd") == 0) {
+                opts.wavpack_audio = DSDPIPE_WAVPACK_DSD;
+            } else if (strcmp(optarg, "dsd-fast") == 0) {
+                opts.wavpack_audio = DSDPIPE_WAVPACK_DSD_FAST;
+            } else if (strcmp(optarg, "float") == 0) {
+                opts.wavpack_audio = DSDPIPE_WAVPACK_FLOAT;
+            } else {
+                cli_error("Unknown WavPack audio: %s (use dsd, dsd-fast or float)", optarg);
+                return 1;
+            }
             break;
 
         /* DST options */
@@ -1203,6 +1265,10 @@ int cmd_convert(int argc, char *argv[])
     /* Default to DSF if no format specified */
     if (opts.out_formats == 0) {
         opts.out_formats = CLI_FORMAT_DSF;
+    }
+    if (opts.wavpack_audio == DSDPIPE_WAVPACK_FLOAT &&
+        (opts.out_formats & CLI_FORMAT_WAVPACK)) {
+        opts.out_formats ^= CLI_FORMAT_WAVPACK | CLI_FORMAT_WAVPACK_PCM;
     }
 
     /* Validate required arguments */
